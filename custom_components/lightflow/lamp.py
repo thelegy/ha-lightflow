@@ -195,12 +195,16 @@ class Lamp:
             }
         return data
 
-    def restore(self, data: dict[str, Any], now: float, wall_time: float) -> None:
+    def restore(
+        self, data: dict[str, Any], now: float, wall_time: float, *, circadian: bool
+    ) -> None:
         """Reconstruct durable requests on this process's monotonic clock."""
         self.last_level = data.get("last_level", 1.0)
         for key in ("base", "manual"):
             if target := data.get(key):
-                color = target["color"]
+                # Enabling daylight replaces only the observed baseline white.
+                # A deliberate dashboard color still overrides the sun.
+                color = None if circadian and key == "base" else target["color"]
                 if isinstance(color, list):
                     color = (color[0], color[1])
                 self.requests[key] = Demand(key, key, target["level"], color)

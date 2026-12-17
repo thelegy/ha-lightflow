@@ -39,16 +39,26 @@ async def test_adopt_then_dim_with_sun_and_per_bulb_limits(hass, add_bulb, add_l
     hass.states.async_set("sun.sun", "below_horizon", {"elevation": -10})
     first = await add_bulb("light.one", modes={ColorMode.COLOR_TEMP}, brightness=90)
     first._attr_min_color_temp_kelvin = 2700
+    first._attr_color_temp_kelvin = 4000
     first.async_write_ha_state()
     second = await add_bulb("light.two", modes={ColorMode.COLOR_TEMP}, brightness=90)
     third = await add_bulb("light.three", brightness=90)
-    await add_lamp(first, second, third)
+    entry_id = await add_lamp(first, second, third, circadian=False)
     assert hass.states.get("light.study").attributes["brightness"] == 90
     assert not (first.calls or second.calls or third.calls)
 
     await command(hass, "turn_on", brightness_pct=50)
     # HA rounds 50% to 128/255 before distributing it across the three bulbs.
     assert (first.brightness, second.brightness, third.is_on) == (255, 129, False)
+    assert first.color_temp_kelvin == 4000
+
+    # Enabling daylight should replace the white learned at adoption.
+    flow = hass.config_entries.flow
+    form = await flow.async_init(
+        "lightflow", context={"source": "reconfigure", "entry_id": entry_id}
+    )
+    await flow.async_configure(form["flow_id"], {"circadian": True})
+    await hass.async_block_till_done()
     assert (first.color_temp_kelvin, second.color_temp_kelvin) == (2700, 2351)
 
     hass.states.async_set("sun.sun", "above_horizon", {"elevation": 40})

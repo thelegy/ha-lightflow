@@ -64,7 +64,12 @@ class LightflowLight(LightEntity, RestoreEntity):
         await super().async_added_to_hass()
         controller = self.controller
         if stored := await self.async_get_last_extra_data():
-            controller.lamp.restore(stored.as_dict(), self.hass.loop.time(), time())
+            controller.lamp.restore(
+                stored.as_dict(),
+                self.hass.loop.time(),
+                time(),
+                circadian=controller.circadian,
+            )
             controller.managed = True
         watched = list(controller.members)
         if controller.circadian:
