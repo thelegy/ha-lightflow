@@ -1,0 +1,70 @@
+"""Behavior at the boundaries between hardware fades."""
+
+from math import inf
+
+import pytest
+
+from custom_components.lightflow.engine import Demand, Track, members, plan, resolve
+
+SCENE = Demand("dusk", "scene", Track(0, ((0, 0.2), (30, 0.8), (60, 0.2))))
+
+
+def test_hidden_motion_expires_and_scene_resumes_in_phase() -> None:
+    motion = Demand("hall", "motion", 0.9, until=25)
+    bell = Demand("bell", "notification", 1, 4500, until=27)
+    active = [SCENE, motion, bell]
+    assert resolve(24, active, 0.5).wake == 25
+    hold = plan(25, active, 0.5, 3, limit=1)
+    assert (hold.end, hold.color, hold.brightness) == (27, 4500, (255,) * 3)
+    resumed = resolve(27, active, 0.5)
+    assert resumed == resolve(27, [SCENE], 0.5)
+    assert resumed.level == pytest.approx(0.74)
+    assert resumed.wake == 30
+    # A late callback skips elapsed cycles and uses the remaining duration.
+    assert plan(147, active, 0.5, 1, limit=2).end == 149
+
+
+def test_boost_inherits_wrapping_hue_and_explicit_white_can_replace_it() -> None:
+    hue = Track(0, ((0, (350, 50)), (10, (10, 100)), (20, (350, 50))))
+    scene = Demand("sunset", "scene", 0.4, hue)
+    motion = Demand("hall", "motion", 0.9, until=5)
+    target = plan(0, [scene, motion], 1, 1)
+    assert target.end == 5
+    assert target.color == (0, 75)
+    assert target.brightness == members(0.9, 1)
+    reading = Demand("reading", "manual", color=3200)
+    frame = resolve(7, [scene, reading], 1)
+    assert (frame.level, frame.color, frame.wake) == (0.4, 3200, inf)
+    assert resolve(7, [reading], 1).level == 0
+
+
+def test_newer_off_beats_same_priority_and_blocks_hidden_animation_wakes() -> None:
+    boost = Demand("hall", "motion", 0.9)
+    off = Demand("quiet", "motion", 0)
+    frame = resolve(20, [SCENE, boost, off], 1)
+    assert (frame.level, frame.owner) == (0, "quiet")
+    assert not frame.animated and frame.wake == inf
+
+
+def test_finite_effect_reaches_last_target_before_expiry() -> None:
+    pulse = Track(1, ((0, 0.5), (1, 1), (2, 0.5)), loop=False)
+    active = [SCENE, Demand("bell", "notification", pulse, until=3)]
+    fade = plan(2, active, 0, 1)
+    assert (fade.end, fade.brightness) == (3, (128,))
+    assert resolve(3, active, 0).owner == "dusk"
+
+
+def test_staggered_fades_split_in_both_directions_and_follow_daylight() -> None:
+    assert members(0.5, 3) == (255, 128, 0)
+    first = plan(0, [SCENE], 1, 3)
+    assert first.end == pytest.approx(20 / 3)
+    assert first.brightness == (255, 0, 0)
+    assert first.color == 3000
+    second = plan(first.end, [SCENE], 1, 3)
+    assert second.end == pytest.approx(70 / 3)
+    assert second.brightness == (255, 255, 0)
+    assert second.color == 4000
+    descending = plan(30, [SCENE], 0, 3)
+    assert descending.end == pytest.approx(110 / 3)
+    assert descending.brightness == second.brightness
+    assert descending.color == 2467
