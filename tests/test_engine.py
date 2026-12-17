@@ -1,10 +1,12 @@
 """Behavior at the boundaries between hardware fades."""
 
+import json
 from math import inf
 
 import pytest
 
 from custom_components.lightflow.engine import Demand, Track, members, plan, resolve
+from custom_components.lightflow.lamp import Lamp
 
 SCENE = Demand("dusk", "scene", Track(0, ((0, 0.2), (30, 0.8), (60, 0.2))))
 
@@ -41,17 +43,19 @@ def test_boost_inherits_wrapping_hue_and_explicit_white_can_replace_it() -> None
 def test_newer_off_beats_same_priority_and_blocks_hidden_animation_wakes() -> None:
     boost = Demand("hall", "motion", 0.9)
     off = Demand("quiet", "motion", 0)
-    frame = resolve(20, [SCENE, boost, off], 1)
+    hue = Track(0, ((0, (0, 100)), (5, (120, 100)), (10, (0, 100))))
+    frame = resolve(20, [SCENE, Demand("tint", "scene", color=hue), boost, off], 1)
     assert (frame.level, frame.owner) == (0, "quiet")
     assert not frame.animated and frame.wake == inf
 
 
 def test_finite_effect_reaches_last_target_before_expiry() -> None:
-    pulse = Track(1, ((0, 0.5), (1, 1), (2, 0.5)), loop=False)
-    active = [SCENE, Demand("bell", "notification", pulse, until=3)]
-    fade = plan(2, active, 0, 1)
-    assert (fade.end, fade.brightness) == (3, (128,))
-    assert resolve(3, active, 0).owner == "dusk"
+    pulse = Track(1000, ((0, 0.5), (0.4, 1), (0.8, 0.5)), loop=False)
+    active = [SCENE, Demand("bell", "notification", pulse, until=1000.8)]
+    rise = plan(1000, active, 0, 1)
+    fade = plan(rise.end, active, 0, 1)
+    assert (fade.end, fade.brightness) == (1000.8, (128,))
+    assert resolve(fade.end, active, 0).owner == "dusk"
 
 
 def test_staggered_fades_split_in_both_directions_and_follow_daylight() -> None:
@@ -68,3 +72,22 @@ def test_staggered_fades_split_in_both_directions_and_follow_daylight() -> None:
     assert descending.end == pytest.approx(110 / 3)
     assert descending.brightness == second.brightness
     assert descending.color == 2467
+
+
+def test_restart_keeps_blackout_and_scene_phase_but_drops_leases_and_filters() -> None:
+    lamp = Lamp()
+    lamp.adopt(0.5, None)
+    lamp.apply("play", 100, "dusk", preset="breathe")
+    lamp.apply("request", 115, "hall", brightness_pct=90)
+    lamp.apply("inhibit", 116, "movie", sources=["scene"])
+    lamp.apply("request", 117, "sleep", source="blackout")
+    saved = json.loads(json.dumps(lamp.dump(now=118, wall_time=5000)))
+
+    # Nine seconds pass across the restart, and the monotonic clock starts over.
+    restored = Lamp()
+    restored.restore(saved, now=2, wall_time=5009)
+    assert resolve(2, restored.active(2), 0).owner == "sleep"
+    restored.apply("release", 2, "sleep")
+    resumed = resolve(2, restored.active(2), 0)
+    assert resumed.owner == "dusk"
+    assert resumed.level == pytest.approx(0.74)

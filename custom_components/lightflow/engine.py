@@ -111,6 +111,9 @@ def _frame(
         level, level_end = level.sample(now)
     if isinstance(color, Track):
         color, color_end = color.sample(now)
+        if level == 0 and level_end == inf:
+            # A hidden hue animation must not turn an immediate off into a long fade.
+            color_end = inf
     if color is None:
         color = round(2000 + level * (700 + 2300 * daylight))
     boundary = min(level_end, color_end)
