@@ -1,0 +1,36 @@
+alias: Lightflow 30-second bulb trial
+description: Check whether an already-on bulb can reverse a native fade mid-transition.
+mode: single
+sequence:
+  - variables:
+      bulb: light.your_test_bulb
+  - variables:
+      original: "{{ state_attr(bulb, 'brightness') | int(0) }}"
+  - if: "{{ not is_state(bulb, 'on') or not (1 <= original <= 255) }}"
+    then:
+      - stop: Choose one physical bulb that is on and reports its brightness.
+        error: true
+  - action: light.turn_on
+    target: {entity_id: "{{ bulb }}"}
+    data: {brightness_pct: 30, transition: 2}
+  - delay: 2
+  - action: light.turn_on
+    target: {entity_id: "{{ bulb }}"}
+    data: {brightness_pct: 70, transition: 12}
+  - delay: 6
+  - action: light.turn_on
+    target: {entity_id: "{{ bulb }}"}
+    data: {brightness_pct: 35, transition: 12}
+  - delay: 4
+  - action: light.turn_on
+    target: {entity_id: "{{ bulb }}"}
+    data: {brightness_pct: 60, transition: 2}
+  - delay: 4
+  - action: light.turn_on
+    target: {entity_id: "{{ bulb }}"}
+    data: {brightness_pct: 35, transition: 4}
+  - delay: 8
+  - action: light.turn_on
+    target: {entity_id: "{{ bulb }}"}
+    data: {brightness: "{{ original }}", transition: 6}
+  - delay: 6

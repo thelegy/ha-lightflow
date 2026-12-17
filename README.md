@@ -68,9 +68,27 @@ sequence:
 
 Motion expires at second 25 during the doorbell pulse. At second 26 the scene is at **72%**. With the default **Return fade duration** of 0.5 seconds, the lamp aims for **73% at second 26.5** and continues toward 80% at second 30. The loop keeps playing until you stop or replace it.
 
-## Check your hardware
+## Run a 30-second bulb trial
 
-- Before installing Lightflow, you can check interruption with a single dimmable bulb and the standard **Light: Turn on** action. Choose a lamp already on at a steady level and note its brightness. Set it to 30%, then request 70% over 12 seconds. Six seconds into that fade, request 35% over 8 seconds. The bulb should reverse direction promptly. Restore the original brightness afterward. Watch the bulb itself, since some integrations report the destination immediately.
+This optional check uses Home Assistant's built-in light actions. You can run it before installing Lightflow. It changes brightness only.
+
+1. Pick **one physical dimmable bulb** that is already on at a steady level. Avoid groups, virtual lamps and bulbs currently controlled by an automation. Note its brightness so you can restore it if the script stops early.
+2. Under **Settings → Automations & scenes → Scripts**, create a new empty script. Open **⋮ → Edit in YAML** and paste the [bulb trial](examples/bulb-trial.yaml).
+3. Replace `light.your_test_bulb` with that bulb's entity ID. Save and run the script once while watching the bulb. Home Assistant may display a fade's destination immediately.
+
+| Time | What to watch for |
+| --- | --- |
+| 0–2 s | The bulb settles at 30%. |
+| 2–8 s | It brightens toward 70%. |
+| **8 s** | **It should start dimming immediately**, before reaching 70%. |
+| 12–16 s | A temporary boost takes it to 60%. |
+| 16–24 s | It returns to 35% and holds. |
+| 24–30 s | It fades back to the original brightness. |
+
+If it continues toward 70% after second 8, the device may queue commands. Try a shorter **Maximum fade duration** in Lightflow. If it jumps between levels, check whether this bulb and its Home Assistant integration support transitions. If you stop the script or it fails, restore the noted brightness manually. You can delete the trial script afterward.
+
+## Check Lightflow after installation
+
 - Try one bulb first. Watch for a smooth reversal at the peak and a clean interruption when motion starts. If the bulb queues or ignores commands, shorten **Maximum fade duration** from its 60-second default.
 - Test off and on mid-fade, then add the remaining bulbs and check their order. A bulb that goes offline keeps its place and rejoins when available.
 - Use **Download diagnostics** on the Lightflow entry to investigate unexpected behavior. After a restart, Lightflow restores the dashboard target, looping scene and untimed blackouts. Automations should reapply other requests and inhibitors if they are still needed.
