@@ -1,11 +1,12 @@
 {
   "domain": "lightflow",
   "name": "Lightflow",
+  "categories": ["lighting.lighting_systems"],
   "codeowners": ["@thelegy"],
   "config_flow": true,
   "dependencies": ["light"],
   "documentation": "https://github.com/thelegy/ha-lightflow",
-  "integration_type": "helper",
+  "integration_type": "service",
   "iot_class": "calculated",
   "version": "0.1.0"
 }
