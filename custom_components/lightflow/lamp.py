@@ -41,6 +41,12 @@ class Lamp:
         if (base := self.requests.get("base")) and base.color is None:
             self.requests["base"] = replace(base, color=color)
 
+    @property
+    def manual_target(self) -> float | None:
+        """Dashboard commands refer to the destination throughout a manual fade."""
+        manual = self.requests.get("manual")
+        return _target(manual) if manual else None
+
     def _release(self, key: str) -> None:
         self.requests.pop(key, None)
         self.inhibitors.pop(key, None)
@@ -66,12 +72,12 @@ class Lamp:
         color: Color | None = None,
         effect: str | None = None,
         transition: float = 0,
-    ) -> None:
-        """Translate a dashboard command, keeping untouched channels independent."""
+    ) -> float | None:
+        """Apply a dashboard edit and return the duration for the next command."""
         if effect in SCENES:
             self._release("manual")
             self._start_scene("scene", effect, now)
-            return
+            return None
         current = resolve(now, self.active(now), 0).level
         previous = self.requests.get("manual")
         if effect == "off" and self.scene_key:
@@ -80,9 +86,10 @@ class Lamp:
                 level = current
         if level is None and color is None and self.scene:
             self._release("manual")
-            return
+            return transition
+        intended = self.manual_target
         if level is None and (
-            not current or color is None or previous and _target(previous) == 0
+            color is None or (current if intended is None else intended) == 0
         ):
             level = self.last_level
         if level == 0:
@@ -98,9 +105,14 @@ class Lamp:
             target = level
             if transition > 0 and current != level:
                 target = Track(now, ((0, current), (transition, level)), loop=False)
+        elif isinstance(target, Track) and not transition:
+            # Native brightness and color share a duration. Keep the existing
+            # deadline when a color edit arrives at the start of a fade from off.
+            transition = max(0.0, target.start + target.duration - now)
         tint = previous.color if previous and color is None else color
         self._release("manual")
         self.requests["manual"] = Demand("manual", "manual", target, tint)
+        return transition
 
     def apply(self, service: str, now: float, key: str, **data: Any) -> None:
         """Apply one validated automation action. A key names at most one action."""
@@ -130,10 +142,7 @@ class Lamp:
             )
         elif service == "play" and preset == PULSE:
             current = resolve(now, active, 0).level
-            manual = self.requests.get("manual")
-            if not data.get("wake") and (
-                not current or manual and _target(manual) == 0
-            ):
+            if not data.get("wake") and (not current or self.manual_target == 0):
                 return
             self._release(key)
             pulse = Track(
@@ -152,8 +161,7 @@ class Lamp:
                 key, "notification", pulse, 2700, now + pulse.duration
             )
         elif service == "play" and preset in SCENES:
-            manual = self.requests.get("manual")
-            if manual and _target(manual) != 0:
+            if self.manual_target != 0:
                 self._release("manual")
             self._release(key)
             self._start_scene(key, preset, now)

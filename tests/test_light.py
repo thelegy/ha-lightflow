@@ -12,6 +12,29 @@ async def command(hass, service, **data):
     await hass.async_block_till_done()
 
 
+async def test_dashboard_edits_during_a_slow_turn_on(
+    hass, add_bulb, add_lamp, monkeypatch
+):
+    bulb = await add_bulb("light.one", modes={ColorMode.COLOR_TEMP})
+    await add_lamp(bulb)
+    start = hass.loop.time()
+    monkeypatch.setattr(hass.loop, "time", lambda: start)
+
+    await command(hass, "turn_on", brightness_pct=80, transition=30)
+    assert hass.states.get("light.study").attributes["brightness"] == 204
+    # A separate color command must leave the brightness fade in progress.
+    await command(hass, "turn_on", color_temp_kelvin=3500)
+    assert bulb.calls[-1] == (
+        "turn_on",
+        {"brightness": 204, "color_temp_kelvin": 3500, "transition": 30},
+    )
+    await command(hass, "turn_on", brightness_step_pct=-20)
+    assert bulb.brightness == 153 and bulb.is_on
+    await command(hass, "turn_off", transition=5)
+    assert hass.states.is_state("light.study", "off")
+    assert bulb.calls[-1] == ("turn_off", {"transition": 5})
+
+
 async def test_adopt_then_dim_with_sun_and_per_bulb_limits(hass, add_bulb, add_lamp):
     hass.states.async_set("sun.sun", "below_horizon", {"elevation": -10})
     first = await add_bulb("light.one", modes={ColorMode.COLOR_TEMP}, brightness=90)

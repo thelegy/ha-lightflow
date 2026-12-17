@@ -119,8 +119,12 @@ class LightflowLight(LightEntity, RestoreEntity):
             available(self.hass.states.get(member)) for member in controller.members
         )
         self._attr_effect = controller.lamp.scene or EFFECT_OFF
-        self._attr_is_on = frame.level > 0
-        self._attr_brightness = round(frame.level * 255)
+        # HA calculates relative brightness steps from the published level.
+        level = (
+            controller.lamp.manual_target if frame.owner == "manual" else frame.level
+        )
+        self._attr_is_on = bool(level)
+        self._attr_brightness = max(1, round(level * 255)) if level else 0
         if isinstance(frame.color, tuple) and ColorMode.HS in modes:
             self._attr_color_mode = ColorMode.HS
             self._attr_hs_color = frame.color
@@ -149,14 +153,15 @@ class LightflowLight(LightEntity, RestoreEntity):
             if (hs := kwargs.get(Arg.HS_COLOR))
             else kwargs.get(Arg.COLOR_TEMP_KELVIN)
         )
-        transition = kwargs.get(Arg.TRANSITION, 0)
         controller = self.controller
-        controller.lamp.manual(self.hass.loop.time(), level, color, effect, transition)
+        transition = controller.lamp.manual(
+            self.hass.loop.time(), level, color, effect, kwargs.get(Arg.TRANSITION, 0)
+        )
         controller.managed = True
         controller.yielded.clear()
         await controller.async_refresh(
             self._context,
-            transition=None if effect in SCENES else transition,
+            transition=transition,
             replay=effect in SCENES,
         )
 
