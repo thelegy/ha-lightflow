@@ -1,0 +1,93 @@
+"""Drive the virtual lamp through Home Assistant and inspect the physical lights."""
+
+import asyncio
+
+from homeassistant.components.light import ColorMode
+
+
+async def command(hass, service, **data):
+    await hass.services.async_call(
+        "light", service, data, target={"entity_id": "light.study"}, blocking=True
+    )
+    await hass.async_block_till_done()
+
+
+async def test_adopt_then_dim_with_sun_and_per_bulb_limits(hass, add_bulb, add_lamp):
+    hass.states.async_set("sun.sun", "below_horizon", {"elevation": -10})
+    first = await add_bulb("light.one", modes={ColorMode.COLOR_TEMP}, brightness=90)
+    first._attr_min_color_temp_kelvin = 2700
+    first.async_write_ha_state()
+    second = await add_bulb("light.two", modes={ColorMode.COLOR_TEMP}, brightness=90)
+    third = await add_bulb("light.three", brightness=90)
+    await add_lamp(first, second, third)
+    assert hass.states.get("light.study").attributes["brightness"] == 90
+    assert not (first.calls or second.calls or third.calls)
+
+    await command(hass, "turn_on", brightness_pct=50)
+    # HA rounds 50% to 128/255 before distributing it across the three bulbs.
+    assert (first.brightness, second.brightness, third.is_on) == (255, 129, False)
+    assert (first.color_temp_kelvin, second.color_temp_kelvin) == (2700, 2351)
+
+    hass.states.async_set("sun.sun", "above_horizon", {"elevation": 40})
+    await hass.async_block_till_done()
+    assert first.color_temp_kelvin == second.color_temp_kelvin == 3506
+    assert not third.is_on
+    await command(hass, "turn_off")
+    assert not any(b.is_on for b in (first, second, third))
+
+
+async def test_unload_during_fade_then_interrupt_and_restore_off(
+    hass, add_bulb, add_lamp, monkeypatch
+):
+    bulb = await add_bulb("light.one")
+    entry_id = await add_lamp(bulb)
+    await command(hass, "turn_on", effect="breathe")
+    assert hass.states.get("light.study").attributes["effect"] == "breathe"
+
+    # Advance past the initial join, yielding once so due timers can dispatch.
+    clock = hass.loop.time
+    monkeypatch.setattr(hass.loop, "time", lambda: clock() + 1)
+    await asyncio.sleep(0)
+    await hass.async_block_till_done()
+    assert bulb.calls[-1][1]["transition"] > 1
+
+    entries = hass.config_entries
+    assert await entries.async_unload(entry_id)
+    bulb.calls.clear()
+    monkeypatch.setattr(hass.loop, "time", lambda: clock() + 61)
+    await asyncio.sleep(0)
+    await hass.async_block_till_done()
+    assert not bulb.calls
+
+    assert await entries.async_setup(entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get("light.study").attributes["effect"] == "breathe"
+    await command(hass, "turn_off")
+    assert not bulb.is_on
+    assert await entries.async_unload(entry_id)
+    await bulb.async_turn_on(brightness=100)
+    assert await entries.async_setup(entry_id)
+    await hass.async_block_till_done()
+    assert not bulb.is_on
+    assert hass.states.is_state("light.study", "off")
+
+
+async def test_recovered_member_alone_rejoins_current_level(hass, add_bulb, add_lamp):
+    first = await add_bulb("light.one")
+    second = await add_bulb("light.two")
+    await add_lamp(first, second)
+    await command(hass, "turn_on", brightness=160, transition=0)
+    assert (first.brightness, second.brightness) == (255, 65)
+    first.calls.clear()
+    second.calls.clear()
+
+    second._attr_available = False
+    second.async_write_ha_state()
+    await hass.async_block_till_done()
+    await command(hass, "turn_on", brightness=180, transition=0)
+    assert not second.calls
+    second._attr_available = True
+    second.async_write_ha_state()
+    await hass.async_block_till_done()
+    assert second.brightness == 105
+    assert not first.calls

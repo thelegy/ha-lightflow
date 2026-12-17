@@ -64,3 +64,22 @@ def add_bulb(hass):
         return bulb
 
     return add
+
+
+@pytest.fixture
+def add_lamp(hass):
+    async def add(*bulbs, name="Study", **options):
+        flow = hass.config_entries.flow
+        form = await flow.async_init("lightflow", context={"source": "user"})
+        result = await flow.async_configure(
+            form["flow_id"],
+            {
+                "name": name,
+                "members": [bulb.entity_id for bulb in bulbs],
+                **options,
+            },
+        )
+        await hass.async_block_till_done()
+        return result["result"].entry_id
+
+    return add

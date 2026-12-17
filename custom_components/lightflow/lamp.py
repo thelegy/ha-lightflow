@@ -1,5 +1,6 @@
 """Requests, presets and durable preferences for one virtual lamp."""
 
+from dataclasses import replace
 from math import inf
 from typing import Any
 
@@ -34,6 +35,11 @@ class Lamp:
         self.requests["base"] = Demand("base", "base", level, color)
         if level:
             self.last_level = level
+
+    def remember_color(self, color: Color) -> None:
+        """An off bulb often reveals its saved white only after turning on."""
+        if (base := self.requests.get("base")) and base.color is None:
+            self.requests["base"] = replace(base, color=color)
 
     def _release(self, key: str) -> None:
         self.requests.pop(key, None)

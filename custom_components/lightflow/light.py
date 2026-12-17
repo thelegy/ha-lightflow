@@ -1,0 +1,164 @@
+"""Home Assistant light entity and subscriptions for one virtual lamp."""
+
+from time import time
+from typing import Any
+
+from homeassistant.components.light import (
+    EFFECT_OFF,
+    ColorMode,
+    LightEntity,
+    LightEntityFeature,
+)
+from homeassistant.components.light import LightServiceArgument as Arg
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import Event, EventStateChangedData, HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.helpers.restore_state import (
+    ExtraStoredData,
+    RestoredExtraData,
+    RestoreEntity,
+)
+
+from .const import SCENES
+from .controller import Controller
+from .engine import Frame
+from .output import available, capabilities
+
+PARALLEL_UPDATES = 0
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: ConfigEntry[Controller],
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Expose the entry as a regular Home Assistant light."""
+    async_add_entities([LightflowLight(hass, entry)])
+
+
+class LightflowLight(LightEntity, RestoreEntity):
+    """Report logical light state independently of physical transition echoes."""
+
+    _attr_should_poll = False
+    _attr_supported_features = LightEntityFeature.TRANSITION | LightEntityFeature.EFFECT
+
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry[Controller]) -> None:
+        self._attr_unique_id = entry.entry_id
+        self._attr_name = entry.title
+        self._attr_effect_list = [EFFECT_OFF, *SCENES]
+        self.controller = entry.runtime_data = Controller(
+            hass, entry.data, self._publish
+        )
+        self._update_capabilities(hass)
+
+    def _update_capabilities(self, hass: HomeAssistant) -> None:
+        (
+            self._attr_supported_color_modes,
+            self._attr_min_color_temp_kelvin,
+            self._attr_max_color_temp_kelvin,
+        ) = capabilities(hass, self.controller.members)
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        controller = self.controller
+        if stored := await self.async_get_last_extra_data():
+            controller.lamp.restore(stored.as_dict(), self.hass.loop.time(), time())
+            controller.managed = True
+        watched = list(controller.members)
+        if controller.circadian:
+            watched.append("sun.sun")
+        self.async_on_remove(
+            async_track_state_change_event(self.hass, watched, self._state_changed)
+        )
+        await controller.async_refresh()
+
+    async def async_will_remove_from_hass(self) -> None:
+        await self.controller.async_close()
+        await super().async_will_remove_from_hass()
+
+    @property
+    def extra_restore_state_data(self) -> ExtraStoredData | None:
+        if not self.controller.managed:
+            return None
+        return RestoredExtraData(
+            self.controller.lamp.dump(self.hass.loop.time(), time())
+        )
+
+    async def _state_changed(self, event: Event[EventStateChangedData]) -> None:
+        controller = self.controller
+        member = event.data["entity_id"]
+        old, new = event.data["old_state"], event.data["new_state"]
+        if member == "sun.sun":
+            if (
+                not controller.managed
+                or not controller.frame
+                or controller.frame.color_owner
+            ):
+                return
+        elif available(old) != available(new):
+            controller.forget(member)
+            self._update_capabilities(self.hass)
+        elif controller.managed:
+            # Honor direct HA user control without guessing from device echoes.
+            if new is None:
+                return
+            if not new.context.user_id:
+                controller.observe(new)
+                return
+            controller.yielded.add(member)
+            controller.forget(member)
+        await controller.async_refresh(replay=member != "sun.sun" and available(new))
+
+    def _publish(self, frame: Frame) -> None:
+        controller = self.controller
+        modes = self._attr_supported_color_modes or set()
+        low, high = self.min_color_temp_kelvin, self.max_color_temp_kelvin
+        self._attr_available = any(
+            available(self.hass.states.get(member)) for member in controller.members
+        )
+        self._attr_effect = controller.lamp.scene or EFFECT_OFF
+        self._attr_is_on = frame.level > 0
+        self._attr_brightness = round(frame.level * 255)
+        if isinstance(frame.color, tuple) and ColorMode.HS in modes:
+            self._attr_color_mode = ColorMode.HS
+            self._attr_hs_color = frame.color
+        elif ColorMode.COLOR_TEMP in modes:
+            self._attr_color_mode = ColorMode.COLOR_TEMP
+            self._attr_color_temp_kelvin = (
+                max(low, min(high, frame.color))
+                if isinstance(frame.color, int)
+                and (controller.circadian or frame.color_owner)
+                else None
+            )
+        elif ColorMode.HS in modes:
+            self._attr_color_mode = ColorMode.HS
+            self._attr_hs_color = None
+        else:
+            self._attr_color_mode = ColorMode.BRIGHTNESS
+        self.async_write_ha_state()
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        effect = kwargs.get(Arg.EFFECT)
+        if effect is not None and effect != EFFECT_OFF and effect not in SCENES:
+            raise ServiceValidationError(f"Unknown Lightflow effect: {effect}")
+        level = kwargs[Arg.BRIGHTNESS] / 255 if Arg.BRIGHTNESS in kwargs else None
+        color = (
+            tuple(hs)
+            if (hs := kwargs.get(Arg.HS_COLOR))
+            else kwargs.get(Arg.COLOR_TEMP_KELVIN)
+        )
+        transition = kwargs.get(Arg.TRANSITION, 0)
+        controller = self.controller
+        controller.lamp.manual(self.hass.loop.time(), level, color, effect, transition)
+        controller.managed = True
+        controller.yielded.clear()
+        await controller.async_refresh(
+            self._context,
+            transition=None if effect in SCENES else transition,
+            replay=effect in SCENES,
+        )
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        await self.async_turn_on(**kwargs, brightness=0)

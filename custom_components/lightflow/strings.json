@@ -1,0 +1,33 @@
+{
+  "title": "Lightflow",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Configure a virtual lamp",
+        "description": "Choose individual dimmable lights that support native transitions. Each light can belong to one Lightflow lamp.",
+        "data": {
+          "name": "Lamp name",
+          "members": "Lights in turn-on order",
+          "fade_limit": "Maximum fade duration",
+          "join_time": "Return fade duration",
+          "circadian": "Adjust white temperature with daylight"
+        },
+        "data_description": {
+          "members": "Drag to reorder. The first light turns on first and stays lit longest when dimming.",
+          "fade_limit": "Lightflow splits longer fades into segments. Reduce this if your lights struggle to interrupt a fade.",
+          "join_time": "How long to fade back to the current scene after an override. Set to zero for an immediate return.",
+          "circadian": "Tunable white lights get warmer at night and when dimmed. Fixed white lights only change brightness."
+        }
+      }
+    },
+    "error": {
+      "empty_name": "Enter a lamp name.",
+      "empty_members": "Choose at least one light.",
+      "duplicate_member": "Choose each light only once.",
+      "member_in_use": "Another Lightflow lamp already uses one of these lights.",
+      "group_member": "Choose individual lights. Groups and Lightflow lamps cannot be members.",
+      "unavailable_member": "Choose available lights so Lightflow can check their capabilities.",
+      "unsupported_member": "Each light must support brightness control and native transitions."
+    }
+  }
+}
