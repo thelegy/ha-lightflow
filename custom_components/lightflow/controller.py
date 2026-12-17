@@ -10,8 +10,15 @@ from homeassistant.const import STATE_ON
 from homeassistant.core import Context, HomeAssistant, State, callback
 from homeassistant.exceptions import HomeAssistantError
 
-from .const import CONF_CIRCADIAN, CONF_FADE_LIMIT, CONF_JOIN_TIME, CONF_MEMBERS
-from .engine import Color, Fade, Frame, members, plan, resolve
+from .const import (
+    CONF_CIRCADIAN,
+    CONF_FADE_LIMIT,
+    CONF_JOIN_TIME,
+    CONF_MEMBERS,
+    CONF_OVERLAP,
+    CONF_WEIGHTS,
+)
+from .engine import Color, Fade, Frame, Layout, plan, resolve
 from .lamp import Lamp
 from .output import async_send, available, member_color
 
@@ -37,6 +44,11 @@ class Controller:
     ) -> None:
         self.hass = hass
         self.members: list[str] = config[CONF_MEMBERS]
+        ratings = config.get(CONF_WEIGHTS, {})
+        self.layout = Layout(
+            tuple(ratings.get(member, 1) for member in self.members),
+            config.get(CONF_OVERLAP, 0) / 100,
+        )
         self.circadian: bool = config[CONF_CIRCADIAN]
         self.limit: float = config[CONF_FADE_LIMIT]
         self.join: float = config[CONF_JOIN_TIME]
@@ -62,15 +74,15 @@ class Controller:
 
     def _adopt(self) -> None:
         """Observe the existing lamp without moving any bulbs on installation."""
-        level = 0
+        level = 0.0
         color = None
-        for member in self.members:
+        for member, weight in zip(self.members, self.layout.weights, strict=True):
             state = self.hass.states.get(member)
             if state and state.state == STATE_ON:
-                level += state.attributes.get("brightness") or 255
+                level += weight * (state.attributes.get("brightness") or 255)
                 if color is None and not self.circadian:
                     color = _observed_color(state)
-        self.lamp.adopt(level / (255 * len(self.members)), color)
+        self.lamp.adopt(level / (255 * sum(self.layout.weights)), color)
 
     def observe(self, state: State) -> None:
         """Learn a bulb's remembered color on first use and invalidate stale targets."""
@@ -164,13 +176,13 @@ class Controller:
             if frame.animated and join == 0:
                 fade = Fade(
                     min(now + 0.05, frame.wake),
-                    members(frame.level, len(self.members)),
+                    self.layout.members(frame.level),
                     frame.color,
                 )
                 duration = 0.0
             else:
                 limit = min(join or self.limit, self.limit)
-                fade = plan(now, active, daylight, len(self.members), limit)
+                fade = plan(now, active, daylight, self.layout, limit)
                 if frame.animated:
                     duration = fade.end - now
                 else:

@@ -10,13 +10,17 @@
           "members": "Lights in turn-on order",
           "fade_limit": "Maximum fade duration",
           "join_time": "Return fade duration",
-          "circadian": "Adjust white temperature with daylight"
+          "circadian": "Adjust white temperature with daylight",
+          "weights": "Relative light output",
+          "overlap": "Dimming overlap"
         },
         "data_description": {
           "members": "Drag to reorder. The first light turns on first and stays lit longest when dimming.",
           "fade_limit": "Lightflow splits longer fades into segments. Reduce this if your lights struggle to interrupt a fade.",
           "join_time": "How long to fade back to the current scene after an override. Set to zero for an immediate return.",
-          "circadian": "Tunable white lights get warmer at night and when dimmed. Fixed white lights only change brightness."
+          "circadian": "Tunable white lights get warmer at night and when dimmed. Fixed white lights only change brightness.",
+          "weights": "Enter each light’s lumen rating or leave all values at 1 for equal output. After adding lights, save and reopen Reconfigure to set their ratings.",
+          "overlap": "At 0%, lights dim one at a time. At 100%, all lights dim together."
         }
       }
     },

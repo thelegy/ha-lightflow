@@ -2,8 +2,9 @@
 
 from collections.abc import Iterable
 from dataclasses import dataclass
-from itertools import pairwise
-from math import inf, isfinite
+from itertools import accumulate, pairwise
+from math import inf, isfinite, sumprod
+from typing import cast
 
 type HS = tuple[float, float]  # Degrees, percent
 type Color = int | HS  # Kelvin or hue and saturation
@@ -16,6 +17,17 @@ PRIORITY = {
     "notification": 80,
     "blackout": 100,
 }
+
+
+def _interpolate(a: float | HS, b: float | HS, ratio: float) -> float | HS:
+    if isinstance(a, tuple) and isinstance(b, tuple):
+        # Interpolate hue on the shorter arc across the red seam.
+        arc = (b[0] - a[0] + 180) % 360 - 180
+        hue = (a[0] + arc * ratio) % 360
+        return hue, a[1] + (b[1] - a[1]) * ratio
+    if isinstance(a, tuple) or isinstance(b, tuple):
+        raise TypeError("Mixed brightness and hue keyframes")
+    return a + (b - a) * ratio
 
 
 @dataclass(frozen=True)
@@ -55,12 +67,7 @@ class Track[T: (float, HS)]:
             boundary = now + (end - phase)
             if boundary > now:
                 ratio = max(0.0, phase - t) / (end - t)
-                if isinstance(a, tuple):
-                    # Interpolate hue on the shorter arc across the red seam.
-                    arc = (b[0] - a[0] + 180) % 360 - 180
-                    hue = (a[0] + arc * ratio) % 360
-                    return (hue, a[1] + (b[1] - a[1]) * ratio), boundary
-                return a + (b - a) * ratio, boundary
+                return cast(T, _interpolate(a, b, ratio)), boundary
         return self.points[-1][1], inf
 
 
@@ -132,11 +139,39 @@ def resolve(now: float, demands: Iterable[Demand], daylight: float) -> Frame:
     return _frame(now, daylight, *_winners(now, demands))
 
 
-def members(level: float, count: int) -> tuple[int, ...]:
-    """Distribute nominal output over equal bulbs in order, from off to 255."""
-    if count < 1 or not 0 <= level <= 1:
-        raise ValueError("Invalid lamp")
-    return tuple(round(255 * min(1, max(0, count * level - i))) for i in range(count))
+class Layout:
+    """Ordered bulb ramps calibrated so total rated output follows lamp level."""
+
+    def __init__(self, weights: tuple[float, ...], overlap: float = 0.0) -> None:
+        if not weights or any(w <= 0 or not isfinite(w) for w in weights):
+            raise ValueError("Expected positive bulb weights")
+        if not 0 <= overlap <= 1:
+            raise ValueError("Expected overlap between zero and one")
+        self.weights = weights
+        edges = tuple(accumulate(weights, initial=0.0))
+        # Widen each sequential ramp toward the full lamp range as overlap rises.
+        self._ramps = tuple(
+            (a * (1 - overlap), b * (1 - overlap) + edges[-1] * overlap)
+            for a, b in pairwise(edges)
+        )
+        # Between starts and ends total output is linear. Invert that relationship
+        # once so callers can ask for brightness in units of actual rated output.
+        steps = sorted({x for ramp in self._ramps for x in ramp})
+        self._knots = tuple((sumprod(weights, self._levels(x)), x) for x in steps)
+        total = self._knots[-1][0]
+        self.boundaries = tuple(output / total for output, _ in self._knots[1:-1])
+
+    def _levels(self, step: float) -> tuple[float, ...]:
+        return tuple(min(1.0, max(0.0, (step - a) / (b - a))) for a, b in self._ramps)
+
+    def members(self, level: float) -> tuple[int, ...]:
+        """Return each member's target from off to 255."""
+        output = level * self._knots[-1][0]
+        for (low, a), (high, b) in pairwise(self._knots):
+            if low <= output <= high:
+                step = a + (output - low) * (b - a) / (high - low)
+                return tuple(round(255 * v) for v in self._levels(step))
+        raise ValueError("Expected brightness between zero and one")
 
 
 @dataclass(frozen=True)
@@ -150,7 +185,7 @@ def plan(
     now: float,
     demands: Iterable[Demand],
     daylight: float,
-    count: int,
+    layout: Layout,
     limit: float = 60,
 ) -> Fade:
     """Plan one native segment. Steady levels wait for expiry or an outside event."""
@@ -159,7 +194,7 @@ def plan(
     winners = _winners(now, demands)
     frame = _frame(now, daylight, *winners)
     if not frame.animated:
-        return Fade(frame.wake, members(frame.level, count), frame.color)
+        return Fade(frame.wake, layout.members(frame.level), frame.color)
 
     # Keep the outgoing winners even at expiry, so a held alert stays bright.
     end = min(frame.wake, now + limit)
@@ -167,10 +202,10 @@ def plan(
     delta = target.level - frame.level
     if delta:
         crossings = (
-            now + (end - now) * (i / count - frame.level) / delta
-            for i in range(1, count)
+            now + (end - now) * (boundary - frame.level) / delta
+            for boundary in layout.boundaries
         )
         # Ignore numerical noise at the boundary just reached.
         end = min((t for t in crossings if now + 1e-8 < t < end), default=end)
         target = _frame(end, daylight, *winners)
-    return Fade(end, members(target.level, count), target.color)
+    return Fade(end, layout.members(target.level), target.color)

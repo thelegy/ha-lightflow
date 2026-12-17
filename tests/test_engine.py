@@ -5,10 +5,12 @@ from math import inf
 
 import pytest
 
-from custom_components.lightflow.engine import Demand, Track, members, plan, resolve
+from custom_components.lightflow.engine import Demand, Layout, Track, plan, resolve
 from custom_components.lightflow.lamp import Lamp
 
 SCENE = Demand("dusk", "scene", Track(0, ((0, 0.2), (30, 0.8), (60, 0.2))))
+SINGLE = Layout((1,))
+TRIO = Layout((1, 1, 1))
 
 
 def test_hidden_motion_expires_and_scene_resumes_in_phase() -> None:
@@ -16,24 +18,24 @@ def test_hidden_motion_expires_and_scene_resumes_in_phase() -> None:
     bell = Demand("bell", "notification", 1, 4500, until=27)
     active = [SCENE, motion, bell]
     assert resolve(24, active, 0.5).wake == 25
-    hold = plan(25, active, 0.5, 3, limit=1)
+    hold = plan(25, active, 0.5, TRIO, limit=1)
     assert (hold.end, hold.color, hold.brightness) == (27, 4500, (255,) * 3)
     resumed = resolve(27, active, 0.5)
     assert resumed == resolve(27, [SCENE], 0.5)
     assert resumed.level == pytest.approx(0.74)
     assert resumed.wake == 30
     # A late callback skips elapsed cycles and uses the remaining duration.
-    assert plan(147, active, 0.5, 1, limit=2).end == 149
+    assert plan(147, active, 0.5, SINGLE, limit=2).end == 149
 
 
 def test_boost_inherits_wrapping_hue_and_explicit_white_can_replace_it() -> None:
     hue = Track(0, ((0, (350, 50)), (10, (10, 100)), (20, (350, 50))))
     scene = Demand("sunset", "scene", 0.4, hue)
     motion = Demand("hall", "motion", 0.9, until=5)
-    target = plan(0, [scene, motion], 1, 1)
+    target = plan(0, [scene, motion], 1, SINGLE)
     assert target.end == 5
     assert target.color == (0, 75)
-    assert target.brightness == members(0.9, 1)
+    assert target.brightness == (230,)
     reading = Demand("reading", "manual", color=3200)
     frame = resolve(7, [scene, reading], 1)
     assert (frame.level, frame.color, frame.wake) == (0.4, 3200, inf)
@@ -52,26 +54,42 @@ def test_newer_off_beats_same_priority_and_blocks_hidden_animation_wakes() -> No
 def test_finite_effect_reaches_last_target_before_expiry() -> None:
     pulse = Track(1000, ((0, 0.5), (0.4, 1), (0.8, 0.5)), loop=False)
     active = [SCENE, Demand("bell", "notification", pulse, until=1000.8)]
-    rise = plan(1000, active, 0, 1)
-    fade = plan(rise.end, active, 0, 1)
+    rise = plan(1000, active, 0, SINGLE)
+    fade = plan(rise.end, active, 0, SINGLE)
     assert (fade.end, fade.brightness) == (1000.8, (128,))
     assert resolve(fade.end, active, 0).owner == "dusk"
 
 
 def test_staggered_fades_split_in_both_directions_and_follow_daylight() -> None:
-    assert members(0.5, 3) == (255, 128, 0)
-    first = plan(0, [SCENE], 1, 3)
+    assert TRIO.members(0.5) == (255, 128, 0)
+    first = plan(0, [SCENE], 1, TRIO)
     assert first.end == pytest.approx(20 / 3)
     assert first.brightness == (255, 0, 0)
     assert first.color == 3000
-    second = plan(first.end, [SCENE], 1, 3)
+    second = plan(first.end, [SCENE], 1, TRIO)
     assert second.end == pytest.approx(70 / 3)
     assert second.brightness == (255, 255, 0)
     assert second.color == 4000
-    descending = plan(30, [SCENE], 0, 3)
+    descending = plan(30, [SCENE], 0, TRIO)
     assert descending.end == pytest.approx(110 / 3)
     assert descending.brightness == second.brightness
     assert descending.color == 2467
+
+
+def test_unequal_bulbs_keep_total_output_linear_as_ramps_overlap() -> None:
+    weights = (200, 600)
+    assert Layout(weights).members(0.5) == (255, 85)
+    assert Layout(weights, 1).members(0.5) == (128, 128)
+    layout = Layout(weights, 0.5)
+    for level in (0.03, 0.25, 0.5, 0.9):
+        first, second = layout.members(level)
+        assert (first + 3 * second) / (4 * 255) == pytest.approx(level, abs=0.5 / 255)
+    # During a 20s rise, the second bulb starts at 5% of total output.
+    rise = Demand("rise", "manual", Track(0, ((0, 0), (20, 1)), loop=False))
+    start = plan(0, [rise], 1, layout)
+    assert start.end == pytest.approx(1)
+    assert start.brightness == (51, 0)
+    assert plan(start.end, [rise], 1, layout).brightness == (255, 146)
 
 
 def test_restart_keeps_blackout_and_scene_phase_but_drops_leases_and_filters() -> None:

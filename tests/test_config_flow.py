@@ -29,15 +29,34 @@ async def test_edit_lamp_with_offline_member(hass, add_bulb):
 
     second._attr_available = False
     second.async_write_ha_state()
-    form = await flow.async_init(
-        DOMAIN, context={"source": SOURCE_RECONFIGURE, "entry_id": entry.entry_id}
-    )
-    edited = {"members": [first.entity_id, second.entity_id], "name": "Desk"}
+    context = {"source": SOURCE_RECONFIGURE, "entry_id": entry.entry_id}
+    form = await flow.async_init(DOMAIN, context=context)
+    edited = {
+        "members": [first.entity_id, second.entity_id],
+        "name": "Desk",
+        "weights": {first.entity_id: 800, second.entity_id: 400},
+        "overlap": 25,
+    }
     result = await flow.async_configure(form["flow_id"], edited)
     await hass.async_block_till_done()
     assert result["reason"] == "reconfigure_successful"
     assert entry.title == "Desk" and entry.data == {**data, **edited}
     assert entry.state is ConfigEntryState.LOADED
+
+    # Calibration is hidden while only one bulb remains. Retain its rating.
+    form = await flow.async_init(DOMAIN, context=context)
+    await flow.async_configure(form["flow_id"], {"members": [first.entity_id]})
+    await hass.async_block_till_done()
+    assert entry.data["weights"] == {first.entity_id: 800}
+
+    third = await add_bulb("light.third")
+    form = await flow.async_init(DOMAIN, context=context)
+    await flow.async_configure(
+        form["flow_id"], {"members": [third.entity_id, first.entity_id]}
+    )
+    await hass.async_block_till_done()
+    assert entry.data["weights"] == {third.entity_id: 1, first.entity_id: 800}
+    assert entry.data["overlap"] == 25
 
 
 async def test_reject_unsafe_members(hass, add_bulb):

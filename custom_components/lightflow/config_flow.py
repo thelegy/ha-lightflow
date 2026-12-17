@@ -18,6 +18,7 @@ from homeassistant.const import (
     STATE_UNKNOWN,
     EntityCapabilityAttribute,
 )
+from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import selector
 
@@ -26,6 +27,8 @@ from .const import (
     CONF_FADE_LIMIT,
     CONF_JOIN_TIME,
     CONF_MEMBERS,
+    CONF_OVERLAP,
+    CONF_WEIGHTS,
     DEFAULT_FADE_LIMIT,
     DEFAULT_JOIN_TIME,
     DOMAIN,
@@ -44,11 +47,15 @@ def _seconds(minimum: float) -> selector.Selector[selector.NumberSelectorConfig]
     )
 
 
-def _schema(values: Mapping[str, Any]) -> probatio.Schema:
+def _schema(
+    hass: HomeAssistant, entry: ConfigEntry | None, user_input: Mapping[str, Any] | None
+) -> probatio.Schema:
+    values = user_input or (entry.data if entry else {})
+
     def field(key: str, initial: Any = probatio.UNDEFINED) -> probatio.Required:
         return probatio.Required(key, default=values.get(key, initial))
 
-    return probatio.Schema(
+    schema = probatio.Schema(
         {
             field(CONF_NAME): selector.TextSelector(),
             field(CONF_MEMBERS): selector.EntitySelector(
@@ -64,6 +71,37 @@ def _schema(values: Mapping[str, Any]) -> probatio.Schema:
             field(CONF_FADE_LIMIT, DEFAULT_FADE_LIMIT): _seconds(0.1),
             field(CONF_JOIN_TIME, DEFAULT_JOIN_TIME): _seconds(0),
             field(CONF_CIRCADIAN, True): selector.BooleanSelector(),
+        }
+    )
+    if not entry or len(entry.data[CONF_MEMBERS]) < 2:
+        return schema
+
+    # The form cannot add number fields for new selections until they are saved.
+    ratings = {}
+    fields = {}
+    for member in entry.data[CONF_MEMBERS]:
+        state = hass.states.get(member)
+        ratings[member] = values.get(CONF_WEIGHTS, {}).get(member, 1)
+        fields[member] = selector.ObjectSelectorField(
+            label=state.name if state else member,
+            default=ratings[member],
+            selector={"number": {"min": 0.001, "step": "any", "mode": "box"}},
+        )
+    return schema.extend(
+        {
+            probatio.Optional(CONF_WEIGHTS, default=ratings): selector.ObjectSelector(
+                selector.ObjectSelectorConfig(fields=fields)
+            ),
+            probatio.Optional(
+                CONF_OVERLAP, default=values.get(CONF_OVERLAP, 0)
+            ): selector.NumberSelector(
+                selector.NumberSelectorConfig(
+                    min=0,
+                    max=100,
+                    mode=selector.NumberSelectorMode.SLIDER,
+                    unit_of_measurement="%",
+                )
+            ),
         }
     )
 
@@ -92,17 +130,26 @@ class LightflowConfigFlow(ConfigFlow, domain=DOMAIN):
                 errors[CONF_MEMBERS] = error
             if not errors:
                 if entry:
+                    ratings = {
+                        **entry.data.get(CONF_WEIGHTS, {}),
+                        **user_input.get(CONF_WEIGHTS, {}),
+                    }
+                    if ratings:
+                        user_input[CONF_WEIGHTS] = {
+                            member: float(ratings.get(member, 1))
+                            for member in user_input[CONF_MEMBERS]
+                        }
                     return self.async_update_reload_and_abort(
                         entry,
                         title=name,
-                        data=user_input,
+                        data_updates=user_input,
                         reload_even_if_entry_is_unchanged=False,
                     )
                 return self.async_create_entry(title=name, data=user_input)
 
         return self.async_show_form(
             step_id="user",
-            data_schema=_schema(user_input or (entry.data if entry else {})),
+            data_schema=_schema(self.hass, entry, user_input),
             errors=errors,
         )
 
