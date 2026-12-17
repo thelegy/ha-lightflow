@@ -2,32 +2,81 @@
 
 # Lightflow
 
-A design and executable prototype for a Home Assistant integration that turns ordinary dimmable lights with native fades into virtual lamps. Each lamp can follow the sun, play a scene, and respond to temporary requests without losing its place.
+Lightflow combines one or more dimmable lights into a single Home Assistant lamp. It uses the bulbs’ native fades for animations. Motion and doorbell alerts can take over temporarily while the scene keeps time in the background.
 
-**Status** · Design prototype. No Home Assistant installation, device control, or network access required. The custom component is still to be built.
+**Tested with Home Assistant 2026.12.2 and simulated lights.** Physical fade timing and interruption still need hardware testing. Earlier Home Assistant versions may lack the action and form APIs used here.
 
-[Architecture and interaction rules](ARCHITECTURE.md) · [Reference model](model.py) · [Tests](test_model.py)
+## Install and configure
 
-Run with Python 3.10+ from the repository root.
+1. Copy the [lightflow folder](custom_components/lightflow) into `custom_components` in your Home Assistant configuration directory. If you have the component ZIP, extract it at the root of that configuration directory. Check for `custom_components/lightflow/manifest.json`.
+2. Restart Home Assistant. Open **Settings → Devices & services → Integrations → Add integration** and search for **Lightflow**.
+3. Name the lamp and choose individual lights that are online and support brightness and transitions. Use each bulb in just one Lightflow lamp. Avoid groups and other automations that control the same bulbs directly.
+4. Drag the bulbs into turn-on order and save. To edit a lamp, open **Lightflow** under Integrations and choose **⋮ → Reconfigure** on its entry.
 
-```sh
-python3 model.py
-python3 -m unittest -v
+The first bulb stays lit longest. At half brightness, three equal bulbs run at roughly 100%, 50% and off. **Adjust white temperature with daylight** is on by default. Dimming and lower sun elevation warm the light. Without `sun.sun` elevation, Lightflow uses the midpoint of the daylight range. Each bulb follows the colors it supports.
+
+For a lamp with multiple bulbs, **Reconfigure** also lets you calibrate them. Leave **Relative light output** at 1 for equal bulbs, or enter each bulb’s lumen rating, for example 800 and 400. **Dimming overlap** ranges from 0% for sequential dimming to 100% for simultaneous dimming. After adding or renaming a physical light, save its new entity ID and reopen the form to set its rating.
+
+## Control the lamp
+
+Use the new `light` entity for power, brightness, color and transitions. Select **breathe** for a minute-long loop from 20% to 80% and back, or **spectrum** to add cycling hues. Selecting the **off** effect stops the loop at the current brightness. Switching the lamp off keeps it dark until you turn it back on, even if motion fires.
+
+When you set a manual fade, the dashboard shows the requested brightness immediately. A brightness step during the fade uses that destination. A color change without its own transition follows the remaining fade time.
+
+Lightflow resolves brightness and color separately. From highest priority to lowest, the sources are blackout, notification, manual control, motion, scene and the initial lamp state. A brightness-only motion request can leave a scene’s colors running. When motion should take over again after a dashboard edit, release the `manual` key.
+
+If you control a member bulb directly in Home Assistant, Lightflow yields that bulb until the next virtual light command. Blackout still takes priority. External remotes may omit the Home Assistant user ID that Lightflow uses to recognize a manual change.
+
+## Automations
+
+Target the virtual lamp. Give each behavior a distinct `key` and reuse it to update or release that behavior. Reserve `base`, `manual` and `scene` for Lightflow. For standard `light.turn_on` and `light.turn_off` actions, avoid targeting both the virtual lamp and its physical bulbs in the same call.
+
+| Action | Behavior |
+| --- | --- |
+| `lightflow.play` | Start or replace the loop with `breathe` or `spectrum`. Target multiple lamps in one call to synchronize them. The two-second `warm_double_pulse` notification skips dark lamps unless `wake: true`. Blackout always wins. |
+| `lightflow.request` | Set `brightness_pct`, `color_temp_kelvin` or both. The default source is `motion`, with a 90-second timeout. Repeating the request renews it. Sources `manual` and `blackout` last until released unless you supply `ttl` in seconds. Blackout needs only a key and source. |
+| `lightflow.inhibit` | Suppress one or more sources from `motion`, `scene` and `notification`. Hidden requests continue to age. |
+| `lightflow.release` | Remove the request, loop or inhibitor with the given key. |
+
+### Try an interruption
+
+Paste this into a new Home Assistant script’s YAML editor. Replace `light.study` with your lamp and turn it on before running the script.
+
+```yaml
+alias: Lightflow interruption demo
+sequence:
+  - action: lightflow.play
+    target: {entity_id: light.study}
+    data: {key: evening, preset: breathe}
+  - delay: 18
+  - action: lightflow.request
+    target: {entity_id: light.study}
+    data: {key: hall_motion, brightness_pct: 90, ttl: 7}
+  - delay: 1
+  - action: lightflow.inhibit
+    target: {entity_id: light.study}
+    data: {key: movie, sources: [motion]}
+  - delay: 1
+  - action: lightflow.release
+    target: {entity_id: light.study}
+    data: {key: movie}
+  - delay: 4
+  - action: lightflow.play
+    target: {entity_id: light.study}
+    data: {key: doorbell, preset: warm_double_pulse}
 ```
 
-With uv, use `uv run --no-project python model.py` and `uv run --no-project python -m unittest -v`.
+Motion expires at second 25 during the doorbell pulse. At second 26 the scene is at **72%**. With the default **Return fade duration** of 0.5 seconds, the lamp aims for **73% at second 26.5** and continues toward 80% at second 30. The loop keeps playing until you stop or replace it.
 
-## What to look for
+## Check your hardware
 
-A scene rises from 20% to 80% in 30 seconds and fades back over the next 30. Motion requests 90% at second 18. The bell requests full brightness and a fixed white at second 24.
+- Before installing Lightflow, you can check interruption with a single dimmable bulb and the standard **Light: Turn on** action. Choose a lamp already on at a steady level and note its brightness. Set it to 30%, then request 70% over 12 seconds. Six seconds into that fade, request 35% over 8 seconds. The bulb should reverse direction promptly. Restore the original brightness afterward. Watch the bulb itself, since some integrations report the destination immediately.
+- Try one bulb first. Watch for a smooth reversal at the peak and a clean interruption when motion starts. If the bulb queues or ignores commands, shorten **Maximum fade duration** from its 60-second default.
+- Test off and on mid-fade, then add the remaining bulbs and check their order. A bulb that goes offline keeps its place and rejoins when available.
+- Use **Download diagnostics** on the Lightflow entry to investigate unexpected behavior. After a restart, Lightflow restores the dashboard target, looping scene and untimed blackouts. Automations should reapply other requests and inhibitors if they are still needed.
 
-| Second | Visible source | Lamp | Three bulb levels (0–255) |
-| ---: | --- | ---: | --- |
-| 12 | Scene | 44% | 255, 82, 0 |
-| 18 | Motion | 90% | 255, 255, 179 |
-| 24 | Doorbell | 100% | 255, 255, 255 |
-| 25 | Doorbell, motion expires | 100% | 255, 255, 255 |
-| 27 | Scene | 74% | 255, 255, 56 |
-| 30 | Scene | 80% | 255, 255, 102 |
+## Development
 
-The model computes logical targets. A physical lamp takes time to reach them. The tests cover arbitration, hidden expiry, inhibition, independent white control, loop phase and native fade boundaries. Color tracks, solar input, device feedback, persistence and Home Assistant entities are design work only.
+Run `./test` with [uv](https://docs.astral.sh/uv/) installed. Use `./test tests/test_actions.py` for the interruption scenario. No physical lights are needed.
+
+[Architecture](ARCHITECTURE.md) · [Decision records](adr.md)
