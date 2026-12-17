@@ -1,0 +1,127 @@
+request:
+  name: Request
+  description: Submit or update a lighting request on one or more Lightflow lamps.
+  target:
+    entity:
+      integration: lightflow
+      domain: light
+  fields:
+    key:
+      name: Key
+      description: Stable identifier for this request. Reusing a key replaces or extends it.
+      required: true
+      example: hall_motion
+      selector:
+        text:
+    source:
+      name: Source
+      description: Priority class for the request. Blackout forces the lamp off without brightness or color attributes.
+      default: motion
+      selector:
+        select:
+          options:
+            - motion
+            - manual
+            - blackout
+    brightness_pct:
+      name: Brightness
+      description: Target brightness percentage (0 turns the lamp off). Required unless color temperature is set or source is blackout.
+      selector:
+        number:
+          min: 0
+          max: 100
+          step: any
+          unit_of_measurement: "%"
+    color_temp_kelvin:
+      name: Color temperature
+      description: Target white color temperature in Kelvin.
+      selector:
+        color_temp:
+          unit: kelvin
+          min: 1000
+          max: 10000
+    ttl:
+      name: Time to live
+      description: Optional lease duration in seconds before the request expires.
+      example: 90
+      selector:
+        number:
+          min: 0.1
+          step: any
+          mode: box
+          unit_of_measurement: seconds
+
+inhibit:
+  name: Inhibit
+  description: Temporarily suppress requests from selected source classes until released.
+  target:
+    entity:
+      integration: lightflow
+      domain: light
+  fields:
+    key:
+      name: Key
+      description: Stable identifier for this inhibitor. Use the same key with release to remove it.
+      required: true
+      example: movie
+      selector:
+        text:
+    sources:
+      name: Sources
+      description: Source classes to suppress.
+      required: true
+      selector:
+        select:
+          multiple: true
+          options:
+            - motion
+            - scene
+            - notification
+
+release:
+  name: Release
+  description: Remove an active request, preset, or inhibitor by key.
+  target:
+    entity:
+      integration: lightflow
+      domain: light
+  fields:
+    key:
+      name: Key
+      description: Key of the request, preset, or inhibitor to remove.
+      required: true
+      example: hall_motion
+      selector:
+        text:
+
+play:
+  name: Play
+  description: Start a built-in Lightflow scene or notification pulse with a shared start time across targeted lamps.
+  target:
+    entity:
+      integration: lightflow
+      domain: light
+  fields:
+    key:
+      name: Key
+      description: Stable identifier for this preset playback.
+      required: true
+      example: front_door
+      selector:
+        text:
+    preset:
+      name: Preset
+      description: Built-in scene or notification pulse to play.
+      required: true
+      selector:
+        select:
+          options:
+            - breathe
+            - spectrum
+            - warm_double_pulse
+    wake:
+      name: Wake
+      description: Allow warm_double_pulse to wake a lamp that is currently off.
+      default: false
+      selector:
+        boolean:

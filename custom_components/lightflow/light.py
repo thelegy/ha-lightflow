@@ -11,7 +11,7 @@ from homeassistant.components.light import (
 )
 from homeassistant.components.light import LightServiceArgument as Arg
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import Event, EventStateChangedData, HomeAssistant
+from homeassistant.core import Event, EventStateChangedData, HomeAssistant, ServiceCall
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.event import async_track_state_change_event
@@ -162,3 +162,16 @@ class LightflowLight(LightEntity, RestoreEntity):
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         await self.async_turn_on(**kwargs, brightness=0)
+
+    async def async_action(self, call: ServiceCall, now: float) -> None:
+        """Handle a keyed request, inhibitor, effect or release from an automation."""
+        controller = self.controller
+        try:
+            controller.lamp.apply(call.service, now, **call.data)
+        except ValueError as err:
+            raise ServiceValidationError(str(err)) from err
+        controller.managed = controller.managed or any(
+            demand.source != "base" for demand in controller.lamp.active(now)
+        )
+        self.async_set_context(call.context)
+        await controller.async_refresh(call.context, replay=call.service == "play")
