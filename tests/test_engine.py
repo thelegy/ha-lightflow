@@ -17,8 +17,7 @@ def test_hidden_motion_expires_and_scene_resumes_in_phase() -> None:
     motion = Demand("hall", "motion", 0.9, until=25)
     bell = Demand("bell", "notification", 1, 4500, until=27)
     active = [SCENE, motion, bell]
-    assert resolve(24, active, 0.5).wake == 25
-    hold = plan(25, active, 0.5, TRIO, limit=1)
+    hold = plan(24, active, 0.5, TRIO, limit=1)
     assert (hold.end, hold.color, hold.brightness) == (27, 4500, (255,) * 3)
     resumed = resolve(27, active, 0.5)
     assert resumed == resolve(27, [SCENE], 0.5)

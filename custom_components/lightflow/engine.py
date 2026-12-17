@@ -92,7 +92,7 @@ class Frame:
 
 def _winners(
     now: float, demands: Iterable[Demand]
-) -> tuple[Demand | None, Demand | None, float]:
+) -> tuple[Demand | None, Demand | None]:
     # Stable sort puts the most recently created request first on ties.
     active = [d for d in demands if now < d.until]
     active.reverse()
@@ -100,7 +100,6 @@ def _winners(
     return (
         next((d for d in active if d.level is not None), None),
         next((d for d in active if d.color is not None), None),
-        min((d.until for d in active), default=inf),
     )
 
 
@@ -109,7 +108,6 @@ def _frame(
     daylight: float,
     owner: Demand | None,
     tint: Demand | None,
-    expiry: float,
 ) -> Frame:
     level = owner.level if owner and owner.level is not None else 0.0
     color = tint.color if tint else None
@@ -127,7 +125,8 @@ def _frame(
     return Frame(
         level,
         color,
-        min(boundary, expiry),
+        # A hidden lease can expire without interrupting the visible fade.
+        min(boundary, owner.until if owner else inf, tint.until if tint else inf),
         owner.key if owner else None,
         tint.key if tint else None,
         isfinite(boundary),
