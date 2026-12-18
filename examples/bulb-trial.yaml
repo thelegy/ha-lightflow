@@ -1,5 +1,5 @@
 alias: Lightflow 30-second bulb trial
-description: Check whether an already-on bulb can reverse a native fade mid-transition.
+description: Compare a full rise with a second rise interrupted halfway through.
 mode: single
 sequence:
   - variables:
@@ -10,27 +10,40 @@ sequence:
     then:
       - stop: Choose one physical bulb that is on and reports its brightness.
         error: true
-  - action: light.turn_on
+  - alias: Set the starting level
+    action: light.turn_on
     target: {entity_id: "{{ bulb }}"}
-    data: {brightness_pct: 30, transition: 2}
+    data: {brightness_pct: 10, transition: 1}
   - delay: 2
-  - action: light.turn_on
+  - alias: First rise — let the bulb reach 90%
+    action: light.turn_on
     target: {entity_id: "{{ bulb }}"}
-    data: {brightness_pct: 70, transition: 12}
-  - delay: 6
-  - action: light.turn_on
+    data: {brightness_pct: 90, transition: 8}
+  - delay: 10
+  - variables:
+      reported_full: "{{ state_attr(bulb, 'brightness') }}"
+  - alias: Reset to the same starting level
+    action: light.turn_on
     target: {entity_id: "{{ bulb }}"}
-    data: {brightness_pct: 35, transition: 12}
+    data: {brightness_pct: 10, transition: 1}
+  - delay: 2
+  - alias: Second rise — same target and speed
+    action: light.turn_on
+    target: {entity_id: "{{ bulb }}"}
+    data: {brightness_pct: 90, transition: 8}
   - delay: 4
-  - action: light.turn_on
+  - variables:
+      reported_before_reversal: "{{ state_attr(bulb, 'brightness') }}"
+  - alias: Interrupt halfway and return to 10% in one second
+    action: light.turn_on
     target: {entity_id: "{{ bulb }}"}
-    data: {brightness_pct: 60, transition: 2}
-  - delay: 4
-  - action: light.turn_on
-    target: {entity_id: "{{ bulb }}"}
-    data: {brightness_pct: 35, transition: 4}
-  - delay: 8
-  - action: light.turn_on
-    target: {entity_id: "{{ bulb }}"}
-    data: {brightness: "{{ original }}", transition: 6}
+    data: {brightness_pct: 10, transition: 1}
+  - delay: 2
+  - variables:
+      reported_after_reversal: "{{ state_attr(bulb, 'brightness') }}"
   - delay: 6
+  - alias: Restore the original brightness
+    action: light.turn_on
+    target: {entity_id: "{{ bulb }}"}
+    data: {brightness: "{{ original }}", transition: 4}
+  - delay: 4
