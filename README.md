@@ -98,6 +98,13 @@ The script trace includes `reported_full`, `reported_before_reversal` and `repor
 - Test off and on mid-fade, then add the remaining bulbs and check their order. A bulb that goes offline keeps its place and rejoins when available.
 - Use **Download diagnostics** on the Lightflow entry to investigate unexpected behavior. After a restart, Lightflow restores the dashboard target, looping scene and untimed blackouts. Automations should reapply other requests and inhibitors if they are still needed.
 
+### Missing integration icon
+
+Open **Settings → Devices & services → Integrations** in a private browser window.
+
+- If the icon appears there, leave the Lightflow card visible in your usual browser for a few seconds and reload. Home Assistant can [show a cached placeholder while fetching the new icon](https://github.com/home-assistant/frontend/blob/20261125.5/src/entrypoints/service-worker.ts#L107-L125).
+- If both windows show the placeholder, check `integration_manifest.version` in the Lightflow entry’s diagnostics. Version 0.1.1 introduced `custom_components/lightflow/brand/icon.png`. If the version is older or the file is missing, copy the complete integration folder into the active configuration directory and restart Home Assistant.
+
 ## Development
 
 Run `./test` with [uv](https://docs.astral.sh/uv/) installed. Use `./test tests/test_actions.py` for the interruption scenario. No physical lights are needed.
