@@ -4,7 +4,7 @@
 
 Lightflow combines one or more dimmable lights into a single Home Assistant lamp. It uses the bulbs’ native fades for animations. Motion and doorbell alerts can take over temporarily while the scene keeps time in the background.
 
-**Tested with Home Assistant 2026.12.2 and simulated lights.** Physical fade timing and interruption still need hardware testing. Earlier Home Assistant versions may lack the action and form APIs used here.
+**Tested with Home Assistant 2026.12.2 and simulated lights.** In a separate [bulb trial](#run-a-30-second-bulb-trial), one physical bulb visibly reversed an eight-second fade halfway through. Fade behavior varies by device. Earlier Home Assistant versions may lack the action and form APIs used here.
 
 ## Install and configure
 
@@ -90,7 +90,7 @@ This optional check uses Home Assistant's built-in light actions. You can run it
 
 If the second rise reaches the same peak as the first, the bulb may queue or ignore the interruption. Try a shorter **Maximum fade duration** in Lightflow. If both rises are instant jumps, check whether the bulb and its Home Assistant integration support transitions. If you stop the script or it fails, restore the noted brightness manually.
 
-The script trace includes `reported_full`, `reported_before_reversal` and `reported_after_reversal` on Home Assistant’s 1–255 scale. Some devices report the requested destination before they reach it, so use the visible change to judge the result.
+The script trace includes `reported_full`, `reported_before_reversal` and `reported_after_reversal` on Home Assistant’s 1–255 scale. **A visibly shorter second rise counts as a pass even if the first two readings both show 230.** Some devices report the 90% target as soon as the fade starts.
 
 ## Check Lightflow after installation
 
