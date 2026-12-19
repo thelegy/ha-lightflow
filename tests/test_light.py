@@ -1,8 +1,11 @@
 """Drive the virtual lamp through Home Assistant and inspect the physical lights."""
 
 import asyncio
+from datetime import timedelta
 
 from homeassistant.components.light import ColorMode
+
+from custom_components.lightflow import controller
 
 
 async def command(hass, service, **data):
@@ -15,7 +18,7 @@ async def command(hass, service, **data):
 async def test_dashboard_edits_during_a_slow_turn_on(
     hass, add_bulb, add_lamp, monkeypatch
 ):
-    hass.states.async_set("sun.sun", "above_horizon", {"elevation": 30})
+    hass.states.async_set("sun.sun", "above_horizon", {"elevation": 40})
     bulb = await add_bulb("light.one", modes={ColorMode.COLOR_TEMP})
     await add_lamp(bulb)
     start = hass.loop.time()
@@ -40,13 +43,18 @@ async def test_dashboard_edits_during_a_slow_turn_on(
 async def test_manual_color_tracks_sun_without_drift_after_reload(
     hass, add_bulb, add_lamp
 ):
-    bulb = await add_bulb("light.one", modes={ColorMode.COLOR_TEMP, ColorMode.HS})
+    bulb = await add_bulb(
+        "light.one", modes={ColorMode.COLOR_TEMP, ColorMode.HS}, brightness=128
+    )
     entry_id = await add_lamp(bulb, dim_to_warm=False)
-    hass.states.async_set("sun.sun", "above_horizon", {"elevation": 30})
-    await command(hass, "turn_on", brightness=128, color_temp_kelvin=4000)
+    hass.states.async_set("sun.sun", "above_horizon", {"elevation": 40})
+    await command(hass, "turn_on", color_temp_kelvin=4000, transition=8)
+    hass.states.async_set("sun.sun", "above_horizon", {"elevation": 41})
+    await hass.async_block_till_done()
+    assert len(bulb.calls) == 1  # Clamped daylight leaves the 8-second fade alone.
     assert bulb.color_temp_kelvin == 4000
 
-    hass.states.async_set("sun.sun", "below_horizon", {"elevation": -6})
+    hass.states.async_set("sun.sun", "below_horizon", {"elevation": -10})
     await hass.async_block_till_done()
     assert bulb.color_temp_kelvin == 2379
     assert hass.states.get("light.study").attributes["color_temp_kelvin"] == 4000
@@ -59,7 +67,7 @@ async def test_manual_color_tracks_sun_without_drift_after_reload(
     assert bulb.hs_color == night
     assert hass.states.get("light.study").attributes["hs_color"] == (300, 100)
 
-    hass.states.async_set("sun.sun", "above_horizon", {"elevation": 30})
+    hass.states.async_set("sun.sun", "above_horizon", {"elevation": 40})
     await hass.async_block_till_done()
     assert bulb.hs_color == (300, 100)
 
@@ -118,6 +126,118 @@ async def test_adopt_then_dim_with_sun_and_per_bulb_limits(hass, add_bulb, add_l
     assert not third.is_on
     await command(hass, "turn_off")
     assert not any(b.is_on for b in (first, second, third))
+
+
+def solar_clock(hass, monkeypatch):
+    """Advance the lamp clock and a rising sun together, between HA reports."""
+    hass.states.async_set("sun.sun", "above_horizon", {"elevation": 12})
+    reference = hass.states.get("sun.sun").last_updated
+    start = hass.loop.time()
+    elapsed = 0
+    monkeypatch.setattr(hass.loop, "time", lambda: start + elapsed)
+    monkeypatch.setattr(
+        controller.dt_util, "utcnow", lambda: reference + timedelta(seconds=elapsed)
+    )
+    monkeypatch.setattr(
+        controller,
+        "elevation",
+        lambda observer, at: 12 + 0.003 * (at - reference).total_seconds(),
+    )
+
+    async def advance_to(seconds):
+        nonlocal elapsed
+        elapsed = seconds
+        await asyncio.sleep(0)
+        await hass.async_block_till_done()
+
+    return advance_to
+
+
+async def test_steady_light_follows_sun_until_interrupted(
+    hass, add_bulb, add_lamp, monkeypatch
+):
+    advance_to = solar_clock(hass, monkeypatch)
+    bulb = await add_bulb("light.one", modes={ColorMode.COLOR_TEMP})
+    await add_lamp(bulb)
+    await command(hass, "turn_on", brightness=255)
+    assert bulb.calls[-1][1]["transition"] == 0
+    assert bulb.color_temp_kelvin == 3850
+
+    await advance_to(0.1)
+    assert bulb.calls[-1][1]["transition"] == 60
+    assert bulb.color_temp_kelvin == 3862
+    await advance_to(20)
+    hass.states.async_set(
+        "sun.sun",
+        "above_horizon",
+        {"elevation": 12.06},
+        timestamp=controller.dt_util.utcnow().timestamp(),
+    )
+    await hass.async_block_till_done()
+    # Neither a routine sun report nor motion behind the manual level
+    # should restart the running fade.
+    await hass.services.async_call(
+        "lightflow",
+        "request",
+        {"entity_id": "light.study", "key": "hall", "brightness_pct": 50},
+        blocking=True,
+    )
+    assert len(bulb.calls) == 2
+    await advance_to(60.2)
+    assert bulb.color_temp_kelvin == 3873
+    assert hass.states.get("light.study").attributes["color_temp_kelvin"] == 5000
+
+    await command(hass, "turn_off")
+    assert bulb.calls[-1] == ("turn_off", {"transition": 0})
+    await advance_to(130)
+    assert len(bulb.calls) == 4
+
+
+async def test_manual_replacement_applies_before_bounded_solar_fade(
+    hass, add_bulb, add_lamp, monkeypatch
+):
+    advance_to = solar_clock(hass, monkeypatch)
+    bulb = await add_bulb("light.one", modes={ColorMode.COLOR_TEMP})
+    await add_lamp(bulb, fade_limit=600)
+    await command(hass, "turn_on", brightness=255, transition=30)
+    await advance_to(10)
+    await hass.services.async_call(
+        "lightflow",
+        "request",
+        {
+            "entity_id": "light.study",
+            "key": "manual",
+            "source": "manual",
+            "brightness_pct": 60,
+            "ttl": 45,
+        },
+        blocking=True,
+    )
+    assert bulb.brightness == 153 and bulb.calls[-1][1]["transition"] == 0
+    await advance_to(11)
+    assert bulb.calls[-1][1]["transition"] == 44  # Ends at expiry.
+    await advance_to(55)
+    assert not bulb.is_on
+
+
+async def test_solar_targets_follow_bulb_handoffs(
+    hass, add_bulb, add_lamp, monkeypatch
+):
+    advance_to = solar_clock(hass, monkeypatch)
+    first = await add_bulb("light.one", modes={ColorMode.COLOR_TEMP})
+    second = await add_bulb("light.two", modes={ColorMode.COLOR_TEMP})
+    await add_lamp(first, second, dim_to_warm=False)
+
+    await command(hass, "turn_on", brightness=255, transition=40)
+    # The first bulb reaches full brightness at 12.06° solar elevation.
+    assert first.calls[-1][1]["transition"] == 20
+    assert first.color_temp_kelvin == 3854
+    assert not second.is_on
+
+    await advance_to(20)
+    # No new sun report. Both bulbs should target 12.12° at the original deadline.
+    assert second.calls[-1][1]["transition"] == 20
+    assert first.color_temp_kelvin == second.color_temp_kelvin == 3858
 
 
 async def test_unload_during_fade_then_interrupt_and_restore_off(

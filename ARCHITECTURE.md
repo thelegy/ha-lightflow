@@ -43,7 +43,11 @@ The effect picker explicitly starts a scene, including from off. A loop requeste
 
 A looping track samples `(now - start) % duration`. Between keyframes, brightness is linear and hue travels the shorter arc around the color wheel. Finite tracks hold their final value until the request expires or is replaced.
 
-[controller.py](custom_components/lightflow/controller.py) owns one timer per lamp. Its next endpoint is the earliest relevant keyframe, visible owner’s deadline, member ramp boundary or duration cap. The planner samples the outgoing owners at that endpoint. A held request stays steady up to its expiry. The next callback resolves the new winners. With no visible animation, the controller waits for a deadline or an event.
+[controller.py](custom_components/lightflow/controller.py) owns one timer per lamp. Its next endpoint is the earliest relevant keyframe, visible owner’s deadline, member ramp boundary or duration cap. The planner samples the outgoing owners at that endpoint. A held request retains its base color and level up to its expiry. The next callback resolves the new winners.
+
+Each fade uses the predicted elevation at its endpoint. Lightflow adds the change in Astral elevation since the timestamp of the last `sun.sun` reading to that reading, using Home Assistant's configured observer. This accounts for several fades between reports. A new report informs the next segment without restarting the current one. Losing or regaining the sun source triggers an immediate recalculation.
+
+For a steady lamp, a solar fade starts after any requested transition or return fade. It ends at the earliest of five minutes, the lamp's duration limit or the winning request's expiry. When the current and predicted colors are identical after bulb limits, the lamp waits for another event or expiry.
 
 For the 60-second `breathe` loop, the rising half is `B(t) = 0.20 + 0.02 × t`. If an alert ends at second 26 the logical brightness is 72%. A 0.5-second return targets 73% at second 26.5, then reaches 80% in the remaining 3.5 seconds. A zero return sends the current value immediately and gives the device a separate command interval before the next fade.
 

@@ -26,6 +26,8 @@ The color you choose is the lamp's **base color**. The dashboard keeps showing t
 - **Adjust colors with daylight** warms the lamp as the sun goes down. At full brightness, a 4000 K selection gives 4000 K by day and about 2380 K at night, subject to each bulb's limits. Without a solar elevation reading Lightflow uses the midpoint of the daylight range.
 - **Warm colors when dimming** has the strongest effect on white, a smaller effect on pastels and none on fully saturated colors. At half brightness in full daylight, a 4000 K selection gives about 3000 K.
 
+With daylight enabled, a steady lamp fades toward the predicted color for the next minute. **Maximum fade duration** sets the interval, up to five minutes. Lightflow skips the fade when no lit bulb can show a change. During an animation, each segment already targets the sun angle expected at its end. Manual changes take effect first, then daylight tracking continues.
+
 Both settings are on for new lamps. When upgrading from 0.1.x, both inherit your previous daylight setting. Change them independently under **Reconfigure**. Disabling both sends explicit colors unchanged within each bulb's capabilities. Without a selected color the lamp can retain its existing white.
 
 ## Control the lamp

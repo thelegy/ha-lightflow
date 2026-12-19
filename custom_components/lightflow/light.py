@@ -23,7 +23,7 @@ from homeassistant.helpers.restore_state import (
 from homeassistant.util.color import color_temperature_to_hs
 
 from .const import SCENES
-from .controller import Controller
+from .controller import Controller, sun_elevation
 from .engine import Frame
 from .output import available, capabilities
 
@@ -97,7 +97,13 @@ class LightflowLight(LightEntity, RestoreEntity):
         member = event.data["entity_id"]
         old, new = event.data["old_state"], event.data["new_state"]
         if member == "sun.sun":
-            if not controller.managed:
+            # An active segment already targets its future solar position.
+            # Re-anchor at its deadline unless the sun source disappears or returns.
+            if not controller.managed or (
+                controller.following_sun
+                and sun_elevation(old) is not None
+                and sun_elevation(new) is not None
+            ):
                 return
         elif available(old) != available(new):
             controller.forget(member)

@@ -22,6 +22,10 @@ After an override, a short join aims at the future scene value when the bulb wil
 
 The dashboard reports the target of an explicit manual fade. Home Assistant computes brightness steps from the published value, so reporting the starting value on a slow fade from off can cause a small dimming request to switch the lamp off. Automated scenes report their clock-based level at decision points.
 
+## Forecast daylight at each fade endpoint
+
+Sun updates can be minutes apart. Applying each reading immediately makes the color change in steps. We use the solar calculation already available in Home Assistant to aim native transitions at the expected color. Scenes retain their timing and steady lamps reuse the same timer. A five-minute ceiling on daylight-only fades limits error as the sun changes speed. The lamp's shorter hardware limit still takes precedence.
+
 ## Make the common lamp easy to configure
 
 Equal-output bulbs dim sequentially by default. Relative output and overlap are optional adjustments for fixtures with different bulbs or visible gaps in brightness. Reconfiguration associates ratings with entity IDs, so dragging a bulb leaves its rating attached. Each bulb retains its position when another goes offline. Redistributing power would unexpectedly brighten the remaining bulbs.

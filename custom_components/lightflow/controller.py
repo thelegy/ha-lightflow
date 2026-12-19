@@ -3,12 +3,16 @@
 import asyncio
 import logging
 from collections.abc import Callable, Mapping
+from datetime import timedelta
 from math import inf, isfinite
 from typing import Any
 
+from astral.sun import elevation  # type: ignore[import-untyped]
 from homeassistant.const import STATE_ON
 from homeassistant.core import Context, HomeAssistant, State, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.sun import get_astral_observer
+from homeassistant.util import dt as dt_util
 
 from .const import (
     CONF_CIRCADIAN,
@@ -24,6 +28,14 @@ from .lamp import Lamp
 from .output import adjust_color, async_send, available, member_color
 
 _LOGGER = logging.getLogger(__name__)
+
+# Bound the linear approximation even when bulbs accept very long transitions.
+_SOLAR_HORIZON = 300
+
+
+def sun_elevation(state: State | None) -> float | None:
+    value = state.attributes.get("elevation") if state and available(state) else None
+    return value if isinstance(value, (int, float)) else None
 
 
 def _observed_color(state: State) -> Color | None:
@@ -60,6 +72,7 @@ class Controller:
         self.frame: Frame | None = None
         self.managed = False
         self.next_wake = inf
+        self.following_sun = False
         self.faults: set[str] = set()
         self.yielded: set[str] = set()
         self._sent: dict[str, tuple[int, Color | None, float]] = {}
@@ -68,12 +81,39 @@ class Controller:
         self._generation = 0
         self._closed = False
 
-    def _daylight(self) -> float:
+    def _daylight(self, seconds: float) -> float:
+        """Project from HA's last reading, which can be several fades old."""
         sun = self.hass.states.get("sun.sun")
-        elevation = sun.attributes.get("elevation") if sun else None
-        if not isinstance(elevation, (float, int)):
+        if sun is None or (angle := sun_elevation(sun)) is None:
             return 0.5
-        return min(1.0, max(0.0, (elevation + 6) / 36))
+        observer = get_astral_observer(self.hass)
+        end = dt_util.utcnow() + timedelta(seconds=seconds)
+        angle += elevation(observer, end) - elevation(observer, sun.last_updated)
+        return min(1.0, max(0.0, (angle + 6) / 36))
+
+    def _color_at(self, fade: Fade, seconds: float) -> Color:
+        return adjust_color(
+            fade.color,
+            self._daylight(seconds) if self.circadian else 1,
+            fade.level if self.dim_to_warm else 1,
+        )
+
+    def _visible_shift(
+        self,
+        start: Color | None,
+        end: Color,
+        brightness: tuple[int, ...],
+        ready: set[str],
+    ) -> bool:
+        """Only schedule solar work when a lit bulb can render the change."""
+        if start == end:
+            return False
+        for member, value in zip(self.members, brightness, strict=True):
+            if value and member in ready:
+                state = self.hass.states.get(member)
+                if member_color(state, start) != member_color(state, end):
+                    return True
+        return False
 
     def _adopt(self) -> None:
         """Observe the existing lamp without moving any bulbs on installation."""
@@ -118,12 +158,17 @@ class Controller:
         if generation == self._generation:
             self.hass.async_create_task(self.async_refresh(), "Lightflow fade")
 
+    def _schedule(self, wake: float) -> None:
+        self.next_wake = wake
+        self._timer = self.hass.loop.call_at(wake, self._wake, self._generation)
+
     def _cancel_timer(self) -> None:
         self._generation += 1
         if self._timer:
             self._timer.cancel()
             self._timer = None
         self.next_wake = inf
+        self.following_sun = False
 
     async def async_close(self) -> None:
         """Invalidate pending work and drain any service calls already sent."""
@@ -140,6 +185,7 @@ class Controller:
         replay: bool = False,
     ) -> None:
         """Reconcile the latest intent, discarding changes superseded while busy."""
+        solar_end = self.next_wake if self.following_sun else None
         self._cancel_timer()
         generation = self._generation
         async with self._lock:
@@ -173,6 +219,20 @@ class Controller:
                 # An immediate dashboard change may leave the other channel
                 # moving. Apply the edit before planning the remaining track.
                 join = transition
+            elif context is not None and join is None and not frame.animated:
+                # Renewals and hidden requests must not restart a solar fade.
+                if (
+                    solar_end is not None
+                    and now < solar_end <= frame.wake
+                    and previous
+                    and not previous.animated
+                    and (previous.level, previous.color) == (frame.level, frame.color)
+                ):
+                    self.following_sun = True
+                    self._schedule(solar_end)
+                    return
+                # A changed target under the same key takes effect immediately.
+                join = 0
             # A soft join targets the scene where it will be when the fade ends.
             # A zero-length join needs a separate turn before the next fade.
             if frame.animated and join == 0:
@@ -189,29 +249,50 @@ class Controller:
                     duration = fade.end - now
                 else:
                     duration = min(self.limit, join or 0, fade.end - now)
+            brightness = self.layout.members(fade.level)
+            wake = fade.end
             color = fade.color if frame.color_owner else None
             if self.adaptive:
-                color = adjust_color(
-                    fade.color,
-                    self._daylight() if self.circadian else 1,
-                    fade.level if self.dim_to_warm else 1,
+                color = self._color_at(fade, duration)
+            self.following_sun = self.circadian and frame.animated
+            if (
+                self.circadian
+                and not frame.animated
+                and fade.level
+                and now + duration < wake
+            ):
+                horizon = min(_SOLAR_HORIZON, self.limit, wake - now - duration)
+                future = self._color_at(fade, duration + horizon)
+                self.following_sun = self._visible_shift(
+                    color, future, brightness, ready
                 )
-            brightness = self.layout.members(fade.level)
+                # Let a command or return fade land first. On subsequent
+                # updates always aim forward, even across a rounding plateau.
+                if join is None:
+                    duration = horizon
+                    color = future
+                if self.following_sun:
+                    wake = min(wake, now + max(duration, 0.05))
             # An outgoing child context identifies our own state echoes. A direct
             # dashboard command to a physical member carries its own user ID.
             outgoing = Context(parent_id=context.id if context else None)
             await asyncio.gather(
                 *(
                     self._send(
-                        member, value, color if value else None, duration, now, outgoing
+                        member,
+                        value,
+                        color if value else None,
+                        duration,
+                        now,
+                        outgoing,
+                        retime=frame.animated or join is not None,
                     )
                     for member, value in zip(self.members, brightness, strict=True)
                     if member in ready
                 )
             )
-            if generation == self._generation and isfinite(fade.end):
-                self.next_wake = fade.end
-                self._timer = self.hass.loop.call_at(fade.end, self._wake, generation)
+            if generation == self._generation and isfinite(wake):
+                self._schedule(wake)
 
     async def _send(
         self,
@@ -221,16 +302,18 @@ class Controller:
         duration: float,
         now: float,
         context: Context,
+        *,
+        retime: bool,
     ) -> None:
         end = now + duration
         color = member_color(self.hass.states.get(member), color)
         previous = self._sent.get(member)
-        # Compare what the bulb can render. Even an identical target needs
-        # replacing when its in-flight transition has a different deadline.
+        # A command or animation can change the deadline of an identical
+        # target. A solar refresh must leave that transition alone.
         if (
             previous
             and previous[:2] == (level, color)
-            and (previous[2] <= now or abs(previous[2] - end) < 0.001)
+            and (not retime or previous[2] <= now or abs(previous[2] - end) < 0.001)
         ):
             return
         try:
