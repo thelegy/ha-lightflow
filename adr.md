@@ -34,6 +34,8 @@ A manual color, scene or notification sets a base color. The dashboard and resta
 
 Daylight shifts white temperatures by a common offset in reciprocal kelvin. This keeps different white choices distinct as daylight fades. For colored light, relative RGB channel gains let us change the balance without adding an orange layer to saturated colors or changing the brightness plan.
 
+Daylight and dimming are independent per lamp. A user may want an evening shift while keeping the same tint across brightness levels. Dimming mimics an incandescent bulb for whites. Weighting it by the square of the unsaturated fraction reduces the effect to a quarter at half saturation and removes it for fully saturated colors. We use the original saturation so daylight cannot change how strongly dimming applies.
+
 ## Observe first and respect direct control
 
 Setup observes the existing brightness until a request takes control. A fresh install must be safe in a room that's already lit. A direct Home Assistant user change yields that bulb until the next virtual light command. Blackout takes precedence. Treating every state report as a takeover would mistake normal fade feedback for a user override. Changes without a user context are inherently ambiguous.

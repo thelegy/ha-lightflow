@@ -27,9 +27,11 @@ def adjust_color(color: Color, daylight: float, level: float) -> Color:
         shifted = 1 / (1 / color + (1 / white - 1 / DEFAULT_WHITE))
         return round(2000 + max(0, shifted - 2000) * level)
 
+    hue, saturation = color
+    warmth = (1 - level) * (1 - saturation / 100) ** 2
+    white -= (white - 2000) * warmth
     if white == DEFAULT_WHITE:
         return color
-    hue, saturation = color
     rgb = hsv_to_rgb(hue / 360, saturation / 100, 1)
     # Relative RGB gains adjust the tint. Brightness belongs to the layout.
     gains = color_temperature_to_rgb(white)

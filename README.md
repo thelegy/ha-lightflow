@@ -17,9 +17,16 @@ Lightflow combines one or more dimmable lights into a single Home Assistant lamp
 
 The first bulb stays lit longest. At half brightness, three equal bulbs run at roughly 100%, 50% and off.
 
-The color you choose is the lamp's **base color**. The dashboard keeps showing that choice while Lightflow warms the physical lights as the sun goes down. This also applies to scenes and automation requests. For example, a 4000 K selection at full brightness gives 4000 K by day and about 2380 K at night, subject to each bulb's limits.
-
 For a lamp with multiple bulbs, **Reconfigure** also lets you calibrate them. Leave **Relative light output** at 1 for equal bulbs, or enter each bulb’s lumen rating, for example 800 and 400. **Dimming overlap** ranges from 0% for sequential dimming to 100% for simultaneous dimming. After adding or renaming a physical light, save its new entity ID and reopen the form to set its rating.
+
+### Adaptive color
+
+The color you choose is the lamp's **base color**. The dashboard keeps showing that choice while Lightflow adjusts the physical bulbs. The same rules apply to scenes, notifications and automation requests.
+
+- **Adjust colors with daylight** warms the lamp as the sun goes down. At full brightness, a 4000 K selection gives 4000 K by day and about 2380 K at night, subject to each bulb's limits. Without a solar elevation reading Lightflow uses the midpoint of the daylight range.
+- **Warm colors when dimming** has the strongest effect on white, a smaller effect on pastels and none on fully saturated colors. At half brightness in full daylight, a 4000 K selection gives about 3000 K.
+
+Both settings are on for new lamps. When upgrading from 0.1.x, both inherit your previous daylight setting. Change them independently under **Reconfigure**. Disabling both sends explicit colors unchanged within each bulb's capabilities. Without a selected color the lamp can retain its existing white.
 
 ## Control the lamp
 

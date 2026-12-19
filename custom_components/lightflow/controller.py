@@ -12,6 +12,7 @@ from homeassistant.exceptions import HomeAssistantError
 
 from .const import (
     CONF_CIRCADIAN,
+    CONF_DIM_TO_WARM,
     CONF_FADE_LIMIT,
     CONF_JOIN_TIME,
     CONF_MEMBERS,
@@ -50,6 +51,8 @@ class Controller:
             config.get(CONF_OVERLAP, 0) / 100,
         )
         self.circadian: bool = config[CONF_CIRCADIAN]
+        self.dim_to_warm: bool = config.get(CONF_DIM_TO_WARM, self.circadian)
+        self.adaptive = self.circadian or self.dim_to_warm
         self.limit: float = config[CONF_FADE_LIMIT]
         self.join: float = config[CONF_JOIN_TIME]
         self.publish = publish
@@ -80,7 +83,7 @@ class Controller:
             state = self.hass.states.get(member)
             if state and state.state == STATE_ON:
                 level += weight * (state.attributes.get("brightness") or 255)
-                if color is None and not self.circadian:
+                if color is None and not self.adaptive:
                     color = _observed_color(state)
         self.lamp.adopt(level / (255 * sum(self.layout.weights)), color)
 
@@ -98,7 +101,7 @@ class Controller:
         ):
             self.forget(member)
         if (
-            not self.circadian
+            not self.adaptive
             and state.state == STATE_ON
             and self.frame
             and self.frame.color_owner is None
@@ -187,11 +190,11 @@ class Controller:
                 else:
                     duration = min(self.limit, join or 0, fade.end - now)
             color = fade.color if frame.color_owner else None
-            if self.circadian:
+            if self.adaptive:
                 color = adjust_color(
                     fade.color,
-                    self._daylight(),
-                    fade.level if not frame.color_owner else 1,
+                    self._daylight() if self.circadian else 1,
+                    fade.level if self.dim_to_warm else 1,
                 )
             brightness = self.layout.members(fade.level)
             # An outgoing child context identifies our own state echoes. A direct

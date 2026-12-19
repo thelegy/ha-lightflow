@@ -20,6 +20,7 @@ from homeassistant.helpers.restore_state import (
     RestoredExtraData,
     RestoreEntity,
 )
+from homeassistant.util.color import color_temperature_to_hs
 
 from .const import SCENES
 from .controller import Controller
@@ -68,7 +69,7 @@ class LightflowLight(LightEntity, RestoreEntity):
                 stored.as_dict(),
                 self.hass.loop.time(),
                 time(),
-                circadian=controller.circadian,
+                adaptive=controller.adaptive,
             )
             controller.managed = True
         watched = list(controller.members)
@@ -126,20 +127,25 @@ class LightflowLight(LightEntity, RestoreEntity):
         )
         self._attr_is_on = bool(level)
         self._attr_brightness = max(1, round(level * 255)) if level else 0
+        kelvin = (
+            frame.color
+            if isinstance(frame.color, int)
+            and (controller.adaptive or frame.color_owner)
+            else None
+        )
         if isinstance(frame.color, tuple) and ColorMode.HS in modes:
             self._attr_color_mode = ColorMode.HS
             self._attr_hs_color = frame.color
         elif ColorMode.COLOR_TEMP in modes:
             self._attr_color_mode = ColorMode.COLOR_TEMP
             self._attr_color_temp_kelvin = (
-                max(low, min(high, frame.color))
-                if isinstance(frame.color, int)
-                and (controller.circadian or frame.color_owner)
-                else None
+                max(low, min(high, kelvin)) if kelvin is not None else None
             )
         elif ColorMode.HS in modes:
             self._attr_color_mode = ColorMode.HS
-            self._attr_hs_color = None
+            self._attr_hs_color = (
+                color_temperature_to_hs(kelvin) if kelvin is not None else None
+            )
         else:
             self._attr_color_mode = ColorMode.BRIGHTNESS
         self.async_write_ha_state()

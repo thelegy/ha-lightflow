@@ -25,7 +25,10 @@ async def test_edit_lamp_with_offline_member(hass, add_bulb):
     }
     created = await flow.async_configure(form["flow_id"], data)
     entry = created["result"]
-    assert entry.data == data
+    assert entry.data == {**data, "dim_to_warm": True}
+
+    # Simulate an older lamp with the combined adjustment disabled.
+    hass.config_entries.async_update_entry(entry, data=data)
 
     second._attr_available = False
     second.async_write_ha_state()
@@ -34,13 +37,15 @@ async def test_edit_lamp_with_offline_member(hass, add_bulb):
     edited = {
         "members": [first.entity_id, second.entity_id],
         "name": "Desk",
+        "circadian": True,
         "weights": {first.entity_id: 800, second.entity_id: 400},
         "overlap": 25,
     }
     result = await flow.async_configure(form["flow_id"], edited)
     await hass.async_block_till_done()
     assert result["reason"] == "reconfigure_successful"
-    assert entry.title == "Desk" and entry.data == {**data, **edited}
+    assert entry.title == "Desk"
+    assert entry.data == {**data, **edited, "dim_to_warm": False}
     assert entry.state is ConfigEntryState.LOADED
 
     # Calibration is hidden while only one bulb remains. Retain its rating.

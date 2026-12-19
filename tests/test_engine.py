@@ -99,7 +99,7 @@ def test_restart_keeps_blackout_and_scene_phase_but_drops_leases_and_filters() -
 
     # Nine seconds pass across the restart, and the monotonic clock starts over.
     restored = Lamp()
-    restored.restore(saved, now=2, wall_time=5009, circadian=True)
+    restored.restore(saved, now=2, wall_time=5009, adaptive=True)
     assert resolve(2, restored.active(2)).owner == "sleep"
     restored.apply("release", 2, "sleep")
     resumed = resolve(2, restored.active(2))

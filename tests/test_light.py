@@ -28,7 +28,7 @@ async def test_dashboard_edits_during_a_slow_turn_on(
     assert hass.states.get("light.study").attributes["color_temp_kelvin"] == 3500
     assert bulb.calls[-1] == (
         "turn_on",
-        {"brightness": 204, "color_temp_kelvin": 3500, "transition": 30},
+        {"brightness": 204, "color_temp_kelvin": 3200, "transition": 30},
     )
     await command(hass, "turn_on", brightness_step_pct=-20)
     assert bulb.brightness == 153 and bulb.is_on
@@ -41,9 +41,9 @@ async def test_manual_color_tracks_sun_without_drift_after_reload(
     hass, add_bulb, add_lamp
 ):
     bulb = await add_bulb("light.one", modes={ColorMode.COLOR_TEMP, ColorMode.HS})
-    entry_id = await add_lamp(bulb)
+    entry_id = await add_lamp(bulb, dim_to_warm=False)
     hass.states.async_set("sun.sun", "above_horizon", {"elevation": 30})
-    await command(hass, "turn_on", brightness=255, color_temp_kelvin=4000)
+    await command(hass, "turn_on", brightness=128, color_temp_kelvin=4000)
     assert bulb.color_temp_kelvin == 4000
 
     hass.states.async_set("sun.sun", "below_horizon", {"elevation": -6})
@@ -64,6 +64,26 @@ async def test_manual_color_tracks_sun_without_drift_after_reload(
     assert bulb.hs_color == (300, 100)
 
 
+async def test_dimming_without_daylight_warms_pastels_but_preserves_saturated_color(
+    hass, add_bulb, add_lamp
+):
+    hass.states.async_set("sun.sun", "below_horizon", {"elevation": -10})
+    bulb = await add_bulb("light.one", modes={ColorMode.HS})
+    await add_lamp(bulb, circadian=False, dim_to_warm=True)
+
+    await command(hass, "turn_on", brightness_pct=20)
+    # On a color-only lamp, even the default white needs a dashboard swatch.
+    base_white = hass.states.get("light.study").attributes["hs_color"]
+    assert bulb.hs_color[1] > base_white[1]
+    await command(hass, "turn_on", hs_color=(300, 50))
+    assert 300 < bulb.hs_color[0] < 320  # A slight shift toward red.
+    assert hass.states.get("light.study").attributes["hs_color"] == (300, 50)
+    await command(hass, "turn_on", brightness_pct=100)
+    assert bulb.hs_color == (300, 50)
+    await command(hass, "turn_on", brightness_pct=20, hs_color=(300, 100))
+    assert bulb.hs_color == (300, 100)
+
+
 async def test_adopt_then_dim_with_sun_and_per_bulb_limits(hass, add_bulb, add_lamp):
     hass.states.async_set("sun.sun", "below_horizon", {"elevation": -10})
     first = await add_bulb("light.one", modes={ColorMode.COLOR_TEMP}, brightness=90)
@@ -72,7 +92,7 @@ async def test_adopt_then_dim_with_sun_and_per_bulb_limits(hass, add_bulb, add_l
     first.async_write_ha_state()
     second = await add_bulb("light.two", modes={ColorMode.COLOR_TEMP}, brightness=90)
     third = await add_bulb("light.three", brightness=90)
-    entry_id = await add_lamp(first, second, third, circadian=False)
+    entry_id = await add_lamp(first, second, third, circadian=False, dim_to_warm=False)
     assert hass.states.get("light.study").attributes["brightness"] == 90
     assert not (first.calls or second.calls or third.calls)
 
@@ -86,7 +106,9 @@ async def test_adopt_then_dim_with_sun_and_per_bulb_limits(hass, add_bulb, add_l
     form = await flow.async_init(
         "lightflow", context={"source": "reconfigure", "entry_id": entry_id}
     )
-    await flow.async_configure(form["flow_id"], {"circadian": True})
+    await flow.async_configure(
+        form["flow_id"], {"circadian": True, "dim_to_warm": True}
+    )
     await hass.async_block_till_done()
     assert (first.color_temp_kelvin, second.color_temp_kelvin) == (2700, 2351)
 

@@ -24,6 +24,7 @@ from homeassistant.helpers import selector
 
 from .const import (
     CONF_CIRCADIAN,
+    CONF_DIM_TO_WARM,
     CONF_FADE_LIMIT,
     CONF_JOIN_TIME,
     CONF_MEMBERS,
@@ -71,6 +72,10 @@ def _schema(
             field(CONF_FADE_LIMIT, DEFAULT_FADE_LIMIT): _seconds(0.1),
             field(CONF_JOIN_TIME, DEFAULT_JOIN_TIME): _seconds(0),
             field(CONF_CIRCADIAN, True): selector.BooleanSelector(),
+            # Older entries used the daylight switch for both adjustments.
+            field(
+                CONF_DIM_TO_WARM, values.get(CONF_CIRCADIAN, True)
+            ): selector.BooleanSelector(),
         }
     )
     if not entry or len(entry.data[CONF_MEMBERS]) < 2:
