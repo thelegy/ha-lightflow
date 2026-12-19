@@ -4,16 +4,16 @@
 
 Lightflow combines one or more dimmable lights into a single Home Assistant lamp. It uses the bulbs’ native fades for animations. Motion and doorbell alerts can take over temporarily while the scene keeps time in the background.
 
-**Tested with Home Assistant 2026.12.2 and simulated lights.** In a separate [bulb trial](#run-a-30-second-bulb-trial), one physical bulb visibly reversed an eight-second fade halfway through. Fade behavior varies by device. Earlier Home Assistant versions may lack the action and form APIs used here.
+**Experimental.** Tested with Home Assistant 2026.12.2 and simulated lights. In a separate [bulb trial](#run-a-30-second-bulb-trial), one physical bulb visibly reversed an eight-second fade halfway through. Fade behavior varies by device. Earlier Home Assistant versions may lack the action and form APIs used here.
 
 ## Install and configure
 
-1. Copy the [lightflow folder](custom_components/lightflow) into `custom_components` in your Home Assistant configuration directory. If you have the component ZIP, extract it at the root of that configuration directory. Check for `custom_components/lightflow/manifest.json`.
+1. In **Settings → Marketplace → Add from link**, enter `https://github.com/thelegy/ha-lightflow`. Choose **Add**, open **Lightflow** and select **Install**. For a manual installation instead, copy the [lightflow folder](custom_components/lightflow) into `custom_components` in your Home Assistant configuration directory.
 2. Restart Home Assistant. Open **Settings → Devices & services → Integrations → Add integration** and search for **Lightflow**.
 3. Name the lamp and choose individual lights that are online and support brightness and transitions. Use each bulb in just one Lightflow lamp. Avoid groups and other automations that control the same bulbs directly.
 4. Drag the bulbs into turn-on order and save. To edit a lamp, open **Lightflow** under Integrations and choose **⋮ → Reconfigure** on its entry.
 
-**Updating from 0.1.0** — Copy the complete `custom_components/lightflow` folder, including its new `brand` subfolder, over the installed version. Restart Home Assistant and refresh the page. Keep your existing lamp entries.
+**Switching from a manual installation?** Keep your lamp entries. Marketplace replaces `custom_components/lightflow` when you install, so save any local edits first. Restart Home Assistant after switching and use Marketplace for future updates.
 
 The first bulb stays lit longest. At half brightness, three equal bulbs run at roughly 100%, 50% and off.
 
