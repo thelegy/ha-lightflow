@@ -1,6 +1,7 @@
 """Adapt logical targets to each physical light before comparing or sending them."""
 
 from collections.abc import Mapping
+from colorsys import hsv_to_rgb, rgb_to_hsv
 from typing import Any
 
 from homeassistant.components import light
@@ -9,8 +10,35 @@ from homeassistant.components.light import LightServiceArgument as Arg
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, TargetKey
 from homeassistant.core import Context, HomeAssistant, State
 from homeassistant.helpers import entity_registry as er
+from homeassistant.util.color import color_temperature_to_rgb
 
-from .engine import Color
+from .engine import DEFAULT_WHITE, Color
+
+_REFERENCE_RGB = color_temperature_to_rgb(DEFAULT_WHITE)
+
+
+def adjust_color(color: Color, daylight: float, level: float) -> Color:
+    """Apply white balance once to the composite target, before bulb limits."""
+    white = 2700 + 2300 * daylight
+    if isinstance(color, int):
+        if color <= 2000:
+            return color
+        # A reciprocal-temperature offset keeps different base whites distinct.
+        shifted = 1 / (1 / color + (1 / white - 1 / DEFAULT_WHITE))
+        return round(2000 + max(0, shifted - 2000) * level)
+
+    if white == DEFAULT_WHITE:
+        return color
+    hue, saturation = color
+    rgb = hsv_to_rgb(hue / 360, saturation / 100, 1)
+    # Relative RGB gains adjust the tint. Brightness belongs to the layout.
+    gains = color_temperature_to_rgb(white)
+    balanced = [
+        channel * gain / reference
+        for channel, gain, reference in zip(rgb, gains, _REFERENCE_RGB, strict=True)
+    ]
+    h, s, _ = rgb_to_hsv(*balanced)
+    return round(h * 360, 3), round(s * 100, 3)
 
 
 def available(state: State | None) -> bool:

@@ -9,6 +9,8 @@ from typing import cast
 type HS = tuple[float, float]  # Degrees, percent
 type Color = int | HS  # Kelvin or hue and saturation
 
+DEFAULT_WHITE = 5000
+
 PRIORITY = {
     "base": 0,
     "scene": 20,
@@ -105,7 +107,6 @@ def _winners(
 
 def _frame(
     now: float,
-    daylight: float,
     owner: Demand | None,
     tint: Demand | None,
 ) -> Frame:
@@ -120,7 +121,7 @@ def _frame(
             # A hidden hue animation must not turn an immediate off into a long fade.
             color_end = inf
     if color is None:
-        color = round(2000 + level * (700 + 2300 * daylight))
+        color = DEFAULT_WHITE
     boundary = min(level_end, color_end)
     return Frame(
         level,
@@ -133,9 +134,9 @@ def _frame(
     )
 
 
-def resolve(now: float, demands: Iterable[Demand], daylight: float) -> Frame:
-    """Resolve unmasked demands in creation order, with normalized daylight."""
-    return _frame(now, daylight, *_winners(now, demands))
+def resolve(now: float, demands: Iterable[Demand]) -> Frame:
+    """Resolve unmasked demands in creation order, before color adjustments."""
+    return _frame(now, *_winners(now, demands))
 
 
 class Layout:
@@ -176,14 +177,13 @@ class Layout:
 @dataclass(frozen=True)
 class Fade:
     end: float
-    brightness: tuple[int, ...]
+    level: float
     color: Color
 
 
 def plan(
     now: float,
     demands: Iterable[Demand],
-    daylight: float,
     layout: Layout,
     limit: float = 60,
 ) -> Fade:
@@ -191,13 +191,13 @@ def plan(
     if not isfinite(limit) or limit <= 0:
         raise ValueError("Expected positive finite transition limit")
     winners = _winners(now, demands)
-    frame = _frame(now, daylight, *winners)
+    frame = _frame(now, *winners)
     if not frame.animated:
-        return Fade(frame.wake, layout.members(frame.level), frame.color)
+        return Fade(frame.wake, frame.level, frame.color)
 
     # Keep the outgoing winners even at expiry, so a held alert stays bright.
     end = min(frame.wake, now + limit)
-    target = _frame(end, daylight, *winners)
+    target = _frame(end, *winners)
     delta = target.level - frame.level
     if delta:
         crossings = (
@@ -206,5 +206,5 @@ def plan(
         )
         # Ignore numerical noise at the boundary just reached.
         end = min((t for t in crossings if now + 1e-8 < t < end), default=end)
-        target = _frame(end, daylight, *winners)
-    return Fade(end, layout.members(target.level), target.color)
+        target = _frame(end, *winners)
+    return Fade(end, target.level, target.color)

@@ -34,7 +34,7 @@ request:
           unit_of_measurement: "%"
     color_temp_kelvin:
       name: Color temperature
-      description: Target white color temperature in Kelvin.
+      description: Base white temperature in Kelvin before the lamp’s color adjustments.
       selector:
         color_temp:
           unit: kelvin

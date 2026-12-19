@@ -20,7 +20,7 @@ from .const import (
 )
 from .engine import Color, Fade, Frame, Layout, plan, resolve
 from .lamp import Lamp
-from .output import async_send, available, member_color
+from .output import adjust_color, async_send, available, member_color
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -146,9 +146,8 @@ class Controller:
             if not self.managed:
                 self._adopt()
             active = self.lamp.active(now)
-            daylight = self._daylight()
             previous = self.frame
-            frame = self.frame = resolve(now, active, daylight)
+            frame = self.frame = resolve(now, active)
             self.publish(frame)
             blackout = any(d.source == "blackout" for d in active)
             ready = {
@@ -176,18 +175,25 @@ class Controller:
             if frame.animated and join == 0:
                 fade = Fade(
                     min(now + 0.05, frame.wake),
-                    self.layout.members(frame.level),
+                    frame.level,
                     frame.color,
                 )
                 duration = 0.0
             else:
                 limit = min(join or self.limit, self.limit)
-                fade = plan(now, active, daylight, self.layout, limit)
+                fade = plan(now, active, self.layout, limit)
                 if frame.animated:
                     duration = fade.end - now
                 else:
                     duration = min(self.limit, join or 0, fade.end - now)
-            color = fade.color if self.circadian or frame.color_owner else None
+            color = fade.color if frame.color_owner else None
+            if self.circadian:
+                color = adjust_color(
+                    fade.color,
+                    self._daylight(),
+                    fade.level if not frame.color_owner else 1,
+                )
+            brightness = self.layout.members(fade.level)
             # An outgoing child context identifies our own state echoes. A direct
             # dashboard command to a physical member carries its own user ID.
             outgoing = Context(parent_id=context.id if context else None)
@@ -196,7 +202,7 @@ class Controller:
                     self._send(
                         member, value, color if value else None, duration, now, outgoing
                     )
-                    for member, value in zip(self.members, fade.brightness, strict=True)
+                    for member, value in zip(self.members, brightness, strict=True)
                     if member in ready
                 )
             )

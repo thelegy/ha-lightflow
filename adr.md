@@ -28,6 +28,12 @@ Equal-output bulbs dim sequentially by default. Relative output and overlap are 
 
 The virtual lamp offers the union of supported color modes. A fixed-white member can participate in dimming without hiding the color controls for its neighbors. The output adapter clamps each tunable bulb to its own Kelvin range and leaves color conversion to Home Assistant.
 
+## Keep the selected color as the lamp's base
+
+A manual color, scene or notification sets a base color. The dashboard and restart data retain it so that moving the sun or reloading a lamp cannot apply the same shift twice. We adjust the planned composite target once before splitting brightness across bulbs. A partially lit bulb then has the same intended tint as its fully lit neighbor.
+
+Daylight shifts white temperatures by a common offset in reciprocal kelvin. This keeps different white choices distinct as daylight fades. For colored light, relative RGB channel gains let us change the balance without adding an orange layer to saturated colors or changing the brightness plan.
+
 ## Observe first and respect direct control
 
 Setup observes the existing brightness until a request takes control. A fresh install must be safe in a room that's already lit. A direct Home Assistant user change yields that bulb until the next virtual light command. Blackout takes precedence. Treating every state report as a takeover would mistake normal fade feedback for a user override. Changes without a user context are inherently ambiguous.

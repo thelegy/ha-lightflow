@@ -78,7 +78,7 @@ class Lamp:
             self._release("manual")
             self._start_scene("scene", effect, now)
             return None
-        current = resolve(now, self.active(now), 0).level
+        current = resolve(now, self.active(now)).level
         previous = self.requests.get("manual")
         if effect == "off" and self.scene_key:
             self._release(self.scene_key)
@@ -141,7 +141,7 @@ class Lamp:
                 key, source, level, data.get("color_temp_kelvin"), now + ttl
             )
         elif service == "play" and preset == PULSE:
-            current = resolve(now, active, 0).level
+            current = resolve(now, active).level
             if not data.get("wake") and (not current or self.manual_target == 0):
                 return
             self._release(key)

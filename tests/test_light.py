@@ -15,6 +15,7 @@ async def command(hass, service, **data):
 async def test_dashboard_edits_during_a_slow_turn_on(
     hass, add_bulb, add_lamp, monkeypatch
 ):
+    hass.states.async_set("sun.sun", "above_horizon", {"elevation": 30})
     bulb = await add_bulb("light.one", modes={ColorMode.COLOR_TEMP})
     await add_lamp(bulb)
     start = hass.loop.time()
@@ -24,6 +25,7 @@ async def test_dashboard_edits_during_a_slow_turn_on(
     assert hass.states.get("light.study").attributes["brightness"] == 204
     # A separate color command must leave the brightness fade in progress.
     await command(hass, "turn_on", color_temp_kelvin=3500)
+    assert hass.states.get("light.study").attributes["color_temp_kelvin"] == 3500
     assert bulb.calls[-1] == (
         "turn_on",
         {"brightness": 204, "color_temp_kelvin": 3500, "transition": 30},
@@ -33,6 +35,33 @@ async def test_dashboard_edits_during_a_slow_turn_on(
     await command(hass, "turn_off", transition=5)
     assert hass.states.is_state("light.study", "off")
     assert bulb.calls[-1] == ("turn_off", {"transition": 5})
+
+
+async def test_manual_color_tracks_sun_without_drift_after_reload(
+    hass, add_bulb, add_lamp
+):
+    bulb = await add_bulb("light.one", modes={ColorMode.COLOR_TEMP, ColorMode.HS})
+    entry_id = await add_lamp(bulb)
+    hass.states.async_set("sun.sun", "above_horizon", {"elevation": 30})
+    await command(hass, "turn_on", brightness=255, color_temp_kelvin=4000)
+    assert bulb.color_temp_kelvin == 4000
+
+    hass.states.async_set("sun.sun", "below_horizon", {"elevation": -6})
+    await hass.async_block_till_done()
+    assert bulb.color_temp_kelvin == 2379
+    assert hass.states.get("light.study").attributes["color_temp_kelvin"] == 4000
+
+    await command(hass, "turn_on", hs_color=(300, 100))
+    night = bulb.hs_color
+    assert 300 < night[0] < 360  # Magenta shifts toward red.
+    await hass.config_entries.async_reload(entry_id)
+    await hass.async_block_till_done()
+    assert bulb.hs_color == night
+    assert hass.states.get("light.study").attributes["hs_color"] == (300, 100)
+
+    hass.states.async_set("sun.sun", "above_horizon", {"elevation": 30})
+    await hass.async_block_till_done()
+    assert bulb.hs_color == (300, 100)
 
 
 async def test_adopt_then_dim_with_sun_and_per_bulb_limits(hass, add_bulb, add_lamp):

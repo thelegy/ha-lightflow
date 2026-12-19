@@ -11,11 +11,11 @@ light.turn_on / turn_off       lightflow.request / play / inhibit / release
                          |
              filter and select owners
                          |
- sun.sun elevation -> sample tracks and resolve white
+              sample tracks and plan one native segment
+                         |
+ sun.sun elevation -> adjust the composite target color
                          |
              distribute across members
-                         |
-              plan one native segment
                          |
         adapt, deduplicate and call physical lights
 ```
@@ -53,7 +53,9 @@ Commands run concurrently across bulbs. A lock serializes updates to the lamp. E
 
 With equal bulbs and no overlap, member `i` gets `clamp(N × B − i, 0, 1)` for lamp brightness `B` and zero-based position `i`. Splitting at each ramp boundary gives every member its own interval in a long fade. Relative output changes the share of the lamp's brightness range assigned to each bulb. Overlap allows neighboring bulbs to fade together. At 100% overlap every bulb follows the same level.
 
-For automatic white, solar elevation maps linearly from −6° to +30° into daylight `D` between 0 and 1, using 0.5 when unavailable. The target in Kelvin is `2000 + B × (700 + 2300 × D)`. At half brightness that gives 2350 K at night and 3500 K by day. An explicit color overrides the formula. Daylight changes never turn on an idle lamp.
+The lamp publishes and restores the winning base color. With daylight adjustment enabled, a missing color defaults to 5000 K. Solar elevation maps linearly from −6° to +30° into daylight `D` between 0 and 1, using 0.5 when unavailable. The reference white is `W = 2700 + 2300 × D` kelvin. Daylight changes never turn on an idle lamp.
+
+For base temperature `K`, the daylight adjustment uses `1 / (1/K + 1/W − 1/5000)`. Warming stops at 2000 K and leaves already warmer requests alone. For hue and saturation, Lightflow multiplies RGB channels by the ratios between Home Assistant's RGB estimates for the reference white and 5000 K, then converts back to hue and saturation. Brightness stays independent, so a pure RGB primary retains its hue.
 
 [output.py](custom_components/lightflow/output.py) adapts each target to the member before the controller compares it with the last command. A new endpoint can interrupt an old fade even if the destination is unchanged. Lights without color support receive brightness alone. [Diagnostics](custom_components/lightflow/diagnostics.py) report winners, remaining leases, masked sources and faults by member position.
 

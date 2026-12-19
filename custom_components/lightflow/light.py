@@ -96,11 +96,7 @@ class LightflowLight(LightEntity, RestoreEntity):
         member = event.data["entity_id"]
         old, new = event.data["old_state"], event.data["new_state"]
         if member == "sun.sun":
-            if (
-                not controller.managed
-                or not controller.frame
-                or controller.frame.color_owner
-            ):
+            if not controller.managed:
                 return
         elif available(old) != available(new):
             controller.forget(member)

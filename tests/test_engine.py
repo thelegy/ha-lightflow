@@ -17,35 +17,35 @@ def test_hidden_motion_expires_and_scene_resumes_in_phase() -> None:
     motion = Demand("hall", "motion", 0.9, until=25)
     bell = Demand("bell", "notification", 1, 4500, until=27)
     active = [SCENE, motion, bell]
-    hold = plan(24, active, 0.5, TRIO, limit=1)
-    assert (hold.end, hold.color, hold.brightness) == (27, 4500, (255,) * 3)
-    resumed = resolve(27, active, 0.5)
-    assert resumed == resolve(27, [SCENE], 0.5)
+    hold = plan(24, active, TRIO, limit=1)
+    assert (hold.end, hold.color, hold.level) == (27, 4500, 1)
+    resumed = resolve(27, active)
+    assert resumed == resolve(27, [SCENE])
     assert resumed.level == pytest.approx(0.74)
     assert resumed.wake == 30
     # A late callback skips elapsed cycles and uses the remaining duration.
-    assert plan(147, active, 0.5, SINGLE, limit=2).end == 149
+    assert plan(147, active, SINGLE, limit=2).end == 149
 
 
 def test_boost_inherits_wrapping_hue_and_explicit_white_can_replace_it() -> None:
     hue = Track(0, ((0, (350, 50)), (10, (10, 100)), (20, (350, 50))))
     scene = Demand("sunset", "scene", 0.4, hue)
     motion = Demand("hall", "motion", 0.9, until=5)
-    target = plan(0, [scene, motion], 1, SINGLE)
+    target = plan(0, [scene, motion], SINGLE)
     assert target.end == 5
     assert target.color == (0, 75)
-    assert target.brightness == (230,)
+    assert target.level == 0.9
     reading = Demand("reading", "manual", color=3200)
-    frame = resolve(7, [scene, reading], 1)
+    frame = resolve(7, [scene, reading])
     assert (frame.level, frame.color, frame.wake) == (0.4, 3200, inf)
-    assert resolve(7, [reading], 1).level == 0
+    assert resolve(7, [reading]).level == 0
 
 
 def test_newer_off_beats_same_priority_and_blocks_hidden_animation_wakes() -> None:
     boost = Demand("hall", "motion", 0.9)
     off = Demand("quiet", "motion", 0)
     hue = Track(0, ((0, (0, 100)), (5, (120, 100)), (10, (0, 100))))
-    frame = resolve(20, [SCENE, Demand("tint", "scene", color=hue), boost, off], 1)
+    frame = resolve(20, [SCENE, Demand("tint", "scene", color=hue), boost, off])
     assert (frame.level, frame.owner) == (0, "quiet")
     assert not frame.animated and frame.wake == inf
 
@@ -53,26 +53,23 @@ def test_newer_off_beats_same_priority_and_blocks_hidden_animation_wakes() -> No
 def test_finite_effect_reaches_last_target_before_expiry() -> None:
     pulse = Track(1000, ((0, 0.5), (0.4, 1), (0.8, 0.5)), loop=False)
     active = [SCENE, Demand("bell", "notification", pulse, until=1000.8)]
-    rise = plan(1000, active, 0, SINGLE)
-    fade = plan(rise.end, active, 0, SINGLE)
-    assert (fade.end, fade.brightness) == (1000.8, (128,))
-    assert resolve(fade.end, active, 0).owner == "dusk"
+    rise = plan(1000, active, SINGLE)
+    fade = plan(rise.end, active, SINGLE)
+    assert (fade.end, fade.level) == (1000.8, 0.5)
+    assert resolve(fade.end, active).owner == "dusk"
 
 
-def test_staggered_fades_split_in_both_directions_and_follow_daylight() -> None:
+def test_staggered_fades_split_in_both_directions() -> None:
     assert TRIO.members(0.5) == (255, 128, 0)
-    first = plan(0, [SCENE], 1, TRIO)
+    first = plan(0, [SCENE], TRIO)
     assert first.end == pytest.approx(20 / 3)
-    assert first.brightness == (255, 0, 0)
-    assert first.color == 3000
-    second = plan(first.end, [SCENE], 1, TRIO)
+    assert TRIO.members(first.level) == (255, 0, 0)
+    second = plan(first.end, [SCENE], TRIO)
     assert second.end == pytest.approx(70 / 3)
-    assert second.brightness == (255, 255, 0)
-    assert second.color == 4000
-    descending = plan(30, [SCENE], 0, TRIO)
+    assert TRIO.members(second.level) == (255, 255, 0)
+    descending = plan(30, [SCENE], TRIO)
     assert descending.end == pytest.approx(110 / 3)
-    assert descending.brightness == second.brightness
-    assert descending.color == 2467
+    assert descending.level == pytest.approx(second.level)
 
 
 def test_unequal_bulbs_keep_total_output_linear_as_ramps_overlap() -> None:
@@ -85,10 +82,10 @@ def test_unequal_bulbs_keep_total_output_linear_as_ramps_overlap() -> None:
         assert (first + 3 * second) / (4 * 255) == pytest.approx(level, abs=0.5 / 255)
     # During a 20s rise, the second bulb starts at 5% of total output.
     rise = Demand("rise", "manual", Track(0, ((0, 0), (20, 1)), loop=False))
-    start = plan(0, [rise], 1, layout)
+    start = plan(0, [rise], layout)
     assert start.end == pytest.approx(1)
-    assert start.brightness == (51, 0)
-    assert plan(start.end, [rise], 1, layout).brightness == (255, 146)
+    assert layout.members(start.level) == (51, 0)
+    assert layout.members(plan(start.end, [rise], layout).level) == (255, 146)
 
 
 def test_restart_keeps_blackout_and_scene_phase_but_drops_leases_and_filters() -> None:
@@ -103,8 +100,8 @@ def test_restart_keeps_blackout_and_scene_phase_but_drops_leases_and_filters() -
     # Nine seconds pass across the restart, and the monotonic clock starts over.
     restored = Lamp()
     restored.restore(saved, now=2, wall_time=5009, circadian=True)
-    assert resolve(2, restored.active(2), 0).owner == "sleep"
+    assert resolve(2, restored.active(2)).owner == "sleep"
     restored.apply("release", 2, "sleep")
-    resumed = resolve(2, restored.active(2), 0)
+    resumed = resolve(2, restored.active(2))
     assert resumed.owner == "dusk"
     assert resumed.level == pytest.approx(0.74)
