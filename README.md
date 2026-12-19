@@ -4,7 +4,7 @@
 
 Lightflow combines one or more dimmable lights into a single Home Assistant lamp. It uses the bulbs’ native fades for animations. Motion and doorbell alerts can take over temporarily while the scene keeps time in the background.
 
-**Experimental.** Tested with Home Assistant 2026.12.2 and simulated lights. In a separate [bulb trial](#run-a-30-second-bulb-trial), one physical bulb visibly reversed an eight-second fade halfway through. Fade behavior varies by device. Earlier Home Assistant versions may lack the action and form APIs used here.
+**Experimental. Requires Home Assistant 2026.12.0 or later.** Tested with simulated lights on 2026.12.0 and 2026.12.2. In a separate [bulb trial](#run-a-30-second-bulb-trial), one physical bulb visibly reversed an eight-second fade halfway through. Fade behavior varies by device.
 
 ## Install and configure
 
