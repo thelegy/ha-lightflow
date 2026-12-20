@@ -4,7 +4,7 @@ set -euo pipefail
 [[ $GITHUB_EVENT_NAME == workflow_dispatch ]]
 # Exercise the preview path, including the early-warning label.
 export TARGET=preview VERSION=simulated
-tracker=.github/scripts/weekly-issue
+tracker=.github/scripts/compatibility-issue
 url=$(RESULT=failure "$tracker")
 echo "Created $url"
 number=${url##*/}

@@ -1,0 +1,49 @@
+name: Test Home Assistant compatibility
+description: Resolve and test a supported Home Assistant release
+inputs:
+  target:
+    description: minimum, stable or preview
+    required: true
+outputs:
+  version:
+    description: Selected release, or none if no preview is available
+    value: ${{ steps.release.outputs.version }}
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      with:
+        version: "0.13.13"
+    - name: Select Home Assistant release
+      id: release
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+      run: |
+        if [[ $TARGET == minimum ]]; then
+          version=$(jq -er .homeassistant hacs.json)
+        else
+          version=$(curl -fsSL --retry 3 https://pypi.org/pypi/homeassistant/json |
+            uv run --no-project --with packaging python .github/scripts/ha_version.py "$TARGET")
+        fi
+        echo "day=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+        echo "Home Assistant $TARGET = $version"
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+    # Only scheduled runs may skip tests. A failed job never saves the marker.
+    - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      id: cache
+      if: github.event_name == 'schedule' && steps.release.outputs.version != 'none'
+      with:
+        key: ha-${{ inputs.target }}-${{ steps.release.outputs.version }}-${{ steps.release.outputs.day }}
+        path: .ha-passed
+        lookup-only: true
+    - name: Test with Home Assistant ${{ steps.release.outputs.version }}
+      shell: bash
+      if: steps.release.outputs.version != 'none' && steps.cache.outputs.cache-hit != 'true'
+      env:
+        VERSION: ${{ steps.release.outputs.version }}
+      run: |
+        uv venv --managed-python
+        uv pip install --group dev --overrides <(echo "homeassistant==$VERSION")
+        .venv/bin/python -m pytest
+        touch .ha-passed

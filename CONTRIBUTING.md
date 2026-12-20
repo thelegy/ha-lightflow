@@ -22,9 +22,11 @@ To run only the automation action tests, use `./test tests/test_actions.py`.
 
 Local tests use the Home Assistant pin in `pyproject.toml`. CI overrides it for the minimum in `hacs.json`, the latest stable release, and the newest beta or RC ahead of stable on PyPI. The minimum and stable must pass. Preview failures are advisory, and the preview test skips when no newer preview exists.
 
-Every Monday at 06:17 UTC the same compatibility checks run on `main`. Each failing target opens one issue assigned to the repository owner, with the version and run link. Preview issues carry the `early-warning` label. Repeated failures stay silent. A passing weekly test closes its issue, while a skipped preview leaves it open. Enable GitHub issue assignment notifications to receive these alerts independently of Actions notifications.
+[HA compatibility](.github/workflows/ha-compatibility.yml) checks PyPI at minute 17 of each hour on `main`. It tests stable and preview independently, skipping releases that already passed that UTC day. A new release runs at the next check, failures retry hourly, and a missing cache entry simply runs the tests again.
 
-To run compatibility checks manually, choose **Actions → CI → Run workflow**. Leave the checkbox off for a read-only run. Selecting it simulates two consecutive preview failures and a recovery using one real test issue assigned to the owner. The test uses a separate marker so it leaves weekly issues alone.
+Each failing target opens one issue assigned to the repository owner, with the version and run link. Preview issues carry the `early-warning` label. Repeated failures stay silent. A passing scheduled test closes its issue, while a skipped preview leaves it open. Enable GitHub issue assignment notifications to receive these alerts independently of Actions notifications.
+
+To run compatibility checks manually, choose **Actions → HA compatibility → Run workflow**. Manual runs always test the minimum, stable and any available preview. Leave the checkbox off for a read-only run. Selecting it simulates two consecutive preview failures and a recovery using one real test issue assigned to the owner. The test uses a separate marker so it leaves scheduled issues alone.
 
 The tests run Home Assistant with simulated lights and switches. We've tested on Core 2026.12.0 and 2026.12.2. To check a physical bulb's firmware, try the [30-second bulb trial](README.md#run-a-30-second-bulb-trial). One tested bulb visibly reversed an eight-second fade halfway through.
 

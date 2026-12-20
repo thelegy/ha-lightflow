@@ -2,7 +2,7 @@
 set -euo pipefail
 
 marker="<!-- lightflow-weekly-$TARGET -->"
-title="Weekly Home Assistant check failed ($TARGET)"
+title="Home Assistant check failed ($TARGET)"
 if [[ ${GITHUB_EVENT_NAME:-} == workflow_dispatch ]]; then
   marker="<!-- lightflow-smoke-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT -->"
   title="[Smoke test] Simulated Home Assistant regression"
@@ -25,7 +25,7 @@ elif [[ $RESULT == failure && -z $issue ]]; then
     --body "$marker
 Home Assistant $VERSION failed the $TARGET check. [View the run and logs]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID).
 
-This issue closes automatically when the weekly check passes."
+This issue closes automatically when the compatibility check passes."
 elif [[ $RESULT == success && -n $issue ]]; then
   gh issue close "$issue"
 fi
