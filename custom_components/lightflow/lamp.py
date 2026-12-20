@@ -14,6 +14,14 @@ def _target(demand: Demand) -> float | None:
     return level.points[-1][1] if isinstance(level, Track) else level
 
 
+def _fade(
+    now: float, start: float, end: float, duration: float
+) -> float | Track[float]:
+    if duration > 0 and start != end:
+        return Track(now, ((0, start), (duration, end)), loop=False)
+    return end
+
+
 class Lamp:
     """Ordered requests for one lamp. All times except wall_time are monotonic."""
 
@@ -23,6 +31,8 @@ class Lamp:
         self.last_level = 1.0
         self.scene: str | None = None
         self.scene_key: str | None = None
+        self._scene_base: Demand | None = None
+        self._steady_level: float | Track[float] | None = None
 
     def active(self, now: float) -> list[Demand]:
         """Inhibited leases continue to age in the underlying registry."""
@@ -30,6 +40,19 @@ class Lamp:
             del self.requests[key]
         masked = {s for sources in self.inhibitors.values() for s in sources}
         return [d for d in self.requests.values() if d.source not in masked]
+
+    def steady(self, active: list[Demand]) -> list[Demand]:
+        """Ignore animations on members without native transitions."""
+        steady = [
+            replace(d, level=self._steady_level)
+            if d.key == "manual" and self._steady_level is not None
+            else d
+            for d in active
+            if d.source not in ("scene", "notification")
+        ]
+        if self._scene_base:
+            steady.append(self._scene_base)
+        return steady
 
     def adopt(self, level: float, color: Color | None) -> None:
         self.requests["base"] = Demand("base", "base", level, color)
@@ -50,12 +73,35 @@ class Lamp:
     def _release(self, key: str) -> None:
         self.requests.pop(key, None)
         self.inhibitors.pop(key, None)
+        if key == "manual":
+            self._steady_level = None
         if key == self.scene_key:
             self.scene = self.scene_key = None
+            self._scene_base = None
 
-    def _start_scene(self, key: str, preset: str, start: float) -> None:
-        if self.scene_key:
+    def _start_scene(
+        self, key: str, preset: str, start: float, *, keep_manual: bool = False
+    ) -> None:
+        # Hold the last dashboard target at base priority so motion can override it.
+        held = self._scene_base
+        if not keep_manual and (manual := self.requests.get("manual")):
+            if manual.until == inf:
+                manual_level = (
+                    self._steady_level
+                    if self._steady_level is not None
+                    else manual.level
+                )
+                held = Demand(
+                    "scene",
+                    "base",
+                    held.level if held and manual_level is None else manual_level,
+                    held.color if held and manual.color is None else manual.color,
+                )
+            self._release("manual")
+        if self.scene_key and self.scene_key != key:
             self._release(self.scene_key)
+        self._release(key)
+        self._scene_base = held
         self.scene_key, self.scene = key, preset
         level = Track(start, ((0, 0.2), (30, 0.8), (60, 0.2)))
         color = None
@@ -75,10 +121,12 @@ class Lamp:
     ) -> float | None:
         """Apply a dashboard edit and return the duration for the next command."""
         if effect in SCENES:
-            self._release("manual")
             self._start_scene("scene", effect, now)
             return None
-        current = resolve(now, self.active(now)).level
+        active = self.active(now)
+        # A pulse must not become a permanent level when stopping a scene.
+        current = resolve(now, (d for d in active if d.source != "notification")).level
+        steady = resolve(now, self.steady(active)).level if transition else None
         previous = self.requests.get("manual")
         if effect == "off" and self.scene_key:
             self._release(self.scene_key)
@@ -101,16 +149,21 @@ class Lamp:
             self.last_level = level
 
         target = previous.level if previous else None
+        steady_level = self._steady_level
         if level is not None:
-            target = level
-            if transition > 0 and current != level:
-                target = Track(now, ((0, current), (transition, level)), loop=False)
+            target, steady_level = level, None
+            if steady is not None:
+                start = resolve(now, active).level
+                target = _fade(now, start, level, transition)
+                if steady != start:
+                    steady_level = _fade(now, steady, level, transition)
         elif isinstance(target, Track) and not transition:
             # Native brightness and color share a duration. Keep the existing
             # deadline when a color edit arrives at the start of a fade from off.
             transition = max(0.0, target.start + target.duration - now)
         tint = previous.color if previous and color is None else color
         self._release("manual")
+        self._steady_level = steady_level
         self.requests["manual"] = Demand("manual", "manual", target, tint)
         return transition
 
@@ -136,6 +189,8 @@ class Lamp:
             previous = self.requests.get(key)
             if previous is None or previous.source != source:
                 self._release(key)
+            if key == "manual":
+                self._steady_level = None
             # Dict replacement renews an existing lease without winning a new tie.
             self.requests[key] = Demand(
                 key, source, level, data.get("color_temp_kelvin"), now + ttl
@@ -161,10 +216,7 @@ class Lamp:
                 key, "notification", pulse, 2700, now + pulse.duration
             )
         elif service == "play" and preset in SCENES:
-            if self.manual_target != 0:
-                self._release("manual")
-            self._release(key)
-            self._start_scene(key, preset, now)
+            self._start_scene(key, preset, now, keep_manual=self.manual_target == 0)
         elif service == "inhibit":
             self._release(key)
             self.inhibitors[key] = set(data["sources"]) - {"blackout"}
@@ -176,8 +228,8 @@ class Lamp:
         if not self.requests:
             return {}
         data: dict[str, Any] = {"last_level": self.last_level}
-        for key in ("base", "manual"):
-            request = self.requests.get(key)
+        for key in ("base", "manual", "steady"):
+            request = self._scene_base if key == "steady" else self.requests.get(key)
             if request and request.until == inf:
                 data[key] = {"level": _target(request), "color": request.color}
         data["blackouts"] = [
@@ -200,16 +252,22 @@ class Lamp:
     ) -> None:
         """Reconstruct durable requests on this process's monotonic clock."""
         self.last_level = data.get("last_level", 1.0)
-        for key in ("base", "manual"):
+        for key in ("base", "manual", "steady"):
             if target := data.get(key):
                 # Never use an observed bulb output as the base for a new shift.
                 color = None if adaptive and key == "base" else target["color"]
                 if isinstance(color, list):
                     color = (color[0], color[1])
-                self.requests[key] = Demand(key, key, target["level"], color)
+                if key == "steady":
+                    self._scene_base = Demand("scene", "base", target["level"], color)
+                else:
+                    self.requests[key] = Demand(key, key, target["level"], color)
         for key in data.get("blackouts", []):
             self.requests[key] = Demand(key, "blackout", 0)
         if scene := data.get("scene"):
             self._start_scene(
-                scene["key"], scene["preset"], now - (wall_time - scene["start"])
+                scene["key"],
+                scene["preset"],
+                now - (wall_time - scene["start"]),
+                keep_manual=True,
             )
