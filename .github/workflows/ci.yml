@@ -62,6 +62,7 @@ jobs:
         run: echo "$TARGET=${{ job.status }} ${{ steps.release.outputs.version || 'unknown' }}" >> "$GITHUB_OUTPUT"
 
   issues:
+    name: Manage weekly regression issues
     needs: compatibility
     if: ${{ !cancelled() && github.event_name == 'schedule' }}
     runs-on: ubuntu-latest
