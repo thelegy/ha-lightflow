@@ -1,0 +1,86 @@
+name: HA compatibility
+
+on:
+  workflow_dispatch:
+    inputs:
+      smoke_test:
+        description: Create, repeat and close a real test issue assigned to the owner
+        type: boolean
+        default: false
+  schedule:
+    - cron: '17 * * * *'
+
+permissions:
+  contents: read
+
+concurrency: ha-compatibility-${{ github.event_name }}
+
+jobs:
+  compatibility:
+    name: Home Assistant (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(github.event_name == 'schedule' && '["stable","preview"]' || '["minimum","stable","preview"]') }}
+    continue-on-error: ${{ matrix.target == 'preview' }}
+    outputs:
+      stable: ${{ steps.report.outputs.stable }}
+      preview: ${{ steps.report.outputs.preview }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/compatibility
+        id: test
+        timeout-minutes: 8
+        with:
+          target: ${{ matrix.target }}
+      - name: Record result before applying preview tolerance
+        id: report
+        if: ${{ !cancelled() && github.event_name == 'schedule' }}
+        env:
+          TARGET: ${{ matrix.target }}
+          VERSION: ${{ steps.test.outputs.version || 'unknown' }}
+        run: |
+          if [[ $VERSION == none ]]; then
+            echo "$TARGET=skip" >> "$GITHUB_OUTPUT"
+          else
+            echo "$TARGET=${{ job.status }} $VERSION" >> "$GITHUB_OUTPUT"
+          fi
+
+  issues:
+    name: Manage compatibility regression issues
+    needs: compatibility
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || inputs.smoke_test) }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test issue creation, deduplication and recovery
+        if: inputs.smoke_test
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/smoke-test-issue
+      - name: Track compatibility failure
+        if: ${{ !inputs.smoke_test }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STABLE: ${{ needs.compatibility.outputs.stable || 'failure unknown' }}
+          PREVIEW: ${{ needs.compatibility.outputs.preview || 'failure unknown' }}
+        run: |
+          export TARGET RESULT VERSION
+          status=0
+          for TARGET in stable preview; do
+            report=${TARGET^^}
+            read -r RESULT VERSION <<< "${!report}"
+            if [[ $RESULT != skip ]]; then
+              .github/scripts/compatibility-issue || status=1
+            fi
+          done
+          exit "$status"
