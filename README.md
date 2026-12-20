@@ -15,6 +15,14 @@ Lightflow combines lights and switches into a single Home Assistant lamp. It use
 
 **Switching from a manual installation?** Keep your lamp entries. Marketplace replaces `custom_components/lightflow` when you install, so save any local edits first. Restart Home Assistant after switching and use Marketplace for future updates.
 
+### Physical light and switch visibility
+
+**Hide physical lights and switches** is on for new lamps. Existing lamps keep their current visibility until you enable it under **Reconfigure**. Lightflow can hide only members in Home Assistant’s entity registry.
+
+**Assign the Lightflow lamp to its area** so room controls reach it. Home Assistant skips [hidden entities](https://www.home-assistant.io/docs/configuration/customizing-entities/#hidden-entities) on automatic dashboards and in commands targeting areas, devices or labels.
+
+You can still target a member by entity ID. Existing cards and automations that target it directly keep working, and existing voice assistant exposure stays unchanged. To show one member, turn on **Visible** in its entity settings. Turning off the checkbox, removing a member or deleting the lamp restores only the entities Lightflow hid.
+
 ### Brightness per light or switch
 
 New dimmers follow the lamp **1:1**. At 40% brightness every dimmer gets 40%, regardless of selection order. Switches and on/off lights turn on at any positive brightness by default.

@@ -9,10 +9,13 @@ from homeassistant.const import CONF_NAME, EntityCapabilityAttribute, Platform
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import selector
 
+from . import async_hide_members
 from .const import (
     CONF_CIRCADIAN,
     CONF_DIM_TO_WARM,
     CONF_FADE_LIMIT,
+    CONF_HIDDEN_MEMBER_IDS,
+    CONF_HIDE_MEMBERS,
     CONF_JOIN_TIME,
     CONF_MAPPINGS,
     CONF_MEMBERS,
@@ -38,7 +41,7 @@ def _seconds(minimum: float) -> selector.Selector[selector.NumberSelectorConfig]
     )
 
 
-def _schema(values: Mapping[str, Any]) -> probatio.Schema:
+def _schema(values: Mapping[str, Any], *, new_lamp: bool) -> probatio.Schema:
     def field(key: str, initial: Any = probatio.UNDEFINED) -> probatio.Required:
         return probatio.Required(key, default=values.get(key, initial))
 
@@ -53,6 +56,7 @@ def _schema(values: Mapping[str, Any]) -> probatio.Schema:
                     ),
                 )
             ),
+            field(CONF_HIDE_MEMBERS, new_lamp): selector.BooleanSelector(),
             field(CONF_FADE_LIMIT, DEFAULT_FADE_LIMIT): _seconds(0.1),
             field(CONF_JOIN_TIME, DEFAULT_JOIN_TIME): _seconds(0),
             field(CONF_CIRCADIAN, True): selector.BooleanSelector(),
@@ -106,6 +110,10 @@ class LightflowConfigFlow(ConfigFlow, domain=DOMAIN):
                     return await self.async_step_mappings()
                 if self._mappings:
                     user_input[CONF_MAPPINGS] = self._mappings
+                if hidden := async_hide_members(
+                    self.hass, entry, members if user_input[CONF_HIDE_MEMBERS] else []
+                ):
+                    user_input[CONF_HIDDEN_MEMBER_IDS] = hidden
                 if entry:
                     return self.async_update_reload_and_abort(
                         entry,
@@ -117,7 +125,9 @@ class LightflowConfigFlow(ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id="user",
-            data_schema=_schema(user_input or (entry.data if entry else {})),
+            data_schema=_schema(
+                user_input or (entry.data if entry else {}), new_lamp=entry is None
+            ),
             errors=errors,
         )
 

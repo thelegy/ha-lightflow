@@ -6,10 +6,18 @@ from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.typing import ConfigType
 
-from .const import CONF_MAPPINGS, CONF_MEMBERS, CONF_OVERLAP, CONF_WEIGHTS
+from .const import (
+    CONF_HIDDEN_MEMBER_IDS,
+    CONF_HIDE_MEMBERS,
+    CONF_MAPPINGS,
+    CONF_MEMBERS,
+    CONF_OVERLAP,
+    CONF_WEIGHTS,
+)
 from .services import async_setup_services
 
 PLATFORMS = [Platform.LIGHT]
@@ -30,6 +38,44 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload the lamp and its subscriptions."""
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+
+
+@callback
+def async_hide_members(
+    hass: HomeAssistant, entry: ConfigEntry | None, members: list[str]
+) -> list[str]:
+    """Apply a saved selection and return the registry IDs hidden by this lamp."""
+    registry = er.async_get(hass)
+    previous = entry.data if entry else {}
+    hidden = []
+    # HA records "integration" without naming the owner. Only undo our own
+    # changes, using registry IDs so renaming a bulb won't strand it hidden.
+    for uid in previous.get(CONF_HIDDEN_MEMBER_IDS, ()):
+        entity = registry.async_get(uid)
+        if entity is None or entity.hidden_by is not er.RegistryEntryHider.INTEGRATION:
+            continue
+        if entity.entity_id in members:
+            hidden.append(uid)
+        else:
+            registry.async_update_entity(entity.entity_id, hidden_by=None)
+
+    # Leave existing members alone if the user made them visible individually.
+    retained = previous[CONF_MEMBERS] if previous.get(CONF_HIDE_MEMBERS) else ()
+    for member in members:
+        if member in retained:
+            continue
+        entity = registry.async_get(member)
+        if entity is not None and entity.hidden_by is None:
+            registry.async_update_entity(
+                member, hidden_by=er.RegistryEntryHider.INTEGRATION
+            )
+            hidden.append(entity.id)
+    return hidden
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Restore member visibility on deletion, leaving ordinary reloads alone."""
+    async_hide_members(hass, entry, [])
 
 
 async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

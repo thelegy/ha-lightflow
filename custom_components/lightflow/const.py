@@ -2,6 +2,8 @@
 
 DOMAIN = "lightflow"
 CONF_MEMBERS = "members"
+CONF_HIDE_MEMBERS = "hide_members"
+CONF_HIDDEN_MEMBER_IDS = "hidden_member_ids"
 CONF_MAPPINGS = "mappings"
 CONF_FADE_LIMIT = "fade_limit"
 CONF_JOIN_TIME = "join_time"

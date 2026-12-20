@@ -8,6 +8,7 @@
         "data": {
           "name": "Lamp name",
           "members": "Lights and switches",
+          "hide_members": "Hide physical lights and switches",
           "fade_limit": "Maximum fade duration",
           "join_time": "Return fade duration",
           "circadian": "Adjust colors with daylight",
@@ -16,6 +17,7 @@
         },
         "data_description": {
           "members": "By default, dimmers match the lamp brightness. Switches and on/off lights turn on above 0%.",
+          "hide_members": "Keep members off automatic dashboards and out of area commands. Assign this lamp to its area to control it there. You can still target each member directly.",
           "fade_limit": "Lightflow splits longer fades into segments. Reduce this if your lights struggle to interrupt a fade.",
           "join_time": "How long to fade back to the current scene after an override. Set to zero for an immediate return.",
           "circadian": "Warm colors as the sun goes down, including colors you choose manually.",

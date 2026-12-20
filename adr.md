@@ -8,6 +8,12 @@ Each virtual lamp has a stable light entity. Setup rejects shared members and vi
 
 Lightflow registers as a local, calculated service. Home Assistant’s Integrations screen exposes entry-level Reconfigure and diagnostics together. A helper would need a separate Options flow to edit settings from the Helpers screen. Sharing the setup and edit form keeps ownership checks and calibration consistent.
 
+## Hide physical members through Home Assistant
+
+An area command can reach both a virtual lamp and its physical members, bypassing calibration or interrupting a fade. Like Home Assistant’s Group helper, Lightflow can hide registered members while keeping them available for direct control. New lamps default to hiding members. Existing lamps opt in so an upgrade leaves room automations alone.
+
+Home Assistant records that an integration hid an entity without identifying which integration. Lightflow tracks the members it hid so it can undo its own changes and preserve existing visibility choices. A user can make a member visible again without losing that exception on reload.
+
 ## Keep requests on a clock
 
 A saved state can be stale by the time an alert ends. A scene might have advanced, motion might have expired, or an inhibitor might have been lifted. We retain typed requests, sample them against a monotonic clock and choose brightness and color independently. Motion can therefore increase brightness while a hue animation continues. A fixed priority order keeps the behavior of common automations predictable.
