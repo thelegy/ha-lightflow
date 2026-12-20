@@ -26,6 +26,14 @@ verify_issue() {
 }
 
 verify_issue open
+# Direct reads can succeed before the new issue appears in the list.
+for delay in 0 1 2 4 8 16; do
+  sleep "$delay"
+  listed=$(RESULT=lookup "$tracker")
+  if [[ $listed == "$number" ]]; then break; fi
+  echo "Waiting for issue #$number to appear in the open issue list"
+done
+[[ $listed == "$number" ]]
 repeat=$(RESULT=failure "$tracker")
 [[ -z $repeat ]]
 RESULT=success "$tracker"

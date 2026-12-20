@@ -10,7 +10,9 @@ fi
 issue=$(gh api --paginate "repos/{owner}/{repo}/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100" \
   --jq ".[] | select(.body | startswith(\"$marker\")) | .number")
 
-if [[ $RESULT == failure && -z $issue ]]; then
+if [[ $RESULT == lookup ]]; then
+  echo "$issue"
+elif [[ $RESULT == failure && -z $issue ]]; then
   labels=()
   if [[ $TARGET == preview ]]; then
     if ! gh label list --json name --jq '.[].name' --limit 1000 | grep -Fxq early-warning; then
