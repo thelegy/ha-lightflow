@@ -4,13 +4,23 @@ See the [runtime architecture](ARCHITECTURE.md) for how Lightflow controls a lam
 
 ## Pull requests
 
-Open a pull request against `main` for every change. Wait for **Lightflow checks** to pass on the latest revision and address review findings before merging. CodeRabbit feedback is advisory. Explain any findings you decline. Use **Rebase and merge** to keep the commit history linear.
+Open a pull request against `main` for every change. Give it a semantic title such as `fix: preserve brightness during a color change`. GitHub uses the title as the commit subject when you **Squash and merge**, the only merge method enabled for this repository.
+
+Wait for **Lightflow checks** to pass on the latest revision and address review findings before merging. CodeRabbit feedback is advisory. Explain any findings you decline.
 
 ## Run the checks
 
-Install [uv](https://docs.astral.sh/uv/) and run `./test` from the repository root. To run just the interruption scenario, use `./test tests/test_actions.py`.
+Install [uv](https://docs.astral.sh/uv/) and run the same checks as [GitHub Actions](.github/workflows/ci.yml) from the repository root.
 
-Run `uv run ruff check custom_components tests` and `uv run ruff format --check custom_components tests` for lint and formatting. Each CI run resolves dependencies from `pyproject.toml` in a fresh checkout. Home Assistant does not use the local `uv.lock` when loading Lightflow.
+```sh
+./test
+uv run ruff check custom_components tests
+uv run ruff format --check custom_components tests
+```
+
+To run only the automation action tests, use `./test tests/test_actions.py`.
+
+Each CI run resolves dependencies from `pyproject.toml` in a fresh checkout. Home Assistant does not use the local `uv.lock` when loading Lightflow.
 
 The tests run Home Assistant with simulated lights and switches. We've tested on Core 2026.12.0 and 2026.12.2. To check a physical bulb's firmware, try the [30-second bulb trial](README.md#run-a-30-second-bulb-trial). One tested bulb visibly reversed an eight-second fade halfway through.
 
