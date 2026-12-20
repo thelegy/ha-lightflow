@@ -13,7 +13,7 @@ async def test_motion_and_doorbell_rejoin_uninterrupted_lamp(
     await add_lamp(study)
     await add_lamp(hall, name="Hall")
 
-    start = hass.loop.time()
+    start = round(hass.loop.time())
     elapsed = 0
     monkeypatch.setattr(hass.loop, "time", lambda: start + elapsed)
 
