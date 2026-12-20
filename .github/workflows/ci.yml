@@ -1,6 +1,8 @@
 name: CI
 
 on:
+  schedule:
+    - cron: '17 6 * * 1'
   pull_request:
     branches: [main]
 
@@ -8,11 +10,85 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.event.pull_request.number }}
+  group: ci-${{ github.event.pull_request.number || github.event_name }}
   cancel-in-progress: true
 
 jobs:
+  compatibility:
+    name: Home Assistant (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [minimum, stable, preview]
+    continue-on-error: ${{ matrix.target == 'preview' }}
+    outputs:
+      minimum: ${{ steps.report.outputs.minimum }}
+      stable: ${{ steps.report.outputs.stable }}
+      preview: ${{ steps.report.outputs.preview }}
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.13"
+      - name: Select Home Assistant release
+        id: release
+        run: |
+          if [[ $TARGET == minimum ]]; then
+            version=$(jq -er .homeassistant hacs.json)
+          else
+            version=$(curl -fsSL --retry 3 https://pypi.org/pypi/homeassistant/json |
+              uv run --no-project --with packaging python .github/scripts/ha_version.py "$TARGET")
+          fi
+          echo "Home Assistant $TARGET = $version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Test with Home Assistant ${{ steps.release.outputs.version }}
+        timeout-minutes: 7
+        if: steps.release.outputs.version != 'none'
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          uv venv --managed-python
+          uv pip install --group dev --overrides <(echo "homeassistant==$VERSION")
+          .venv/bin/python -m pytest
+      - name: Record weekly result before applying preview tolerance
+        id: report
+        if: ${{ !cancelled() && github.event_name == 'schedule' }}
+        run: echo "$TARGET=${{ job.status }} ${{ steps.release.outputs.version || 'unknown' }}" >> "$GITHUB_OUTPUT"
+
+  issues:
+    needs: compatibility
+    if: ${{ !cancelled() && github.event_name == 'schedule' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [minimum, stable, preview]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Track weekly failure
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET: ${{ matrix.target }}
+          REPORT: ${{ needs.compatibility.outputs[matrix.target] || 'failure unknown' }}
+        run: |
+          export RESULT VERSION
+          read -r RESULT VERSION <<< "$REPORT"
+          if [[ $VERSION != none ]]; then .github/scripts/weekly-issue; fi
+
   checks:
+    needs: compatibility
+    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
     name: Lightflow checks
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -23,8 +99,9 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.13"
-      - name: Test with Home Assistant
-        run: ./test
+      - name: Require minimum and stable compatibility
+        if: needs.compatibility.result != 'success'
+        run: exit 1
       - uses: reviewdog/action-setup@d8a7baabd7f3e8544ee4dbde3ee41d0011c3a93f # v1.5.0
         with:
           reviewdog_version: v0.21.3
