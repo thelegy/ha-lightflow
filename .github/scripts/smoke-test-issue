@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+[[ $GITHUB_EVENT_NAME == workflow_dispatch ]]
+# Exercise the preview path, including the early-warning label.
+export TARGET=preview VERSION=simulated
+tracker=.github/scripts/weekly-issue
+url=$(RESULT=failure "$tracker")
+echo "Created $url"
+number=${url##*/}
+[[ $number =~ ^[0-9]+$ ]]
+repeat=""
+cleanup() {
+  set +e  # Attempt both closes even if the first fails.
+  gh issue close "$number"
+  if [[ -n $repeat ]]; then gh issue close "$repeat"; fi
+}
+trap cleanup EXIT
+
+verify_issue() {
+  gh api "repos/{owner}/{repo}/issues/$number" |
+    jq -e --arg owner "$GITHUB_REPOSITORY_OWNER" --arg state "$1" '
+      .state == $state and .comments == 0 and
+      any(.assignees[]; .login == $owner) and
+      any(.labels[]; .name == "early-warning")'
+}
+
+verify_issue open
+repeat=$(RESULT=failure "$tracker")
+[[ -z $repeat ]]
+RESULT=success "$tracker"
+verify_issue closed
+trap - EXIT
