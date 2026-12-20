@@ -1,0 +1,157 @@
+"""Verify physical outputs when only some members can fade."""
+
+import asyncio
+
+import pytest
+from homeassistant.components import switch
+from homeassistant.components.light import ColorMode, LightEntityFeature
+from homeassistant.setup import async_setup_component
+
+
+class Relay(switch.SwitchEntity):
+    _attr_should_poll = False
+    _attr_is_on = False
+    entity_id = "switch.relay"
+
+    def __init__(self):
+        self.calls = []
+
+    async def async_turn_on(self, **kwargs):
+        self.calls.append("on")
+        self._attr_is_on = True
+        self.async_write_ha_state()
+
+    async def async_turn_off(self, **kwargs):
+        self.calls.append("off")
+        self._attr_is_on = False
+        self.async_write_ha_state()
+
+
+@pytest.fixture
+async def mixed_lamp(hass, add_bulb, add_lamp):
+    assert await async_setup_component(hass, "switch", {})
+    relay = Relay()
+    await hass.data[switch.DATA_COMPONENT].async_add_entities([relay])
+    fader = await add_bulb("light.fader")
+    dimmer = await add_bulb("light.dimmer", modes={ColorMode.COLOR_TEMP})
+    dimmer._attr_supported_features = LightEntityFeature(0)
+    dimmer.async_write_ha_state()
+    await add_lamp(
+        fader,
+        dimmer,
+        relay,
+        mappings={
+            "switch.relay": {"threshold": 60},
+            "light.dimmer": {"end": 80, "maximum": 80},
+        },
+    )
+    return fader, dimmer, relay
+
+
+@pytest.fixture
+def advance_to(hass, monkeypatch):
+    start = hass.loop.time()
+    elapsed = 0
+    monkeypatch.setattr(hass.loop, "time", lambda: start + elapsed)
+
+    async def advance(seconds):
+        nonlocal elapsed
+        elapsed = seconds
+        await asyncio.sleep(0)
+        await hass.async_block_till_done()
+
+    return advance
+
+
+async def command(hass, action, **data):
+    await hass.services.async_call(
+        *action.split("."), data, target={"entity_id": "light.study"}, blocking=True
+    )
+    await hass.async_block_till_done()
+
+
+async def test_manual_fade_switches_at_threshold_in_both_directions(
+    hass, mixed_lamp, advance_to
+):
+    fader, dimmer, relay = mixed_lamp
+    await command(hass, "light.turn_on", brightness=255, transition=10)
+    assert dimmer.brightness == 204 and "transition" not in dimmer.calls[-1][1]
+    await advance_to(5.9)
+    assert not relay.is_on
+    await advance_to(6.1)
+    assert relay.is_on
+    assert fader.calls == [("turn_on", {"brightness": 255, "transition": 10})]
+
+    await advance_to(10)
+    await command(hass, "light.turn_off", transition=10)
+    assert not dimmer.is_on
+    await advance_to(13.9)
+    assert relay.is_on
+    await advance_to(14.1)
+    assert not relay.is_on
+    assert relay.calls == ["on", "off"]
+
+
+async def test_only_fader_wakes_for_pulse_or_follows_scene(
+    hass, mixed_lamp, advance_to
+):
+    fader, dimmer, relay = mixed_lamp
+    await command(
+        hass, "lightflow.play", key="bell", preset="warm_double_pulse", wake=True
+    )
+    assert fader.is_on and not dimmer.is_on and not relay.is_on
+    await advance_to(2)
+    await command(hass, "light.turn_on", brightness=180)
+    assert dimmer.brightness == 180 and relay.is_on
+    dimmer.calls.clear()
+    # Neither a daylight update nor an effect should step the dimmer's white.
+    hass.states.async_set("sun.sun", "above_horizon", {"elevation": 40})
+    await hass.async_block_till_done()
+    await command(hass, "lightflow.play", key="evening", preset="breathe")
+    await advance_to(2.5)
+    assert fader.brightness == 204 and relay.is_on
+    await advance_to(32)
+    assert fader.brightness == 51 and relay.is_on
+    await command(hass, "lightflow.play", key="bell", preset="warm_double_pulse")
+    await advance_to(32.5)
+    assert fader.brightness == 64 and relay.is_on
+    await advance_to(34)
+    assert not dimmer.calls and relay.is_on
+
+
+async def test_binary_light_follows_motion_expiry_and_blackout(
+    hass, add_bulb, add_lamp, advance_to
+):
+    bulb = await add_bulb("light.binary", modes={ColorMode.ONOFF})
+    entry_id = await add_lamp(bulb)
+    await command(
+        hass, "lightflow.play", key="bell", preset="warm_double_pulse", wake=True
+    )
+    assert not bulb.calls and hass.states.is_state("light.study", "off")
+    await command(hass, "lightflow.request", key="pir", brightness_pct=20, ttl=5)
+    assert bulb.calls[-1] == ("turn_on", {})
+    assert hass.states.get("light.study").attributes["brightness"] == 51
+    await advance_to(5)
+    assert not bulb.is_on
+    await command(hass, "lightflow.request", key="pir", brightness_pct=80)
+    assert bulb.is_on
+    # Reload drops the motion lease and must also switch the hardware off.
+    await hass.config_entries.async_reload(entry_id)
+    await hass.async_block_till_done()
+    assert not bulb.is_on
+    await command(hass, "light.turn_on")
+    assert bulb.is_on
+    await command(hass, "lightflow.request", key="movie", source="blackout")
+    assert bulb.calls[-1] == ("turn_off", {})
+
+
+async def test_color_edit_preserves_capped_output_at_adoption(hass, add_bulb, add_lamp):
+    bulb = await add_bulb("light.bright", modes={ColorMode.COLOR_TEMP}, brightness=128)
+    await add_lamp(
+        bulb,
+        circadian=False,
+        dim_to_warm=False,
+        mappings={"light.bright": {"maximum": 50}},
+    )
+    await command(hass, "light.turn_on", color_temp_kelvin=4000)
+    assert (bulb.brightness, bulb.color_temp_kelvin) == (128, 4000)

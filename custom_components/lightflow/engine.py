@@ -1,10 +1,11 @@
 """Time-based lighting arbitration and native fade planning, independent of HA."""
 
-from collections.abc import Iterable
+from bisect import bisect_left
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from itertools import accumulate, pairwise
-from math import inf, isfinite, sumprod
-from typing import cast
+from itertools import pairwise
+from math import inf, isfinite
+from typing import Any, cast
 
 type HS = tuple[float, float]  # Degrees, percent
 type Color = int | HS  # Kelvin or hue and saturation
@@ -140,38 +141,70 @@ def resolve(now: float, demands: Iterable[Demand]) -> Frame:
 
 
 class Layout:
-    """Ordered bulb ramps calibrated so total rated output follows lamp level."""
+    """Independent brightness ramps, with extra knots only on migrated lamps."""
 
-    def __init__(self, weights: tuple[float, ...], overlap: float = 0.0) -> None:
-        if not weights or any(w <= 0 or not isfinite(w) for w in weights):
-            raise ValueError("Expected positive bulb weights")
-        if not 0 <= overlap <= 1:
-            raise ValueError("Expected overlap between zero and one")
-        self.weights = weights
-        edges = tuple(accumulate(weights, initial=0.0))
-        # Widen each sequential ramp toward the full lamp range as overlap rises.
-        self._ramps = tuple(
-            (a * (1 - overlap), b * (1 - overlap) + edges[-1] * overlap)
-            for a, b in pairwise(edges)
-        )
-        # Between starts and ends total output is linear. Invert that relationship
-        # once so callers can ask for brightness in units of actual rated output.
-        steps = sorted({x for ramp in self._ramps for x in ramp})
-        self._knots = tuple((sumprod(weights, self._levels(x)), x) for x in steps)
-        total = self._knots[-1][0]
-        self.boundaries = tuple(output / total for output, _ in self._knots[1:-1])
+    def __init__(
+        self, members: Iterable[str], mappings: Mapping[str, Mapping[str, Any]]
+    ) -> None:
+        self.curves: dict[str, list[tuple[float, float]]] = {}
+        self.thresholds: dict[str, float] = {}
+        for member in members:
+            settings = mappings.get(member, {})
+            self.thresholds[member] = settings.get("threshold", 0) / 100
+            self.curves[member] = [
+                (settings.get("start", 0) / 100, 0),
+                *((x / 100, y / 100) for x, y in settings.get("points", [])),
+                (settings.get("end", 100) / 100, settings.get("maximum", 100) / 100),
+            ]
 
-    def _levels(self, step: float) -> tuple[float, ...]:
-        return tuple(min(1.0, max(0.0, (step - a) / (b - a))) for a, b in self._ramps)
+    def boundaries(self, members: Iterable[str]) -> set[float]:
+        """Only native fades need to split at changes of slope."""
+        return {x for m in members for x, _ in self.curves[m] if 0 < x < 1}
+
+    def brightness(self, member: str, level: float) -> int:
+        """Map composite brightness to a hardware target, clamping at each end."""
+        curve = self.curves[member]
+        for (start, low), (end, high) in pairwise(curve):
+            if level < end:
+                ratio = max(0.0, (level - start) / (end - start))
+                # Keep fractional ramp endpoints from perturbing half steps.
+                return round(round(255 * (low + (high - low) * ratio), 10))
+        return round(255 * curve[-1][1])
 
     def members(self, level: float) -> tuple[int, ...]:
-        """Return each member's target from off to 255."""
-        output = level * self._knots[-1][0]
-        for (low, a), (high, b) in pairwise(self._knots):
-            if low <= output <= high:
-                step = a + (output - low) * (b - a) / (high - low)
-                return tuple(round(255 * v) for v in self._levels(step))
-        raise ValueError("Expected brightness between zero and one")
+        return tuple(self.brightness(member, level) for member in self.curves)
+
+    def adopt(self, levels: dict[str, int]) -> float:
+        """Invert the combined dimmer output so the first edit keeps calibration."""
+
+        def output(step: int) -> int:
+            return sum(self.brightness(m, step / 255) for m in levels)
+
+        measured = sum(levels.values())
+        step = min(255, bisect_left(range(256), measured, key=output))
+        if step and measured - output(step - 1) < output(step) - measured:
+            step -= 1
+        return step / 255
+
+    def binary(
+        self, member: str, now: float, level: float | Track[float]
+    ) -> tuple[int, float]:
+        """Switch once at the crossing of a manual fade, even on a late wake."""
+        threshold = self.thresholds[member]
+
+        def on(value: float) -> bool:
+            # HA converts dashboard percentages to whole brightness steps.
+            return value > 0 and round(255 * value) >= round(255 * threshold)
+
+        if isinstance(level, Track):
+            start, end = level.points[0][1], level.points[-1][1]
+            if on(start) != on(end):
+                fraction = min(1.0, max(0.0, (threshold - start) / (end - start)))
+                crossing = level.start + level.duration * fraction
+                if now < crossing:
+                    return (255 if on(start) else 0), crossing
+            level = end
+        return (255 if on(level) else 0), inf
 
 
 @dataclass(frozen=True)
@@ -184,7 +217,7 @@ class Fade:
 def plan(
     now: float,
     demands: Iterable[Demand],
-    layout: Layout,
+    boundaries: Iterable[float] = (),
     limit: float = 60,
 ) -> Fade:
     """Plan one native segment. Steady levels wait for expiry or an outside event."""
@@ -202,7 +235,7 @@ def plan(
     if delta:
         crossings = (
             now + (end - now) * (boundary - frame.level) / delta
-            for boundary in layout.boundaries
+            for boundary in boundaries
         )
         # Ignore numerical noise at the boundary just reached.
         end = min((t for t in crossings if now + 1e-8 < t < end), default=end)

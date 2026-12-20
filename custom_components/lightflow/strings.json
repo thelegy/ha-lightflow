@@ -4,36 +4,57 @@
     "step": {
       "user": {
         "title": "Configure a virtual lamp",
-        "description": "Choose individual dimmable lights that support native transitions. Each light can belong to one Lightflow lamp.",
+        "description": "Choose individual lights and switches for this lamp. Each can belong to one Lightflow lamp.",
         "data": {
           "name": "Lamp name",
-          "members": "Lights in turn-on order",
+          "members": "Lights and switches",
           "fade_limit": "Maximum fade duration",
           "join_time": "Return fade duration",
           "circadian": "Adjust colors with daylight",
           "dim_to_warm": "Warm colors when dimming",
-          "weights": "Relative light output",
-          "overlap": "Dimming overlap"
+          "customize": "Customize brightness per light or switch"
         },
         "data_description": {
-          "members": "Drag to reorder. The first light turns on first and stays lit longest when dimming.",
+          "members": "By default, dimmers match the lamp brightness. Switches and on/off lights turn on above 0%.",
           "fade_limit": "Lightflow splits longer fades into segments. Reduce this if your lights struggle to interrupt a fade.",
           "join_time": "How long to fade back to the current scene after an override. Set to zero for an immediate return.",
           "circadian": "Warm colors as the sun goes down, including colors you choose manually.",
           "dim_to_warm": "Dimming warms whites more than pastels. Fully saturated colors keep their hue.",
-          "weights": "Enter each light’s lumen rating or leave all values at 1 for equal output. After adding lights, save and reopen Reconfigure to set their ratings.",
-          "overlap": "At 0%, lights dim one at a time. At 100%, all lights dim together."
+          "customize": "Set a dimming range, cap the output or choose a switch threshold. Leave unchecked to keep existing settings."
+        }
+      },
+      "mappings": {
+        "title": "Customize brightness",
+        "description": "Select a light or switch to edit it. Each dimmer shows lamp brightness → light output. Choose Save lamp when finished.",
+        "data": {
+          "member": "Light or switch"
+        }
+      },
+      "mapping": {
+        "title": "Brightness for {member}",
+        "data": {
+          "start": "Start dimming above",
+          "end": "Reach maximum at",
+          "maximum": "Maximum light output",
+          "threshold": "Switch on at"
+        },
+        "data_description": {
+          "start": "The light stays off up to this lamp brightness.",
+          "end": "Output increases evenly from the start until the lamp reaches this brightness.",
+          "maximum": "The light stays at this output as the lamp gets brighter.",
+          "threshold": "The switch turns on at or above this lamp brightness. Set to 0% for any positive brightness. It always turns off at 0%."
         }
       }
     },
     "error": {
       "empty_name": "Enter a lamp name.",
-      "empty_members": "Choose at least one light.",
-      "duplicate_member": "Choose each light only once.",
-      "member_in_use": "Another Lightflow lamp already uses one of these lights.",
-      "group_member": "Choose individual lights. Groups and Lightflow lamps cannot be members.",
-      "unavailable_member": "Choose available lights so Lightflow can check their capabilities.",
-      "unsupported_member": "Each light must support brightness control and native transitions."
+      "empty_members": "Choose at least one light or switch.",
+      "duplicate_member": "Choose each light or switch only once.",
+      "member_in_use": "Another Lightflow lamp already uses one of these lights or switches.",
+      "group_member": "Choose individual lights and switches. Groups and Lightflow lamps cannot be members.",
+      "unavailable_member": "Choose available lights and switches so Lightflow can check their capabilities.",
+      "unsupported_member": "Choose only lights and switches.",
+      "invalid_range": "Choose a brightness above the start of the range."
     }
   }
 }

@@ -25,7 +25,7 @@ from homeassistant.util.color import color_temperature_to_hs
 from .const import SCENES
 from .controller import Controller, sun_elevation
 from .engine import Frame
-from .output import available, capabilities
+from .output import available, can_fade, capabilities
 
 PARALLEL_UPDATES = 0
 
@@ -43,18 +43,21 @@ class LightflowLight(LightEntity, RestoreEntity):
     """Report logical light state independently of physical transition echoes."""
 
     _attr_should_poll = False
-    _attr_supported_features = LightEntityFeature.TRANSITION | LightEntityFeature.EFFECT
 
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry[Controller]) -> None:
         self._attr_unique_id = entry.entry_id
         self._attr_name = entry.title
-        self._attr_effect_list = [EFFECT_OFF, *SCENES]
         self.controller = entry.runtime_data = Controller(
             hass, entry.data, self._publish
         )
         self._update_capabilities(hass)
 
     def _update_capabilities(self, hass: HomeAssistant) -> None:
+        self._attr_supported_features = LightEntityFeature.TRANSITION
+        self._attr_effect_list = None
+        if any(can_fade(hass, m) for m in self.controller.members):
+            self._attr_supported_features |= LightEntityFeature.EFFECT
+            self._attr_effect_list = [EFFECT_OFF, *SCENES]
         (
             self._attr_supported_color_modes,
             self._attr_min_color_temp_kelvin,
@@ -183,6 +186,8 @@ class LightflowLight(LightEntity, RestoreEntity):
 
     async def async_action(self, call: ServiceCall, now: float) -> None:
         """Handle a keyed request, inhibitor, effect or release from an automation."""
+        if call.service == "play" and not self._attr_effect_list:
+            return
         controller = self.controller
         try:
             controller.lamp.apply(call.service, now, **call.data)

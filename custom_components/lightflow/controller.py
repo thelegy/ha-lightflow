@@ -3,6 +3,7 @@
 import asyncio
 import logging
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from datetime import timedelta
 from math import inf, isfinite
 from typing import Any
@@ -19,13 +20,19 @@ from .const import (
     CONF_DIM_TO_WARM,
     CONF_FADE_LIMIT,
     CONF_JOIN_TIME,
+    CONF_MAPPINGS,
     CONF_MEMBERS,
-    CONF_OVERLAP,
-    CONF_WEIGHTS,
 )
-from .engine import Color, Fade, Frame, Layout, plan, resolve
+from .engine import Color, Demand, Fade, Frame, Layout, Track, plan, resolve
 from .lamp import Lamp
-from .output import adjust_color, async_send, available, member_color
+from .output import (
+    adjust_color,
+    async_send,
+    available,
+    can_fade,
+    is_binary,
+    member_color,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -46,6 +53,14 @@ def _observed_color(state: State) -> Color | None:
     return None
 
 
+@dataclass(frozen=True)
+class Target:
+    brightness: int
+    color: Color | None
+    duration: float = 0
+    retime: bool = False
+
+
 class Controller:
     """Retarget hardware at decision boundaries, never on a frame tick."""
 
@@ -57,11 +72,11 @@ class Controller:
     ) -> None:
         self.hass = hass
         self.members: list[str] = config[CONF_MEMBERS]
-        ratings = config.get(CONF_WEIGHTS, {})
-        self.layout = Layout(
-            tuple(ratings.get(member, 1) for member in self.members),
-            config.get(CONF_OVERLAP, 0) / 100,
-        )
+        self.layout = Layout(self.members, config.get(CONF_MAPPINGS, {}))
+        self._native_wake = inf
+        self._adopted = False
+        self._steady_target: tuple[float, Color | None] | None = None
+        self._steady_color: Color | None = None
         self.circadian: bool = config[CONF_CIRCADIAN]
         self.dim_to_warm: bool = config.get(CONF_DIM_TO_WARM, self.circadian)
         self.adaptive = self.circadian or self.dim_to_warm
@@ -117,15 +132,23 @@ class Controller:
 
     def _adopt(self) -> None:
         """Observe the existing lamp without moving any bulbs on installation."""
-        level = 0.0
+        levels = {}
         color = None
-        for member, weight in zip(self.members, self.layout.weights, strict=True):
+        any_on = False
+        for member in self.members:
             state = self.hass.states.get(member)
-            if state and state.state == STATE_ON:
-                level += weight * (state.attributes.get("brightness") or 255)
-                if color is None and not self.adaptive:
-                    color = _observed_color(state)
-        self.lamp.adopt(level / (255 * sum(self.layout.weights)), color)
+            if state is None or not available(state):
+                continue
+            on = state.state == STATE_ON
+            any_on |= on
+            if is_binary(self.hass, member):
+                continue
+            levels[member] = (state.attributes.get("brightness") or 255) if on else 0
+            if on and color is None and not self.adaptive:
+                color = _observed_color(state)
+        level = self.layout.adopt(levels) if any(levels.values()) else float(any_on)
+        self._adopted = True
+        self.lamp.adopt(level, color)
 
     def observe(self, state: State) -> None:
         """Learn a bulb's remembered color on first use and invalidate stale targets."""
@@ -156,7 +179,9 @@ class Controller:
     @callback
     def _wake(self, generation: int) -> None:
         if generation == self._generation:
-            self.hass.async_create_task(self.async_refresh(), "Lightflow fade")
+            self.hass.async_create_task(
+                self.async_refresh(timed=True), "Lightflow fade"
+            )
 
     def _schedule(self, wake: float) -> None:
         self.next_wake = wake
@@ -183,9 +208,10 @@ class Controller:
         *,
         transition: float | None = None,
         replay: bool = False,
+        timed: bool = False,
     ) -> None:
         """Reconcile the latest intent, discarding changes superseded while busy."""
-        solar_end = self.next_wake if self.following_sun else None
+        was_following_sun = self.following_sun
         self._cancel_timer()
         generation = self._generation
         async with self._lock:
@@ -196,7 +222,10 @@ class Controller:
                 self._adopt()
             active = self.lamp.active(now)
             previous = self.frame
-            frame = self.frame = resolve(now, active)
+            faders = {m for m in self.members if can_fade(self.hass, m)}
+            frame = self.frame = resolve(
+                now, active if faders else self.lamp.steady(active)
+            )
             self.publish(frame)
             blackout = any(d.source == "blackout" for d in active)
             ready = {
@@ -208,116 +237,180 @@ class Controller:
             if not self.managed or not ready:
                 return
 
-            changed = previous is None or (previous.owner, previous.color_owner) != (
-                frame.owner,
-                frame.color_owner,
-            )
-            join = self.join if changed or replay else None
-            if blackout:
-                join = 0
-            elif transition is not None:
-                # An immediate dashboard change may leave the other channel
-                # moving. Apply the edit before planning the remaining track.
-                join = transition
-            elif context is not None and join is None and not frame.animated:
-                # Renewals and hidden requests must not restart a solar fade.
-                if (
-                    solar_end is not None
-                    and now < solar_end <= frame.wake
+            targets: dict[str, Target] = {}
+            wake = inf
+            if fading := ready & faders:
+                changed = previous is None or (
+                    previous.owner,
+                    previous.color_owner,
+                ) != (frame.owner, frame.color_owner)
+                join = self.join if changed or replay else None
+                if blackout:
+                    join = 0
+                elif transition is not None:
+                    join = transition
+                elif context is not None and join is None and not frame.animated:
+                    join = 0
+
+                # A switch crossing, or a lease renewal during a solar fade,
+                # must leave an already scheduled native segment alone.
+                renewal = (
+                    context is not None
+                    and was_following_sun
+                    and not changed
+                    and not replay
+                    and transition is None
+                    and not frame.animated
                     and previous
                     and not previous.animated
                     and (previous.level, previous.color) == (frame.level, frame.color)
-                ):
-                    self.following_sun = True
-                    self._schedule(solar_end)
-                    return
-                # A changed target under the same key takes effect immediately.
-                join = 0
-            # A soft join targets the scene where it will be when the fade ends.
-            # A zero-length join needs a separate turn before the next fade.
-            if frame.animated and join == 0:
-                fade = Fade(
-                    min(now + 0.05, frame.wake),
-                    frame.level,
-                    frame.color,
+                    and self._native_wake <= frame.wake
                 )
-                duration = 0.0
-            else:
-                limit = min(join or self.limit, self.limit)
-                fade = plan(now, active, self.layout, limit)
-                if frame.animated:
-                    duration = fade.end - now
+                if now < self._native_wake and (timed or renewal):
+                    self.following_sun = was_following_sun
                 else:
-                    duration = min(self.limit, join or 0, fade.end - now)
-            brightness = self.layout.members(fade.level)
-            wake = fade.end
-            color = fade.color if frame.color_owner else None
-            if self.adaptive:
-                color = self._color_at(fade, duration)
-            self.following_sun = self.circadian and frame.animated
-            if (
-                self.circadian
-                and not frame.animated
-                and fade.level
-                and now + duration < wake
-            ):
-                horizon = min(_SOLAR_HORIZON, self.limit, wake - now - duration)
-                future = self._color_at(fade, duration + horizon)
-                self.following_sun = self._visible_shift(
-                    color, future, brightness, ready
+                    targets, self._native_wake = self._native_targets(
+                        now, active, frame, fading, join
+                    )
+                wake = self._native_wake
+            if fixed := ready - faders:
+                steady, deadline = self._steady_targets(
+                    now, self.lamp.steady(active), fixed
                 )
-                # Let a command or return fade land first. On subsequent
-                # updates always aim forward, even across a rounding plateau.
-                if join is None:
-                    duration = horizon
-                    color = future
-                if self.following_sun:
-                    wake = min(wake, now + max(duration, 0.05))
+                targets.update(steady)
+                wake = min(wake, deadline)
             # An outgoing child context identifies our own state echoes. A direct
             # dashboard command to a physical member carries its own user ID.
             outgoing = Context(parent_id=context.id if context else None)
             await asyncio.gather(
                 *(
-                    self._send(
-                        member,
-                        value,
-                        color if value else None,
-                        duration,
-                        now,
-                        outgoing,
-                        retime=frame.animated or join is not None,
-                    )
-                    for member, value in zip(self.members, brightness, strict=True)
-                    if member in ready
+                    self._send(member, target, now, outgoing)
+                    for member, target in targets.items()
                 )
             )
             if generation == self._generation and isfinite(wake):
                 self._schedule(wake)
 
+    def _steady_targets(
+        self, now: float, steady: list[Demand], ready: set[str]
+    ) -> tuple[dict[str, Target], float]:
+        """Ignore effects. Only switches need a wake inside a manual fade."""
+        frame = resolve(now, steady)
+        if (
+            self._adopted
+            and frame.owner == "base"
+            and frame.color_owner in (None, "base")
+        ):
+            # Starting an effect on a newly adopted lamp leaves these members alone.
+            return {}, frame.wake
+        self._adopted = False
+        level = next((d.level for d in steady if d.key == frame.owner), None) or 0.0
+        target = level.points[-1][1] if isinstance(level, Track) else level
+        color = frame.color if frame.color_owner else None
+        if self._steady_target != (target, color):
+            self._steady_target = target, color
+            self._steady_color = (
+                self._color_at(Fade(now, target, frame.color), 0)
+                if self.adaptive
+                else color
+            )
+        wake = frame.wake
+        targets = {}
+        for member in ready:
+            if is_binary(self.hass, member):
+                value, crossing = self.layout.binary(member, now, level)
+                wake = min(wake, crossing)
+                if member not in self._sent and self.hass.states.is_state(
+                    member, STATE_ON
+                ) == bool(value):
+                    # A relay already on the right side of the threshold needs no command.
+                    continue
+            else:
+                value = self.layout.brightness(member, target)
+            targets[member] = Target(value, self._steady_color)
+        return targets, wake
+
+    def _native_targets(
+        self,
+        now: float,
+        active: list[Demand],
+        frame: Frame,
+        ready: set[str],
+        join: float | None,
+    ) -> tuple[dict[str, Target], float]:
+        """Plan the next native segment independently of switch deadlines."""
+        # A soft join targets the scene where it will be when the fade ends.
+        # A zero-length join needs a separate turn before the next fade.
+        if frame.animated and join == 0:
+            fade = Fade(
+                min(now + 0.05, frame.wake),
+                frame.level,
+                frame.color,
+            )
+            duration = 0.0
+        else:
+            limit = min(join or self.limit, self.limit)
+            fade = plan(now, active, self.layout.boundaries(ready), limit)
+            if frame.animated:
+                duration = fade.end - now
+            else:
+                duration = min(self.limit, join or 0, fade.end - now)
+        brightness = self.layout.members(fade.level)
+        wake = fade.end
+        color = fade.color if frame.color_owner else None
+        if self.adaptive:
+            color = self._color_at(fade, duration)
+        self.following_sun = self.circadian and frame.animated
+        if (
+            self.circadian
+            and not frame.animated
+            and fade.level
+            and now + duration < wake
+        ):
+            horizon = min(_SOLAR_HORIZON, self.limit, wake - now - duration)
+            future = self._color_at(fade, duration + horizon)
+            self.following_sun = self._visible_shift(color, future, brightness, ready)
+            # Let a command or return fade land first. On subsequent
+            # updates always aim forward, even across a rounding plateau.
+            if join is None:
+                duration = horizon
+                color = future
+            if self.following_sun:
+                wake = min(wake, now + max(duration, 0.05))
+        targets = {
+            member: Target(value, color, duration, frame.animated or join is not None)
+            for member, value in zip(self.members, brightness, strict=True)
+            if member in ready
+        }
+        return targets, wake
+
     async def _send(
         self,
         member: str,
-        level: int,
-        color: Color | None,
-        duration: float,
+        target: Target,
         now: float,
         context: Context,
-        *,
-        retime: bool,
     ) -> None:
-        end = now + duration
-        color = member_color(self.hass.states.get(member), color)
+        level = target.brightness
+        end = now + target.duration
+        color = (
+            member_color(self.hass.states.get(member), target.color) if level else None
+        )
         previous = self._sent.get(member)
         # A command or animation can change the deadline of an identical
         # target. A solar refresh must leave that transition alone.
         if (
             previous
             and previous[:2] == (level, color)
-            and (not retime or previous[2] <= now or abs(previous[2] - end) < 0.001)
+            and (
+                not target.retime
+                or previous[2] <= now
+                or abs(previous[2] - end) < 0.001
+            )
         ):
             return
         try:
-            await async_send(self.hass, member, level, color, duration, context)
+            await async_send(self.hass, member, level, color, target.duration, context)
         except (HomeAssistantError, TimeoutError) as err:
             self.forget(member)
             if member not in self.faults:

@@ -106,7 +106,7 @@ async def test_adopt_then_dim_with_sun_and_per_bulb_limits(hass, add_bulb, add_l
 
     await command(hass, "turn_on", brightness_pct=50)
     # HA rounds 50% to 128/255 before distributing it across the three bulbs.
-    assert (first.brightness, second.brightness, third.is_on) == (255, 129, False)
+    assert (first.brightness, second.brightness, third.brightness) == (128, 128, 128)
     assert first.color_temp_kelvin == 4000
 
     # Enabling daylight should replace the white learned at adoption.
@@ -123,7 +123,7 @@ async def test_adopt_then_dim_with_sun_and_per_bulb_limits(hass, add_bulb, add_l
     hass.states.async_set("sun.sun", "above_horizon", {"elevation": 40})
     await hass.async_block_till_done()
     assert first.color_temp_kelvin == second.color_temp_kelvin == 3506
-    assert not third.is_on
+    assert third.is_on
     await command(hass, "turn_off")
     assert not any(b.is_on for b in (first, second, third))
 
@@ -226,7 +226,12 @@ async def test_solar_targets_follow_bulb_handoffs(
     advance_to = solar_clock(hass, monkeypatch)
     first = await add_bulb("light.one", modes={ColorMode.COLOR_TEMP})
     second = await add_bulb("light.two", modes={ColorMode.COLOR_TEMP})
-    await add_lamp(first, second, dim_to_warm=False)
+    await add_lamp(
+        first,
+        second,
+        dim_to_warm=False,
+        mappings={"light.one": {"end": 50}, "light.two": {"start": 50}},
+    )
 
     await command(hass, "turn_on", brightness=255, transition=40)
     # The first bulb reaches full brightness at 12.06° solar elevation.
@@ -281,7 +286,7 @@ async def test_recovered_member_alone_rejoins_current_level(hass, add_bulb, add_
     second = await add_bulb("light.two")
     await add_lamp(first, second)
     await command(hass, "turn_on", brightness=160, transition=0)
-    assert (first.brightness, second.brightness) == (255, 65)
+    assert (first.brightness, second.brightness) == (160, 160)
     first.calls.clear()
     second.calls.clear()
 
@@ -289,9 +294,10 @@ async def test_recovered_member_alone_rejoins_current_level(hass, add_bulb, add_
     second.async_write_ha_state()
     await hass.async_block_till_done()
     await command(hass, "turn_on", brightness=180, transition=0)
-    assert not second.calls
+    assert not second.calls and first.brightness == 180
+    first.calls.clear()
     second._attr_available = True
     second.async_write_ha_state()
     await hass.async_block_till_done()
-    assert second.brightness == 105
+    assert second.brightness == 180
     assert not first.calls

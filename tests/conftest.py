@@ -68,7 +68,7 @@ def add_bulb(hass):
 
 @pytest.fixture
 def add_lamp(hass):
-    async def add(*bulbs, name="Study", **options):
+    async def add(*bulbs, name="Study", mappings=None, **options):
         flow = hass.config_entries.flow
         form = await flow.async_init("lightflow", context={"source": "user"})
         result = await flow.async_configure(
@@ -76,9 +76,15 @@ def add_lamp(hass):
             {
                 "name": name,
                 "members": [bulb.entity_id for bulb in bulbs],
+                "customize": bool(mappings),
                 **options,
             },
         )
+        if mappings:
+            for member, mapping in mappings.items():
+                await flow.async_configure(form["flow_id"], {"member": member})
+                await flow.async_configure(form["flow_id"], mapping)
+            result = await flow.async_configure(form["flow_id"], {"member": "save"})
         await hass.async_block_till_done()
         return result["result"].entry_id
 

@@ -2,6 +2,7 @@
 
 DOMAIN = "lightflow"
 CONF_MEMBERS = "members"
+CONF_MAPPINGS = "mappings"
 CONF_FADE_LIMIT = "fade_limit"
 CONF_JOIN_TIME = "join_time"
 CONF_CIRCADIAN = "circadian"

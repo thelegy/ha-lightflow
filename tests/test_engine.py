@@ -9,29 +9,35 @@ from custom_components.lightflow.engine import Demand, Layout, Track, plan, reso
 from custom_components.lightflow.lamp import Lamp
 
 SCENE = Demand("dusk", "scene", Track(0, ((0, 0.2), (30, 0.8), (60, 0.2))))
-SINGLE = Layout((1,))
-TRIO = Layout((1, 1, 1))
+TRIO = Layout(
+    ["a", "b", "c"],
+    {
+        "a": {"end": 100 / 3},
+        "b": {"start": 100 / 3, "end": 200 / 3},
+        "c": {"start": 200 / 3},
+    },
+)
 
 
 def test_hidden_motion_expires_and_scene_resumes_in_phase() -> None:
     motion = Demand("hall", "motion", 0.9, until=25)
     bell = Demand("bell", "notification", 1, 4500, until=27)
     active = [SCENE, motion, bell]
-    hold = plan(24, active, TRIO, limit=1)
+    hold = plan(24, active, limit=1)
     assert (hold.end, hold.color, hold.level) == (27, 4500, 1)
     resumed = resolve(27, active)
     assert resumed == resolve(27, [SCENE])
     assert resumed.level == pytest.approx(0.74)
     assert resumed.wake == 30
     # A late callback skips elapsed cycles and uses the remaining duration.
-    assert plan(147, active, SINGLE, limit=2).end == 149
+    assert plan(147, active, limit=2).end == 149
 
 
 def test_boost_inherits_wrapping_hue_and_explicit_white_can_replace_it() -> None:
     hue = Track(0, ((0, (350, 50)), (10, (10, 100)), (20, (350, 50))))
     scene = Demand("sunset", "scene", 0.4, hue)
     motion = Demand("hall", "motion", 0.9, until=5)
-    target = plan(0, [scene, motion], SINGLE)
+    target = plan(0, [scene, motion])
     assert target.end == 5
     assert target.color == (0, 75)
     assert target.level == 0.9
@@ -53,39 +59,31 @@ def test_newer_off_beats_same_priority_and_blocks_hidden_animation_wakes() -> No
 def test_finite_effect_reaches_last_target_before_expiry() -> None:
     pulse = Track(1000, ((0, 0.5), (0.4, 1), (0.8, 0.5)), loop=False)
     active = [SCENE, Demand("bell", "notification", pulse, until=1000.8)]
-    rise = plan(1000, active, SINGLE)
-    fade = plan(rise.end, active, SINGLE)
+    rise = plan(1000, active)
+    fade = plan(rise.end, active)
     assert (fade.end, fade.level) == (1000.8, 0.5)
     assert resolve(fade.end, active).owner == "dusk"
 
 
 def test_staggered_fades_split_in_both_directions() -> None:
+    boundaries = TRIO.boundaries(["a", "b", "c"])
     assert TRIO.members(0.5) == (255, 128, 0)
-    first = plan(0, [SCENE], TRIO)
+    first = plan(0, [SCENE], boundaries)
     assert first.end == pytest.approx(20 / 3)
     assert TRIO.members(first.level) == (255, 0, 0)
-    second = plan(first.end, [SCENE], TRIO)
+    second = plan(first.end, [SCENE], boundaries)
     assert second.end == pytest.approx(70 / 3)
     assert TRIO.members(second.level) == (255, 255, 0)
-    descending = plan(30, [SCENE], TRIO)
+    descending = plan(30, [SCENE], boundaries)
     assert descending.end == pytest.approx(110 / 3)
     assert descending.level == pytest.approx(second.level)
 
 
-def test_unequal_bulbs_keep_total_output_linear_as_ramps_overlap() -> None:
-    weights = (200, 600)
-    assert Layout(weights).members(0.5) == (255, 85)
-    assert Layout(weights, 1).members(0.5) == (128, 128)
-    layout = Layout(weights, 0.5)
-    for level in (0.03, 0.25, 0.5, 0.9):
-        first, second = layout.members(level)
-        assert (first + 3 * second) / (4 * 255) == pytest.approx(level, abs=0.5 / 255)
-    # During a 20s rise, the second bulb starts at 5% of total output.
-    rise = Demand("rise", "manual", Track(0, ((0, 0), (20, 1)), loop=False))
-    start = plan(0, [rise], layout)
-    assert start.end == pytest.approx(1)
-    assert layout.members(start.level) == (51, 0)
-    assert layout.members(plan(start.end, [rise], layout).level) == (255, 146)
+def test_independent_ramp_and_cap_leave_other_dimmers_in_sync() -> None:
+    layout = Layout(["a", "b"], {"b": {"start": 20, "end": 80, "maximum": 60}})
+    assert layout.members(0.2) == (51, 0)
+    assert layout.members(0.5) == (128, 76)
+    assert layout.members(0.9) == (230, 153)
 
 
 def test_restart_keeps_blackout_and_scene_phase_but_drops_leases_and_filters() -> None:

@@ -4,9 +4,9 @@
   "categories": ["lighting.lighting_systems"],
   "codeowners": ["@thelegy"],
   "config_flow": true,
-  "dependencies": ["light"],
+  "dependencies": ["light", "switch"],
   "documentation": "https://github.com/thelegy/ha-lightflow",
   "integration_type": "service",
   "iot_class": "calculated",
-  "version": "0.3.0"
+  "version": "0.4.0"
 }

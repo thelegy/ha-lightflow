@@ -79,6 +79,6 @@ async def test_blackout_overrides_individual_control(hass, add_bulb, add_lamp):
     await hass.async_block_till_done()
 
     await request("motion", brightness_pct=90)
-    assert (desk.brightness, shelf.brightness) == (70, 204)
+    assert (desk.brightness, shelf.brightness) == (70, 230)
     await request("blackout")
     assert not desk.is_on and not shelf.is_on
