@@ -2,6 +2,11 @@
 set -euo pipefail
 
 marker="<!-- lightflow-weekly-$TARGET -->"
+title="Weekly Home Assistant check failed ($TARGET)"
+if [[ ${GITHUB_EVENT_NAME:-} == workflow_dispatch ]]; then
+  marker="<!-- lightflow-smoke-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT -->"
+  title="[Smoke test] Simulated Home Assistant regression"
+fi
 issue=$(gh api --paginate "repos/{owner}/{repo}/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100" \
   --jq ".[] | select(.body | startswith(\"$marker\")) | .number")
 
@@ -9,12 +14,12 @@ if [[ $RESULT == failure && -z $issue ]]; then
   labels=()
   if [[ $TARGET == preview ]]; then
     if ! gh label list --json name --jq '.[].name' --limit 1000 | grep -Fxq early-warning; then
-      gh label create early-warning --color FFB900
+      gh label create early-warning --color FFB900 >&2
     fi
     labels+=(--label early-warning)
   fi
   gh issue create --assignee "$GITHUB_REPOSITORY_OWNER" "${labels[@]}" \
-    --title "Weekly Home Assistant check failed ($TARGET)" \
+    --title "$title" \
     --body "$marker
 Home Assistant $VERSION failed the $TARGET check. [View the run and logs]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID).
 

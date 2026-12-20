@@ -24,6 +24,8 @@ Local tests use the Home Assistant pin in `pyproject.toml`. CI overrides it for 
 
 Every Monday at 06:17 UTC the same compatibility checks run on `main`. Each failing target opens one issue assigned to the repository owner, with the version and run link. Preview issues carry the `early-warning` label. Repeated failures stay silent. A passing weekly test closes its issue, while a skipped preview leaves it open. Enable GitHub issue assignment notifications to receive these alerts independently of Actions notifications.
 
+To run compatibility checks manually, choose **Actions → CI → Run workflow**. Leave the checkbox off for a read-only run. Selecting it simulates two consecutive preview failures and a recovery using one real test issue assigned to the owner. The test uses a separate marker so it leaves weekly issues alone.
+
 The tests run Home Assistant with simulated lights and switches. We've tested on Core 2026.12.0 and 2026.12.2. To check a physical bulb's firmware, try the [30-second bulb trial](README.md#run-a-30-second-bulb-trial). One tested bulb visibly reversed an eight-second fade halfway through.
 
 ## Install main and restart Home Assistant
