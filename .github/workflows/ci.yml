@@ -25,7 +25,18 @@ jobs:
           version: "0.13.13"
       - name: Test with Home Assistant
         run: ./test
-      - name: Lint
-        run: uv run ruff check custom_components tests
-      - name: Check formatting
-        run: uv run ruff format --check custom_components tests
+      - uses: reviewdog/action-setup@d8a7baabd7f3e8544ee4dbde3ee41d0011c3a93f # v1.5.0
+        with:
+          reviewdog_version: v0.21.3
+      - name: Annotate Ruff findings with reviewdog
+        shell: bash
+        env:
+          RUFF_OUTPUT_FORMAT: concise
+        run: |
+          report() {
+            reviewdog -name=Ruff -efm='%f:%l:%c: %m' -reporter=github-annotations -filter-mode=nofilter
+          }
+          status=0
+          uv run ruff check custom_components tests | report || status=$?
+          uv run ruff format --check custom_components tests | report || status=$?
+          exit "$status"

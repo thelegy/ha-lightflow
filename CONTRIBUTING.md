@@ -6,7 +6,7 @@ See the [runtime architecture](ARCHITECTURE.md) for how Lightflow controls a lam
 
 Open a pull request against `main` for every change. Give it a semantic title such as `fix: preserve brightness during a color change`. GitHub uses the title as the commit subject when you **Squash and merge**, the only merge method enabled for this repository.
 
-Wait for **Lightflow checks** to pass on the latest revision and address review findings before merging. CodeRabbit feedback is advisory. Explain any findings you decline.
+Wait for **Lightflow checks** to pass on the latest revision. Reviewdog shows Ruff lint and formatting errors as annotations on the affected lines. Address review feedback before merging and explain any findings you decline.
 
 ## Run the checks
 
