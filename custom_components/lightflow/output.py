@@ -7,7 +7,15 @@ from typing import Any
 from homeassistant.components import light
 from homeassistant.components.light import ColorMode
 from homeassistant.components.light import LightServiceArgument as Arg
-from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, TargetKey
+from homeassistant.const import (
+    ATTR_SUPPORTED_FEATURES,
+    SERVICE_TURN_OFF,
+    SERVICE_TURN_ON,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+    Platform,
+    TargetKey,
+)
 from homeassistant.core import Context, HomeAssistant, State
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util.color import color_temperature_to_rgb
@@ -47,9 +55,42 @@ def available(state: State | None) -> bool:
     return state is not None and state.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN)
 
 
+def _light_attrs(hass: HomeAssistant, member: str) -> Mapping[str, Any]:
+    """Prefer live capabilities and fill gaps for offline members from the registry."""
+    if not member.startswith("light."):
+        return {}
+    state = hass.states.get(member)
+    attrs = state.attributes if state else {}
+    if light.ATTR_SUPPORTED_COLOR_MODES in attrs and ATTR_SUPPORTED_FEATURES in attrs:
+        return attrs
+    if entry := er.async_get(hass).async_get(member):
+        return {
+            ATTR_SUPPORTED_FEATURES: entry.supported_features,
+            **(entry.capabilities or {}),
+            **attrs,
+        }
+    return attrs
+
+
+def is_binary(hass: HomeAssistant, member: str) -> bool:
+    """Switches and on/off lights have no brightness channel."""
+    attrs = _light_attrs(hass, member)
+    return not light.brightness_supported(attrs.get(light.ATTR_SUPPORTED_COLOR_MODES))
+
+
+def can_fade(hass: HomeAssistant, member: str) -> bool:
+    """Only animate dimmers that advertise native transitions."""
+    attrs = _light_attrs(hass, member)
+    return light.brightness_supported(
+        attrs.get(light.ATTR_SUPPORTED_COLOR_MODES)
+    ) and bool(
+        attrs.get(ATTR_SUPPORTED_FEATURES, 0) & light.LightEntityFeature.TRANSITION
+    )
+
+
 def member_color(state: State | None, color: Color | None) -> Color | None:
     """HA converts Kelvin and HS to native color modes, including RGB and XY."""
-    if state is None or color is None:
+    if state is None or state.domain != light.DOMAIN or color is None:
         return None
     attrs = state.attributes
     modes = attrs.get(light.ATTR_SUPPORTED_COLOR_MODES)
@@ -68,17 +109,20 @@ async def async_send(
     transition: float,
     context: Context,
 ) -> None:
-    """Dispatch a single, already adapted native transition."""
-    data: dict[str, Any] = {TargetKey.ENTITY_ID: entity_id, Arg.TRANSITION: transition}
-    if brightness:
+    """Send only the fields supported by this member, including on turn-off."""
+    domain = Platform.SWITCH if entity_id.startswith("switch.") else light.DOMAIN
+    data: dict[str, Any] = {TargetKey.ENTITY_ID: entity_id}
+    if can_fade(hass, entity_id):
+        data[Arg.TRANSITION] = transition
+    if brightness and not is_binary(hass, entity_id):
         data[Arg.BRIGHTNESS] = brightness
         if isinstance(color, int):
             data[Arg.COLOR_TEMP_KELVIN] = color
         elif color is not None:
             data[Arg.HS_COLOR] = color
-    service = light.LightService.TURN_ON if brightness else light.LightService.TURN_OFF
+    service = SERVICE_TURN_ON if brightness else SERVICE_TURN_OFF
     await hass.services.async_call(
-        light.DOMAIN, service, data, blocking=True, context=context
+        domain, service, data, blocking=True, context=context
     )
 
 
@@ -86,18 +130,10 @@ def capabilities(
     hass: HomeAssistant, members: list[str]
 ) -> tuple[set[ColorMode], int, int]:
     """Offer the union of capabilities, including bulbs temporarily offline."""
-    registry = er.async_get(hass)
     modes: set[ColorMode] = set()
     lows, highs = [], []
-    attrs: Mapping[str, Any]
     for member in members:
-        state = hass.states.get(member)
-        if state and light.ATTR_SUPPORTED_COLOR_MODES in state.attributes:
-            attrs = state.attributes
-        elif (entry := registry.async_get(member)) and entry.capabilities:
-            attrs = entry.capabilities
-        else:
-            continue
+        attrs = _light_attrs(hass, member)
         supported = attrs.get(light.ATTR_SUPPORTED_COLOR_MODES)
         if light.color_supported(supported):
             modes.add(ColorMode.HS)
