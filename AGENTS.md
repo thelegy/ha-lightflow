@@ -1,5 +1,11 @@
 # Lightflow
 
+## Pull requests
+
+Work on a branch and open a pull request against `main`. Follow the
+[merge checks](CONTRIBUTING.md#pull-requests) before merging. A green check
+alone does not grant permission to merge.
+
 ## Versioning
 
 Keep the version in `custom_components/lightflow/manifest.json` at
