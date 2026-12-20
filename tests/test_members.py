@@ -50,7 +50,7 @@ async def mixed_lamp(hass, add_bulb, add_lamp):
 
 @pytest.fixture
 def advance_to(hass, monkeypatch):
-    start = hass.loop.time()
+    start = round(hass.loop.time())
     elapsed = 0
     monkeypatch.setattr(hass.loop, "time", lambda: start + elapsed)
 

@@ -21,7 +21,7 @@ async def test_dashboard_edits_during_a_slow_turn_on(
     hass.states.async_set("sun.sun", "above_horizon", {"elevation": 40})
     bulb = await add_bulb("light.one", modes={ColorMode.COLOR_TEMP})
     await add_lamp(bulb)
-    start = hass.loop.time()
+    start = round(hass.loop.time())
     monkeypatch.setattr(hass.loop, "time", lambda: start)
 
     await command(hass, "turn_on", brightness_pct=80, transition=30)
@@ -132,7 +132,7 @@ def solar_clock(hass, monkeypatch):
     """Advance the lamp clock and a rising sun together, between HA reports."""
     hass.states.async_set("sun.sun", "above_horizon", {"elevation": 12})
     reference = hass.states.get("sun.sun").last_updated
-    start = hass.loop.time()
+    start = round(hass.loop.time())
     elapsed = 0
     monkeypatch.setattr(hass.loop, "time", lambda: start + elapsed)
     monkeypatch.setattr(
