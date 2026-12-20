@@ -2,7 +2,7 @@
 
 [Setup and examples](README.md) · [Decision records](adr.md)
 
-One Home Assistant config entry creates one virtual lamp. The dashboard and automations change its requests. The physical lights receive only the resulting native transitions.
+One Home Assistant config entry creates one virtual lamp. Dashboard commands and automations change its requests. Each physical light or switch receives a target suited to its capabilities.
 
 ```text
 light.turn_on / turn_off       lightflow.request / play / inhibit / release
@@ -11,13 +11,13 @@ light.turn_on / turn_off       lightflow.request / play / inhibit / release
                          |
              filter and select owners
                          |
-              sample tracks and plan one native segment
+              plan a native fade or a steady target
                          |
  sun.sun elevation -> adjust the composite target color
                          |
              distribute across members
                          |
-        adapt, deduplicate and call physical lights
+        adapt, deduplicate and call lights or switches
 ```
 
 ## From an event to a target
@@ -39,11 +39,13 @@ light.turn_on / turn_off       lightflow.request / play / inhibit / release
 
 The effect picker explicitly starts a scene, including from off. A loop requested by automation respects dashboard off. A notification normally skips a dark lamp. Its optional wake flag can cross manual off while blackout still wins. The dashboard's off command cancels playing notifications.
 
+Only dimmers advertising native transitions play scenes and notifications. For other members, `Lamp.steady` removes both sources, including pulses with wake enabled. Starting a scene preserves the previous dashboard target at base priority for these members. Motion can override it, blackout forces off and a dark member stays dark if the scene is the only request. The held target survives scene replacement and reload. Releasing the scene clears it.
+
 ## Timing
 
 A looping track samples `(now - start) % duration`. Between keyframes, brightness is linear and hue travels the shorter arc around the color wheel. Finite tracks hold their final value until the request expires or is replaced.
 
-[controller.py](custom_components/lightflow/controller.py) owns one timer per lamp. Its next endpoint is the earliest relevant keyframe, visible owner’s deadline, member ramp boundary or duration cap. The planner samples the outgoing owners at that endpoint. A held request retains its base color and level up to its expiry. The next callback resolves the new winners.
+[controller.py](custom_components/lightflow/controller.py) owns one timer per lamp. It wakes for relevant keyframes, request deadlines, member ramp boundaries, switch thresholds and duration caps. The planner samples the outgoing owners at each fade endpoint. A held request retains its base color and level up to its expiry. The next callback resolves the new winners.
 
 Each fade uses the predicted elevation at its endpoint. Lightflow adds the change in Astral elevation since the timestamp of the last `sun.sun` reading to that reading, using Home Assistant's configured observer. This accounts for several fades between reports. A new report informs the next segment without restarting the current one. Losing or regaining the sun source triggers an immediate recalculation.
 
@@ -55,7 +57,9 @@ Commands run concurrently across bulbs. A lock serializes updates to the lamp. E
 
 ## Brightness and color
 
-With equal bulbs and no overlap, member `i` gets `clamp(N × B − i, 0, 1)` for lamp brightness `B` and zero-based position `i`. Splitting at each ramp boundary gives every member its own interval in a long fade. Relative output changes the share of the lamp's brightness range assigned to each bulb. Overlap allows neighboring bulbs to fade together. At 100% overlap every bulb follows the same level.
+Each dimmer follows lamp brightness one-to-one by default. With settings in percent, its output is `maximum × clamp((brightness − start) / (end − start), 0, 1)`. Native fades split at ramp boundaries. A dimmer without transition support jumps directly to the steady destination and applies adaptive color only when its steady target changes.
+
+Switches and on/off lights turn on at or above their threshold. A zero threshold means any positive brightness. During a manual fade, a switch changes state when the steady brightness crosses its threshold. If a pulse or scene is in progress, that fade starts from the level the switch was following before the animation.
 
 The lamp publishes the winning base color and saves durable requests before adjustments. With either adjustment enabled, a missing color defaults to 5000 K. Solar elevation maps linearly from −6° to +30° into daylight `D` between 0 and 1, using 0.5 when unavailable. The reference white is `W = 2700 + 2300 × D` kelvin. Disabling daylight sets `D = 1` and removes the sun subscription. Daylight changes never turn on an idle lamp.
 

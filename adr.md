@@ -1,10 +1,10 @@
 # Lightflow decisions
 
-These decisions describe the first Home Assistant release. See the [runtime design](ARCHITECTURE.md) for formulas and code locations.
+See the [runtime design](ARCHITECTURE.md) for formulas and code locations.
 
-## One integration entry owns one ordered set of lights
+## One integration entry owns one set of lights and switches
 
-Each virtual lamp has a stable light entity. Setup rejects shared members and visible groups. Multiple independent controllers would otherwise send conflicting fades to the same hardware. The member order is meaningful, so an ordinary unordered HA group would lose information. Target several virtual lights together for room-wide commands.
+Each virtual lamp has a stable light entity. Setup rejects shared members and visible groups. Multiple independent controllers would otherwise send conflicting commands to the same hardware. Switches can join directly so a switched lamp needs no conversion helper. Target several virtual lights together for room-wide commands.
 
 Lightflow registers as a local, calculated service. Home Assistant’s Integrations screen exposes entry-level Reconfigure and diagnostics together. A helper would need a separate Options flow to edit settings from the Helpers screen. Sharing the setup and edit form keeps ownership checks and calibration consistent.
 
@@ -26,11 +26,19 @@ The dashboard reports the target of an explicit manual fade. Home Assistant comp
 
 Sun updates can be minutes apart. Applying each reading immediately makes the color change in steps. We use the solar calculation already available in Home Assistant to aim native transitions at the expected color. Scenes retain their timing and steady lamps reuse the same timer. A five-minute ceiling on daylight-only fades limits error as the sun changes speed. The lamp's shorter hardware limit still takes precedence.
 
-## Make the common lamp easy to configure
+## Make staggering optional
 
-Equal-output bulbs dim sequentially by default. Relative output and overlap are optional adjustments for fixtures with different bulbs or visible gaps in brightness. Reconfiguration associates ratings with entity IDs, so dragging a bulb leaves its rating attached. Each bulb retains its position when another goes offline. Redistributing power would unexpectedly brighten the remaining bulbs.
+Most fixtures should dim together. New dimmers follow lamp brightness one-to-one. Optional start, end and maximum percentages let users stagger lamps or cap a brighter bulb with three fields. A switch or on/off light needs only a threshold. Settings follow entity IDs so reordering or losing one member leaves the others unchanged.
+
+Existing installations keep their behavior on upgrade. Migration converts the old weights and overlap into per-member ramps, retaining interior points where partial overlap changed the slope. Editing a migrated curve replaces it with a simple ramp. This avoids exposing a curve editor for a legacy setting.
 
 The virtual lamp offers the union of supported color modes. A fixed-white member can participate in dimming without hiding the color controls for its neighbors. The output adapter clamps each tunable bulb to its own Kelvin range and leaves color conversion to Home Assistant.
+
+## Animate only lights with native transitions
+
+Stepping through scenes or pulses on a relay could cause repeated switching. A dimmer without fades would visibly jump between keyframes. Both ignore scenes and notifications, even when a pulse can wake the lamp. They still respond to steady requests, including motion and blackout. A scene holds the previous dashboard setting at base priority for these members so motion can take over and expire normally.
+
+A manual fade expresses a single destination. A dimmer without transitions jumps there immediately. A switch changes once when the fade crosses its threshold, so it joins at the chosen brightness. Adaptive color on a non-fading dimmer updates with steady target changes to avoid visible jumps on solar updates.
 
 ## Keep the selected color as the lamp's base
 

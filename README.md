@@ -2,7 +2,7 @@
 
 # Lightflow
 
-Lightflow combines one or more dimmable lights into a single Home Assistant lamp. It uses the bulbs’ native fades for animations. Motion and doorbell alerts can take over temporarily while the scene keeps time in the background.
+Lightflow combines lights and switches into a single Home Assistant lamp. It uses the bulbs’ native fades for animations. Motion and doorbell alerts can take over temporarily while the scene keeps time in the background.
 
 **Experimental. Requires Home Assistant 2026.12.0 or later.** Tested with simulated lights on 2026.12.0 and 2026.12.2. In a separate [bulb trial](#run-a-30-second-bulb-trial), one physical bulb visibly reversed an eight-second fade halfway through. Fade behavior varies by device.
 
@@ -10,14 +10,25 @@ Lightflow combines one or more dimmable lights into a single Home Assistant lamp
 
 1. In **Settings → Marketplace → Add from link**, enter `https://github.com/thelegy/ha-lightflow`. Choose **Add**, open **Lightflow** and select **Install**. For a manual installation instead, copy the [lightflow folder](custom_components/lightflow) into `custom_components` in your Home Assistant configuration directory.
 2. Restart Home Assistant. Open **Settings → Devices & services → Integrations → Add integration** and search for **Lightflow**.
-3. Name the lamp and choose individual lights that are online and support brightness and transitions. Use each bulb in just one Lightflow lamp. Avoid groups and other automations that control the same bulbs directly.
-4. Drag the bulbs into turn-on order and save. To edit a lamp, open **Lightflow** under Integrations and choose **⋮ → Reconfigure** on its entry.
+3. Name the lamp and choose individual lights or switches that are online. A switch can be added directly without a helper. Use each device in just one Lightflow lamp and avoid groups.
+4. Save for the defaults, or enable **Customize brightness per light or switch**. To edit a lamp, open **Lightflow** under Integrations and choose **⋮ → Reconfigure** on its entry.
 
 **Switching from a manual installation?** Keep your lamp entries. Marketplace replaces `custom_components/lightflow` when you install, so save any local edits first. Restart Home Assistant after switching and use Marketplace for future updates.
 
-The first bulb stays lit longest. At half brightness, three equal bulbs run at roughly 100%, 50% and off.
+### Brightness per light or switch
 
-For a lamp with multiple bulbs, **Reconfigure** also lets you calibrate them. Leave **Relative light output** at 1 for equal bulbs, or enter each bulb’s lumen rating, for example 800 and 400. **Dimming overlap** ranges from 0% for sequential dimming to 100% for simultaneous dimming. After adding or renaming a physical light, save its new entity ID and reopen the form to set its rating.
+New dimmers follow the lamp **1:1**. At 40% brightness every dimmer gets 40%, regardless of selection order. Switches and on/off lights turn on at any positive brightness by default.
+
+To change this, enable **Customize brightness per light or switch**, select a member and enter percentages. Repeat for any others, then choose **Save lamp**.
+
+- **Dimmer** — Set where it starts, where it reaches maximum and how bright that maximum is. For example, a range of 20–80% with a 60% maximum gives 0% at 20%, 30% at 50% and 60% from 80% upward. To tame a bright bulb, change just its maximum.
+- **Switch or on/off light** — Set **Switch on at** to 60% to turn it on at 60% and above, and off below that. During a ten-second fade from off to full, it turns on six seconds in. A threshold of 0% still turns off when the lamp is off.
+
+**Upgrading an existing lamp?** Lightflow preserves its old staggering and calibration. For 1:1 dimming, choose **Reconfigure → Customize brightness per light or switch → Reset all to defaults → Save lamp**. Saving a new range on a member marked “legacy curve” replaces that member’s old overlap curve.
+
+### Which members animate?
+
+Only dimmers with native transitions play scenes and notification pulses. Other members keep their steady setting, even with notification wake enabled. They still follow manual commands, motion and blackout. During a scene, motion can override the previous steady setting until it expires. A dimmer without transitions jumps straight to a manual fade’s destination and adjusts its color when the steady target changes.
 
 ### Adaptive color
 
@@ -38,7 +49,7 @@ When you set a manual fade, the dashboard shows the requested brightness immedia
 
 Lightflow resolves brightness and color separately. From highest priority to lowest, the sources are blackout, notification, manual control, motion, scene and the initial lamp state. A brightness-only motion request can leave a scene’s colors running. When motion should take over again after a dashboard edit, release the `manual` key.
 
-If you control a member bulb directly in Home Assistant, Lightflow yields that bulb until the next virtual light command. Blackout still takes priority. External remotes may omit the Home Assistant user ID that Lightflow uses to recognize a manual change.
+If you control a light or switch directly in Home Assistant, Lightflow yields that member until the next virtual light command. Blackout still takes priority. External remotes may omit the Home Assistant user ID that Lightflow uses to recognize a manual change.
 
 ## Automations
 
@@ -106,7 +117,7 @@ The script trace includes `reported_full`, `reported_before_reversal` and `repor
 ## Check Lightflow after installation
 
 - Try one bulb first. Watch for a smooth reversal at the peak and a clean interruption when motion starts. If the bulb queues or ignores commands, shorten **Maximum fade duration** from its 60-second default.
-- Test off and on mid-fade, then add the remaining bulbs and check their order. A bulb that goes offline keeps its place and rejoins when available.
+- Test off and on mid-fade, then add the remaining members and check their brightness settings. A member that goes offline rejoins when available.
 - Use **Download diagnostics** on the Lightflow entry to investigate unexpected behavior. After a restart, Lightflow restores the dashboard target, looping scene and untimed blackouts. Automations should reapply other requests and inhibitors if they are still needed.
 
 ### Missing integration icon
