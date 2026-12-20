@@ -4,7 +4,7 @@
 
 Lightflow combines lights and switches into a single Home Assistant lamp. It uses the bulbs’ native fades for animations. Motion and doorbell alerts can take over temporarily while the scene keeps time in the background.
 
-**Experimental. Requires Home Assistant 2026.12.0 or later.** Tested with simulated lights on 2026.12.0 and 2026.12.2. In a separate [bulb trial](#run-a-30-second-bulb-trial), one physical bulb visibly reversed an eight-second fade halfway through. Fade behavior varies by device.
+**Experimental. Requires Home Assistant 2026.12.0 or later.** Fade behavior varies by device. Try the [30-second bulb trial](#run-a-30-second-bulb-trial) to check yours.
 
 ## Install and configure
 
@@ -135,8 +135,4 @@ Open **Settings → Devices & services → Integrations** in a private browser w
 - If the icon appears there, leave the Lightflow card visible in your usual browser for a few seconds and reload. Home Assistant can [show a cached placeholder while fetching the new icon](https://github.com/home-assistant/frontend/blob/20261125.5/src/entrypoints/service-worker.ts#L107-L125).
 - If both windows show the placeholder, check `integration_manifest.version` in the Lightflow entry’s diagnostics. Version 0.1.1 introduced `custom_components/lightflow/brand/icon.png`. If the version is older or the file is missing, copy the complete integration folder into the active configuration directory and restart Home Assistant.
 
-## Development
-
-Run `./test` with [uv](https://docs.astral.sh/uv/) installed. Use `./test tests/test_actions.py` for the interruption scenario. No physical lights are needed.
-
-[Architecture](ARCHITECTURE.md) · [Decision records](adr.md)
+[Contributing and development](CONTRIBUTING.md) · [Install the latest development build](CONTRIBUTING.md#install-main-and-restart-home-assistant)

@@ -1,0 +1,15 @@
+alias: Update Lightflow from main and restart Home Assistant
+mode: single
+sequence:
+  - variables:
+      lightflow_update: update.lightflow
+  - if: "{{ not has_value(lightflow_update) }}"
+    then:
+      - stop: Check the Lightflow Marketplace update entity ID and availability.
+        error: true
+  - action: update.install
+    target:
+      entity_id: "{{ lightflow_update }}"
+    data:
+      version: main
+  - action: homeassistant.restart
