@@ -2,7 +2,7 @@
 
 [Setup and examples](README.md) · [Decision records](adr.md)
 
-One Home Assistant config entry creates one virtual lamp. Dashboard commands and automations change its requests. Each physical light or switch receives a target suited to its capabilities.
+The Lightflow hub creates one wrapper per physical output. Each composite subentry creates a Home Assistant light group that forwards commands to those wrappers and tracks their state. The group maps explicit brightness targets before forwarding them. Each wrapper owns its controller, so overlapping groups share the same requests and transitions. Older standalone entries keep their original multi-output controller. Dashboard commands and automations change its requests. Each physical light or switch receives a target suited to its capabilities.
 
 ```text
 light.turn_on / turn_off       lightflow.request / play / inhibit / release

@@ -16,3 +16,10 @@ DEFAULT_JOIN_TIME = 0.5
 
 SCENES = ("breathe", "spectrum")
 PULSE = "warm_double_pulse"
+
+HUB = "hub"
+COMPOSITE = "composite"
+
+
+def wrapper_id(entry_id: str, member: str) -> str:
+    return f"{entry_id}:{member}"

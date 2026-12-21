@@ -1,8 +1,11 @@
 """Home Assistant light entity and subscriptions for one virtual lamp."""
 
+import asyncio
+from math import isfinite
 from time import time
 from typing import Any
 
+from homeassistant.components.group.light import LightGroup
 from homeassistant.components.light import (
     EFFECT_OFF,
     ColorMode,
@@ -11,8 +14,15 @@ from homeassistant.components.light import (
 )
 from homeassistant.components.light import LightServiceArgument as Arg
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import Event, EventStateChangedData, HomeAssistant, ServiceCall
+from homeassistant.core import (
+    Event,
+    EventStateChangedData,
+    HomeAssistant,
+    ServiceCall,
+    callback,
+)
 from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.restore_state import (
@@ -22,9 +32,9 @@ from homeassistant.helpers.restore_state import (
 )
 from homeassistant.util.color import color_temperature_to_hs
 
-from .const import SCENES
+from .const import CONF_MAPPINGS, CONF_MEMBERS, DOMAIN, HUB, SCENES, wrapper_id
 from .controller import Controller, sun_elevation
-from .engine import Frame
+from .engine import Frame, Layout, Track
 from .output import available, can_fade, capabilities
 
 PARALLEL_UPDATES = 0
@@ -32,11 +42,140 @@ PARALLEL_UPDATES = 0
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry[Controller],
+    entry: ConfigEntry[Controller | dict[str, Controller]],
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Expose the entry as a regular Home Assistant light."""
-    async_add_entities([LightflowLight(hass, entry)])
+    """Each physical output has one controller, shared by all groups."""
+    if entry.unique_id != HUB:
+        lamp = LightflowLight(hass, entry.entry_id, entry.title, entry.data)
+        entry.runtime_data = lamp.controller
+        async_add_entities([lamp])
+        return
+
+    registry = er.async_get(hass)
+    wrappers = {}
+    for member in entry.data[CONF_MEMBERS]:
+        state = hass.states.get(member)
+        name = state.name if state else member.split(".", 1)[1].replace("_", " ")
+        wrappers[member] = LightflowLight(
+            hass,
+            wrapper_id(entry.entry_id, member),
+            f"{name} Lightflow",
+            {**entry.data, CONF_MEMBERS: [member]},
+        )
+    active = {w.unique_id for w in wrappers.values()}
+    for entity in er.async_entries_for_config_entry(registry, entry.entry_id):
+        if not entity.config_subentry_id and entity.unique_id not in active:
+            registry.async_remove(entity.entity_id)
+    entry.runtime_data = {m: w.controller for m, w in wrappers.items()}
+    async_add_entities(list(wrappers.values()))
+    missing = set()
+    for sub in entry.subentries.values():
+        members = {m: wrappers[m] for m in sub.data[CONF_MEMBERS]}
+        ids = {
+            m: registry.async_get_entity_id("light", DOMAIN, w.unique_id)
+            for m, w in members.items()
+        }
+        missing.update(members[m].unique_id for m, i in ids.items() if not i)
+        group = CompositeLight(sub, members, ids)
+        async_add_entities([group], config_subentry_id=sub.subentry_id)
+
+    @callback
+    def registry_changed(event):
+        data = event.data
+        renamed = data["action"] == "update" and "entity_id" in data["changes"]
+        if renamed or (missing and data["action"] == "create"):
+            entity = registry.async_get(data["entity_id"])
+            if (
+                entity
+                and entity.config_entry_id == entry.entry_id
+                and not entity.config_subentry_id
+                and (renamed or entity.unique_id in missing)
+            ):
+                hass.config_entries.async_schedule_reload(entry.entry_id)
+
+    entry.async_on_unload(
+        hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, registry_changed)
+    )
+
+
+class CompositeLight(LightGroup):
+    """Use HA group state and apply this group's curves to brightness commands."""
+
+    def __init__(self, sub, members, ids):
+        super().__init__(
+            sub.subentry_id, sub.title, [i for i in ids.values() if i], False
+        )
+        self.wrappers = members
+        self.ids = ids
+        self.mappings = sub.data.get(CONF_MAPPINGS, {})
+        self.layout = Layout(members, self.mappings)
+        self._ramp: Track[float] | None = None
+        self._ramp_commands: dict[str, int] = {}
+
+    async def async_turn_off(self, **kwargs):
+        if self.mappings and kwargs.get(Arg.TRANSITION):
+            await self.async_turn_on(**kwargs, brightness=0)
+            return
+        self._ramp = None
+        await super().async_turn_off(**kwargs)
+
+    async def async_turn_on(self, **kwargs):
+        if not self.mappings or Arg.BRIGHTNESS not in kwargs:
+            self._ramp = None
+            await super().async_turn_on(**kwargs)
+            return
+        level = kwargs[Arg.BRIGHTNESS] / 255
+        now = self.hass.loop.time()
+        duration = kwargs.get(Arg.TRANSITION, 0)
+        start = (self.brightness or 0) / 255 if self.is_on else 0
+        # HA reports the destination during a fade. Retarget from the current
+        # group level so the relay still waits for the threshold crossing.
+        if (
+            self._ramp
+            and now < self._ramp.start + self._ramp.duration
+            and all(
+                w.command_number == self._ramp_commands[m]
+                for m, w in self.wrappers.items()
+            )
+        ):
+            start, _ = self._ramp.sample(now)
+        self._ramp = (
+            Track(now, ((0, start), (duration, level)), loop=False)
+            if duration
+            else None
+        )
+        # Each forwarded command advances its wrapper once. A direct command
+        # or another group supersedes this ramp, even during dispatch.
+        if self._ramp:
+            self._ramp_commands = {
+                m: w.command_number + 1 for m, w in self.wrappers.items()
+            }
+        calls = []
+        for m, entity_id in self.ids.items():
+            if not entity_id:
+                continue
+            if "threshold" in self.mappings.get(m, {}):
+                brightness, _ = self.layout.binary(m, now, level)
+                if self._ramp:
+                    _, crossing = self.layout.binary(m, now, self._ramp)
+                    wrapper = self.wrappers[m]
+                    if isfinite(crossing) and wrapper.hass and wrapper.available:
+                        wrapper.async_set_context(self._context)
+                        calls.append(wrapper.async_switch_at(brightness, crossing))
+                        continue
+            else:
+                brightness = self.layout.brightness(m, level)
+            calls.append(
+                self.hass.services.async_call(
+                    "light",
+                    "turn_on",
+                    {**kwargs, "brightness": brightness, "entity_id": entity_id},
+                    blocking=True,
+                    context=self._context,
+                )
+            )
+        await asyncio.gather(*calls)
 
 
 class LightflowLight(LightEntity, RestoreEntity):
@@ -44,12 +183,11 @@ class LightflowLight(LightEntity, RestoreEntity):
 
     _attr_should_poll = False
 
-    def __init__(self, hass: HomeAssistant, entry: ConfigEntry[Controller]) -> None:
-        self._attr_unique_id = entry.entry_id
-        self._attr_name = entry.title
-        self.controller = entry.runtime_data = Controller(
-            hass, entry.data, self._publish
-        )
+    def __init__(self, hass, unique_id, name, data):
+        self._attr_unique_id = unique_id
+        self._attr_name = name
+        self.command_number = 0
+        self.controller = Controller(hass, data, self._publish)
         self._update_capabilities(hass)
 
     def _update_capabilities(self, hass: HomeAssistant) -> None:
@@ -159,6 +297,16 @@ class LightflowLight(LightEntity, RestoreEntity):
             self._attr_color_mode = ColorMode.BRIGHTNESS
         self.async_write_ha_state()
 
+    async def async_switch_at(self, brightness: int, crossing: float) -> None:
+        """Keep the deadline on this manual request so later commands replace it."""
+        controller = self.controller
+        self.command_number += 1
+        controller.lamp.manual(self.hass.loop.time(), brightness / 255)
+        controller.switch_deadline = (controller.lamp.requests["manual"], crossing)
+        controller.managed = True
+        controller.yielded.clear()
+        await controller.async_refresh(self._context)
+
     async def async_turn_on(self, **kwargs: Any) -> None:
         effect = kwargs.get(Arg.EFFECT)
         if effect is not None and effect != EFFECT_OFF and effect not in SCENES:
@@ -170,6 +318,7 @@ class LightflowLight(LightEntity, RestoreEntity):
             else kwargs.get(Arg.COLOR_TEMP_KELVIN)
         )
         controller = self.controller
+        self.command_number += 1
         transition = controller.lamp.manual(
             self.hass.loop.time(), level, color, effect, kwargs.get(Arg.TRANSITION, 0)
         )

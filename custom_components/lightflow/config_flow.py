@@ -1,16 +1,23 @@
-"""Configure lights and switches as one Lightflow lamp."""
+"""Configure the Lightflow hub, composite lamps and legacy entries."""
 
 from collections.abc import Mapping
 from typing import Any
 
 import probatio
-from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import (
+    ConfigEntry,
+    ConfigFlow,
+    ConfigFlowResult,
+    ConfigSubentryFlow,
+)
 from homeassistant.const import CONF_NAME, EntityCapabilityAttribute, Platform
+from homeassistant.core import callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import selector
 
 from . import async_hide_members
 from .const import (
+    COMPOSITE,
     CONF_CIRCADIAN,
     CONF_DIM_TO_WARM,
     CONF_FADE_LIMIT,
@@ -22,6 +29,8 @@ from .const import (
     DEFAULT_FADE_LIMIT,
     DEFAULT_JOIN_TIME,
     DOMAIN,
+    HUB,
+    wrapper_id,
 )
 from .output import available, is_binary
 
@@ -41,95 +50,40 @@ def _seconds(minimum: float) -> selector.Selector[selector.NumberSelectorConfig]
     )
 
 
-def _schema(values: Mapping[str, Any], *, new_lamp: bool) -> probatio.Schema:
+def _schema(values: Mapping[str, Any], *, hub: bool) -> probatio.Schema:
     def field(key: str, initial: Any = probatio.UNDEFINED) -> probatio.Required:
         return probatio.Required(key, default=values.get(key, initial))
 
-    return probatio.Schema(
-        {
-            field(CONF_NAME): selector.TextSelector(),
-            field(CONF_MEMBERS): selector.EntitySelector(
-                selector.EntitySelectorConfig(
-                    multiple=True,
-                    filter=selector.EntityWithDeviceFilterSelectorConfig(
-                        domain=[Platform.LIGHT, Platform.SWITCH],
-                    ),
-                )
-            ),
-            field(CONF_HIDE_MEMBERS, new_lamp): selector.BooleanSelector(),
-            field(CONF_FADE_LIMIT, DEFAULT_FADE_LIMIT): _seconds(0.1),
-            field(CONF_JOIN_TIME, DEFAULT_JOIN_TIME): _seconds(0),
-            field(CONF_CIRCADIAN, True): selector.BooleanSelector(),
-            # Older entries used the daylight switch for both adjustments.
-            field(
-                CONF_DIM_TO_WARM, values.get(CONF_CIRCADIAN, True)
-            ): selector.BooleanSelector(),
-            field("customize", False): selector.BooleanSelector(),
-        }
-    )
+    fields = {
+        field(CONF_MEMBERS): selector.EntitySelector(
+            selector.EntitySelectorConfig(
+                multiple=True,
+                filter=selector.EntityWithDeviceFilterSelectorConfig(
+                    domain=[Platform.LIGHT, Platform.SWITCH],
+                ),
+            )
+        ),
+        field(CONF_HIDE_MEMBERS, hub): selector.BooleanSelector(),
+        field(CONF_FADE_LIMIT, DEFAULT_FADE_LIMIT): _seconds(0.1),
+        field(CONF_JOIN_TIME, DEFAULT_JOIN_TIME): _seconds(0),
+        field(CONF_CIRCADIAN, True): selector.BooleanSelector(),
+        # Older entries used the daylight switch for both adjustments.
+        field(
+            CONF_DIM_TO_WARM, values.get(CONF_CIRCADIAN, True)
+        ): selector.BooleanSelector(),
+    }
+    if not hub:
+        fields[field(CONF_NAME)] = selector.TextSelector()
+        fields[field("customize", False)] = selector.BooleanSelector()
+    return probatio.Schema(fields)
 
 
-class LightflowConfigFlow(ConfigFlow, domain=DOMAIN):
-    """Use one form by default, with optional per-member brightness settings."""
+class MappingSteps:
+    """Shared brightness editor for composites and pre-hub entries."""
 
-    VERSION = 2
-    _entry: ConfigEntry | None = None
     _data: dict[str, Any]
     _mappings: dict[str, dict[str, Any]]
     _member: str
-
-    async def async_step_reconfigure(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        self._entry = self._get_reconfigure_entry()
-        return await self.async_step_user(user_input)
-
-    async def async_step_user(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        entry = self._entry
-        errors = {}
-        if user_input is None:
-            self._mappings = dict(entry.data.get(CONF_MAPPINGS, {})) if entry else {}
-        else:
-            name = user_input[CONF_NAME].strip()
-            user_input[CONF_NAME] = name
-            members = user_input[CONF_MEMBERS]
-            if not name:
-                errors[CONF_NAME] = "empty_name"
-            if error := self._validate_members(members):
-                errors[CONF_MEMBERS] = error
-            if not errors:
-                self._mappings = {
-                    key: value
-                    for key, value in self._mappings.items()
-                    if key in members
-                }
-                if user_input.pop("customize", False):
-                    self._data = user_input
-                    return await self.async_step_mappings()
-                if self._mappings:
-                    user_input[CONF_MAPPINGS] = self._mappings
-                if hidden := async_hide_members(
-                    self.hass, entry, members if user_input[CONF_HIDE_MEMBERS] else []
-                ):
-                    user_input[CONF_HIDDEN_MEMBER_IDS] = hidden
-                if entry:
-                    return self.async_update_reload_and_abort(
-                        entry,
-                        title=name,
-                        data=user_input,
-                        reload_even_if_entry_is_unchanged=False,
-                    )
-                return self.async_create_entry(title=name, data=user_input)
-
-        return self.async_show_form(
-            step_id="user",
-            data_schema=_schema(
-                user_input or (entry.data if entry else {}), new_lamp=entry is None
-            ),
-            errors=errors,
-        )
 
     def _name(self, member: str) -> str:
         state = self.hass.states.get(member)
@@ -225,6 +179,106 @@ class LightflowConfigFlow(ConfigFlow, domain=DOMAIN):
             ),
         )
 
+
+class LightflowConfigFlow(MappingSteps, ConfigFlow, domain=DOMAIN):
+    """Use one form by default, with optional per-member brightness settings."""
+
+    VERSION = 2
+    _entry: ConfigEntry | None = None
+
+    @classmethod
+    @callback
+    def async_get_supported_subentry_types(cls, config_entry):
+        return {COMPOSITE: CompositeFlow} if config_entry.unique_id == HUB else {}
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        self._entry = self._get_reconfigure_entry()
+        return await self.async_step_user(user_input)
+
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        entry = self._entry
+        if entry is None or entry.unique_id == HUB:
+            return await self._hub(user_input)
+        errors = {}
+        if user_input is None:
+            self._mappings = dict(entry.data.get(CONF_MAPPINGS, {}))
+        else:
+            name = user_input[CONF_NAME].strip()
+            user_input[CONF_NAME] = name
+            members = user_input[CONF_MEMBERS]
+            if not name:
+                errors[CONF_NAME] = "empty_name"
+            if error := self._validate_members(members):
+                errors[CONF_MEMBERS] = error
+            if not errors:
+                self._mappings = {
+                    key: value
+                    for key, value in self._mappings.items()
+                    if key in members
+                }
+                if user_input.pop("customize", False):
+                    self._data = user_input
+                    return await self.async_step_mappings()
+                if self._mappings:
+                    user_input[CONF_MAPPINGS] = self._mappings
+                if hidden := async_hide_members(
+                    self.hass, entry, members if user_input[CONF_HIDE_MEMBERS] else []
+                ):
+                    user_input[CONF_HIDDEN_MEMBER_IDS] = hidden
+                return self.async_update_reload_and_abort(
+                    entry,
+                    title=name,
+                    data=user_input,
+                    reload_even_if_entry_is_unchanged=False,
+                )
+
+        return self.async_show_form(
+            step_id="legacy",
+            data_schema=_schema(user_input or entry.data, hub=False),
+            errors=errors,
+        )
+
+    async_step_legacy = async_step_user
+
+    async def _hub(self, user_input):
+        entry = self._entry
+        await self.async_set_unique_id(HUB)
+        if not entry:
+            self._abort_if_unique_id_configured()
+        errors = {}
+        if user_input is not None:
+            members = user_input[CONF_MEMBERS]
+            if members and (error := self._validate_members(members)):
+                errors[CONF_MEMBERS] = error
+            elif entry and (
+                used := [
+                    sub.title
+                    for sub in entry.subentries.values()
+                    if set(sub.data[CONF_MEMBERS]).difference(members)
+                ]
+            ):
+                return self.async_abort(
+                    reason="still_used",
+                    description_placeholders={"lamps": ", ".join(used)},
+                )
+            else:
+                if hidden := async_hide_members(
+                    self.hass, entry, members if user_input[CONF_HIDE_MEMBERS] else []
+                ):
+                    user_input[CONF_HIDDEN_MEMBER_IDS] = hidden
+                if entry:
+                    return self.async_update_and_abort(entry, data=user_input)
+                return self.async_create_entry(title="Lightflow", data=user_input)
+
+        values = user_input or (entry.data if entry else {CONF_MEMBERS: []})
+        return self.async_show_form(
+            step_id="user", errors=errors, data_schema=_schema(values, hub=True)
+        )
+
     def _validate_members(self, members: list[str]) -> str | None:
         if not members:
             return "empty_members"
@@ -256,3 +310,86 @@ class LightflowConfigFlow(ConfigFlow, domain=DOMAIN):
             ):
                 return "group_member"
         return None
+
+
+class CompositeFlow(MappingSteps, ConfigSubentryFlow):
+    """Select wrappers by source key so wrapper renames preserve mappings."""
+
+    _editing = None
+
+    async def async_step_reconfigure(self, user_input=None):
+        self._editing = self._get_reconfigure_subentry()
+        return await self.async_step_user(user_input)
+
+    def _name(self, member):
+        entity_id = er.async_get(self.hass).async_get_entity_id(
+            Platform.LIGHT, DOMAIN, wrapper_id(self._entry_id, member)
+        )
+        return super()._name(entity_id or member)
+
+    async def async_step_user(self, user_input=None):
+        entry = self._get_entry()
+        sources = entry.data[CONF_MEMBERS]
+        previous = self._editing.data if self._editing else {}
+        errors = {}
+        if user_input is None:
+            self._mappings = dict(previous.get(CONF_MAPPINGS, {}))
+        else:
+            name = user_input[CONF_NAME].strip()
+            members = user_input[CONF_MEMBERS]
+            if not name:
+                errors[CONF_NAME] = "empty_name"
+            if (
+                not members
+                or len(set(members)) != len(members)
+                or set(members).difference(sources)
+            ):
+                errors[CONF_MEMBERS] = "invalid_members"
+            if not errors:
+                self._mappings = {
+                    m: v for m, v in self._mappings.items() if m in members
+                }
+                self._data = {CONF_NAME: name, CONF_MEMBERS: members}
+                if user_input.get("customize"):
+                    return await self.async_step_mappings()
+                if self._mappings:
+                    self._data[CONF_MAPPINGS] = self._mappings
+                if self._editing:
+                    return self.async_update_and_abort(
+                        entry,
+                        self._get_reconfigure_subentry(),
+                        title=name,
+                        data=self._data,
+                    )
+                return self.async_create_entry(title=name, data=self._data)
+
+        if not sources:
+            return self.async_abort(reason="no_wrappers")
+        values = user_input or previous
+        return self.async_show_form(
+            step_id="user",
+            errors=errors,
+            data_schema=probatio.Schema(
+                {
+                    probatio.Required(
+                        CONF_NAME, default=values.get(CONF_NAME, "")
+                    ): selector.TextSelector(),
+                    probatio.Required(
+                        CONF_MEMBERS, default=values.get(CONF_MEMBERS, [])
+                    ): selector.SelectSelector(
+                        selector.SelectSelectorConfig(
+                            multiple=True,
+                            options=[
+                                selector.SelectOptionDict(
+                                    value=m, label=f"{self._name(m)} ({m})"
+                                )
+                                for m in sources
+                            ],
+                        )
+                    ),
+                    probatio.Required(
+                        "customize", default=False
+                    ): selector.BooleanSelector(),
+                }
+            ),
+        )
