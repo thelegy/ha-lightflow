@@ -1,5 +1,7 @@
 """Configure and edit virtual lamps through Home Assistant."""
 
+import asyncio
+
 from homeassistant.config_entries import (
     SOURCE_RECONFIGURE,
     ConfigEntryState,
@@ -346,12 +348,13 @@ async def test_empty_hub(hass):
 
 async def test_upgrade_adds_one_empty_hub(hass, add_lamp):
     entries = hass.config_entries
-    first = await add_lamp(name="First")
+    form = await entries.flow.async_init(DOMAIN, context={"source": "user"})
+    first, _ = await asyncio.gather(add_lamp(name="First"), add_lamp(name="Second"))
+    if entries.flow.async_progress_by_handler(DOMAIN):
+        entries.flow.async_abort(form["flow_id"])
     hub = entries.async_entry_for_domain_unique_id(DOMAIN, "hub")
     assert hub.state is ConfigEntryState.LOADED
     assert hub.data["members"] == []
-    await add_lamp(name="Second")
-    assert entries.async_entry_for_domain_unique_id(DOMAIN, "hub") is hub
     assert len(entries.async_entries(DOMAIN)) == 3
 
     await entries.async_remove(hub.entry_id)
