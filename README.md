@@ -25,6 +25,8 @@ Use **Reconfigure** on a composite to edit its name, members or brightness setti
 
 Individual Lightflow lights appear on the same Home Assistant device as their source and inherit the device’s area unless you set their own. Assign an area manually for sources without a device, composite lamps and older standalone lamps.
 
+The wrapper takes the device name, including any later device renames. For example, **Büro Accent 1** controls the light through Lightflow and **Büro Accent 1 Raw** controls it directly. Lightflow leaves custom entity names and existing entity IDs alone. Removing a wrapper clears the Raw label if you haven’t changed it.
+
 Lightflow automatically hides registered physical lights and switches, including on upgrade if you previously turned hiding off. Home Assistant skips [hidden entities](https://www.home-assistant.io/docs/configuration/customizing-entities/#hidden-entities) on automatic dashboards and in device, area and label commands. A device-targeted `light.turn_on` sends the color through Lightflow once. For wrapped switches, change device-targeted `switch.turn_on` and `switch.turn_off` actions to the corresponding light actions or target the original switch by entity ID.
 
 If a composite shares an area with its wrappers, an area command can reach the same bulb twice at different brightness levels. Target the composite by entity ID to use its calibration.

@@ -16,10 +16,12 @@ from .const import (
     CONF_MAPPINGS,
     CONF_MEMBERS,
     CONF_OVERLAP,
+    CONF_RAW_NAMES,
     CONF_WEIGHTS,
     DOMAIN,
     HUB,
 )
+from .names import async_sync_raw_names
 from .services import async_setup_services
 
 PLATFORMS = [Platform.LIGHT]
@@ -34,6 +36,11 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up one independently configured virtual lamp."""
     if entry.unique_id == HUB:
+        names = async_sync_raw_names(hass, entry, entry.data[CONF_MEMBERS])
+        if names != entry.data.get(CONF_RAW_NAMES, {}):
+            hass.config_entries.async_update_entry(
+                entry, data={**entry.data, CONF_RAW_NAMES: names}
+            )
         entry.async_on_unload(entry.add_update_listener(_reload_hub))
     registry = er.async_get(hass)
     members = set(entry.data[CONF_MEMBERS])
@@ -109,6 +116,7 @@ def async_hide_members(
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Restore member visibility on deletion, leaving ordinary reloads alone."""
+    async_sync_raw_names(hass, entry, [])
     async_hide_members(hass, entry, [])
 
 

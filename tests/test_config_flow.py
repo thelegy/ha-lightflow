@@ -393,7 +393,7 @@ async def test_device_color_reaches_only_wrapper(hass, add_bulb, add_lamp):
     owner = await add_lamp(name="Other")
     devices = dr.async_get(hass)
     device = devices.async_get_or_create(
-        config_entry_id=owner, identifiers={("test", "spot")}, name="Spot"
+        config_entry_id=owner, identifiers={("test", "spot")}, name="Büro Accent 1"
     )
     registry = er.async_get(hass)
     registry.async_update_entity(bulb.entity_id, device_id=device.id)
@@ -406,6 +406,16 @@ async def test_device_color_reaches_only_wrapper(hass, add_bulb, add_lamp):
     await hass.async_block_till_done()
     (wrapper,) = er.async_entries_for_config_entry(registry, hub.entry_id)
     assert wrapper.device_id == device.id
+    assert er.async_get_full_entity_name(hass, wrapper) == "Büro Accent 1"
+    assert hass.states.get(wrapper.entity_id).name == "Büro Accent 1"
+    assert (
+        er.async_get_full_entity_name(hass, registry.async_get(bulb.entity_id))
+        == "Büro Accent 1 Raw"
+    )
+    devices.async_update_device(device.id, name_by_user="Büro Neu")
+    await hass.async_block_till_done()
+    assert hass.states.get(wrapper.entity_id).name == "Büro Neu"
+    assert hass.states.get(bulb.entity_id).name == "Büro Neu Raw"
     assert registry.async_get(bulb.entity_id).hidden
     await hass.services.async_call(
         "light",
@@ -421,3 +431,40 @@ async def test_device_color_reaches_only_wrapper(hass, add_bulb, add_lamp):
     registry.async_update_entity(bulb.entity_id, device_id=None)
     await hass.async_block_till_done()
     assert registry.async_get(wrapper.entity_id).device_id is None
+    await hass.config_entries.async_remove(hub.entry_id)
+    assert registry.async_get(bulb.entity_id).name is None
+
+
+async def test_hub_restores_only_its_own_raw_names(hass, add_bulb):
+    registry = er.async_get(hass)
+    for member in ("light.desk", "light.shelf", "light.bed"):
+        await add_bulb(member)
+    registry.async_update_entity("light.bed", name="Reading light")
+    entries = hass.config_entries
+    form = await entries.flow.async_init(DOMAIN, context={"source": "user"})
+    result = await entries.flow.async_configure(
+        form["flow_id"], {"members": ["light.desk", "light.shelf", "light.bed"]}
+    )
+    await hass.async_block_till_done()
+    hub = result["result"]
+    assert registry.async_get("light.desk").name == "desk Raw"
+    assert registry.async_get("light.bed").name == "Reading light"
+    registry.async_update_entity("light.shelf", name="My shelf")
+    registry.async_update_entity("light.desk_lightflow", name="My desk")
+    await entries.async_reload(hub.entry_id)
+    await hass.async_block_till_done()
+    assert registry.async_get("light.desk").name == "desk Raw"
+    assert hass.states.get("light.desk_lightflow").name == "My desk"
+    assert registry.async_get("light.shelf").name == "My shelf"
+
+    form = await entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_RECONFIGURE, "entry_id": hub.entry_id}
+    )
+    await entries.flow.async_configure(
+        form["flow_id"], {"members": ["light.shelf", "light.bed"]}
+    )
+    await hass.async_block_till_done()
+    assert registry.async_get("light.desk").name is None
+    await entries.async_remove(hub.entry_id)
+    assert registry.async_get("light.shelf").name == "My shelf"
+    assert registry.async_get("light.bed").name == "Reading light"

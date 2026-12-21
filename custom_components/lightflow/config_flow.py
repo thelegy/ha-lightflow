@@ -26,6 +26,7 @@ from .const import (
     CONF_JOIN_TIME,
     CONF_MAPPINGS,
     CONF_MEMBERS,
+    CONF_RAW_NAMES,
     DEFAULT_FADE_LIMIT,
     DEFAULT_JOIN_TIME,
     DOMAIN,
@@ -274,6 +275,8 @@ class LightflowConfigFlow(MappingSteps, ConfigFlow, domain=DOMAIN):
                 if hidden := async_hide_members(self.hass, entry, members):
                     user_input[CONF_HIDDEN_MEMBER_IDS] = hidden
                 if entry:
+                    if CONF_RAW_NAMES in entry.data:
+                        user_input[CONF_RAW_NAMES] = entry.data[CONF_RAW_NAMES]
                     return self.async_update_and_abort(entry, data=user_input)
                 return self.async_create_entry(title="Lightflow", data=user_input)
 
