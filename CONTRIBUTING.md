@@ -35,10 +35,7 @@ The tests run Home Assistant with simulated lights and switches. We've tested on
 Use this script to try the latest commit on `main` with an existing [Marketplace installation](README.md#install-and-configure). The script installs `main` on every run. **It restarts all of Home Assistant only when Marketplace reports a different installed version.** For `main`, that version is the commit ID.
 
 1. In **Settings → Automations & scenes → Scripts**, create an empty script and open **⋮ → Edit in YAML**.
-2. Paste [restart-after-lightflow-update.yaml](examples/restart-after-lightflow-update.yaml) and save it. Running this helper directly restarts Home Assistant unconditionally.
-3. Create a second script with [update-main.yaml](examples/update-main.yaml), or replace your existing update script. Check that `restart_script` matches the helper's entity ID and `lightflow_update` matches the update entity on Lightflow's Marketplace device page.
-4. Run **Update Lightflow from main** as an administrator when a restart is convenient. If either entity is unavailable, the helper is busy, or installation fails, the script stops. If Marketplace cannot report both installed versions, the script skips the restart.
+2. Paste [update-main.yaml](examples/update-main.yaml) and save it. If you already have the update script, replace its YAML in place. Replace `update.lightflow` with the update entity ID on Lightflow's Marketplace device page if yours differs.
+3. Run the script as an administrator when a restart is convenient. If the entity is unavailable or installation fails, the script stops before the restart.
 
-When the commit changes, the update script starts the helper with `script.turn_on` and returns. The helper waits five seconds before requesting a restart so the UI has time to receive the update result before it disconnects.
-
-If the UI reports an error and Home Assistant restarts, check the installed commit in Marketplace before retrying. Use the update script's trace to check installation and the helper's trace or Home Assistant logs to investigate restart failures.
+When the commit changes, the script starts a second run of itself in the background so the manual run can return before Home Assistant disconnects. The background run waits five seconds and checks that the new commit is still installed before requesting a restart. You may see two traces for one update. If Marketplace cannot report both versions, the script skips the restart.

@@ -1,30 +1,40 @@
 alias: Update Lightflow from main and restart Home Assistant if changed
-mode: single
+mode: parallel
+max: 2
 sequence:
   - variables:
       lightflow_update: update.lightflow
-      restart_script: script.restart_after_lightflow_update
-  - if: "{{ not is_state(restart_script, 'off') }}"
+  - if: "{{ restart_version is defined or this.state == 'on' }}"
     then:
-      - stop: Check that the restart script exists and is idle.
-        error: true
-  - if: "{{ not has_value(lightflow_update) }}"
-    then:
-      - stop: Check the Lightflow Marketplace update entity ID and availability.
-        error: true
-  - variables:
-      previous_version: "{{ state_attr(lightflow_update, 'installed_version') }}"
-  - action: update.install
-    target:
-      entity_id: "{{ lightflow_update }}"
-    data:
-      version: main
-  - variables:
-      current_version: "{{ state_attr(lightflow_update, 'installed_version') }}"
-  - if: >-
-      {{ has_value(lightflow_update) and previous_version and current_version
-         and current_version != previous_version }}
-    then:
-      - action: script.turn_on
+      - condition: template
+        value_template: "{{ this.state == 'on' and restart_version is defined }}"
+      - delay: "00:00:05"
+      - condition: template
+        value_template: >-
+          {{ has_value(lightflow_update) and
+             state_attr(lightflow_update, 'installed_version') == restart_version }}
+      - action: homeassistant.restart
+    else:
+      - if: "{{ not has_value(lightflow_update) }}"
+        then:
+          - stop: Check the Lightflow Marketplace update entity ID and availability.
+            error: true
+      - variables:
+          previous_version: "{{ state_attr(lightflow_update, 'installed_version') }}"
+      - action: update.install
         target:
-          entity_id: "{{ restart_script }}"
+          entity_id: "{{ lightflow_update }}"
+        data:
+          version: main
+      - variables:
+          current_version: "{{ state_attr(lightflow_update, 'installed_version') }}"
+      - if: >-
+          {{ has_value(lightflow_update) and previous_version and current_version
+             and current_version != previous_version }}
+        then:
+          - action: script.turn_on
+            target:
+              entity_id: "{{ this.entity_id }}"
+            data:
+              variables:
+                restart_version: "{{ current_version }}"
