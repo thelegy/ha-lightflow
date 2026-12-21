@@ -23,7 +23,6 @@ from .const import (
     CONF_DIM_TO_WARM,
     CONF_FADE_LIMIT,
     CONF_HIDDEN_MEMBER_IDS,
-    CONF_HIDE_MEMBERS,
     CONF_JOIN_TIME,
     CONF_MAPPINGS,
     CONF_MEMBERS,
@@ -64,7 +63,6 @@ def _schema(values: Mapping[str, Any], *, hub: bool) -> probatio.Schema:
                 ),
             )
         ),
-        field(CONF_HIDE_MEMBERS, hub): selector.BooleanSelector(),
         field(CONF_FADE_LIMIT, DEFAULT_FADE_LIMIT): _seconds(0.1),
         field(CONF_JOIN_TIME, DEFAULT_JOIN_TIME): _seconds(0),
         field(CONF_CIRCADIAN, True): selector.BooleanSelector(),
@@ -185,7 +183,7 @@ class LightflowConfigFlow(MappingSteps, ConfigFlow, domain=DOMAIN):
     """Use one form by default, with optional per-member brightness settings."""
 
     VERSION = 2
-    MINOR_VERSION = 2
+    MINOR_VERSION = 3
     _entry: ConfigEntry | None = None
 
     @classmethod
@@ -227,9 +225,7 @@ class LightflowConfigFlow(MappingSteps, ConfigFlow, domain=DOMAIN):
                     return await self.async_step_mappings()
                 if self._mappings:
                     user_input[CONF_MAPPINGS] = self._mappings
-                if hidden := async_hide_members(
-                    self.hass, entry, members if user_input[CONF_HIDE_MEMBERS] else []
-                ):
+                if hidden := async_hide_members(self.hass, entry, members):
                     user_input[CONF_HIDDEN_MEMBER_IDS] = hidden
                 return self.async_update_reload_and_abort(
                     entry,
@@ -275,9 +271,7 @@ class LightflowConfigFlow(MappingSteps, ConfigFlow, domain=DOMAIN):
                     description_placeholders={"lamps": ", ".join(used)},
                 )
             else:
-                if hidden := async_hide_members(
-                    self.hass, entry, members if user_input[CONF_HIDE_MEMBERS] else []
-                ):
+                if hidden := async_hide_members(self.hass, entry, members):
                     user_input[CONF_HIDDEN_MEMBER_IDS] = hidden
                 if entry:
                     return self.async_update_and_abort(entry, data=user_input)

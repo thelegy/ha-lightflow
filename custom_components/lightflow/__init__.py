@@ -35,6 +35,35 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up one independently configured virtual lamp."""
     if entry.unique_id == HUB:
         entry.async_on_unload(entry.add_update_listener(_reload_hub))
+    registry = er.async_get(hass)
+    members = set(entry.data[CONF_MEMBERS])
+
+    @callback
+    def source_changed(event):
+        data = event.data
+        member = data["entity_id"]
+        if member not in members:
+            return
+        if data["action"] == "create":
+            ids = entry.data.get(CONF_HIDDEN_MEMBER_IDS, ())
+            source = registry.async_get(member)
+            if (
+                source
+                and source.id not in ids
+                and (hidden := async_hide_members(hass, None, [member]))
+            ):
+                hass.config_entries.async_update_entry(
+                    entry, data={**entry.data, CONF_HIDDEN_MEMBER_IDS: [*ids, *hidden]}
+                )
+                return  # The hub's update listener reloads it.
+        if entry.unique_id == HUB and (
+            data["action"] != "update" or "device_id" in data["changes"]
+        ):
+            hass.config_entries.async_schedule_reload(entry.entry_id)
+
+    entry.async_on_unload(
+        hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, source_changed)
+    )
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 
@@ -56,15 +85,16 @@ def async_hide_members(
     # changes, using registry IDs so renaming a bulb won't strand it hidden.
     for uid in previous.get(CONF_HIDDEN_MEMBER_IDS, ()):
         entity = registry.async_get(uid)
-        if entity is None or entity.hidden_by is not er.RegistryEntryHider.INTEGRATION:
+        if entity is None:
             continue
         if entity.entity_id in members:
+            # Remember a manual unhide if HA later recreates this registry ID.
             hidden.append(uid)
-        else:
+        elif entity.hidden_by is er.RegistryEntryHider.INTEGRATION:
             registry.async_update_entity(entity.entity_id, hidden_by=None)
 
     # Leave existing members alone if the user made them visible individually.
-    retained = previous[CONF_MEMBERS] if previous.get(CONF_HIDE_MEMBERS) else ()
+    retained = previous.get(CONF_MEMBERS, ())
     for member in members:
         if member in retained:
             continue
@@ -83,21 +113,27 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
 
 
 async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Offer the hub once on upgrade without changing standalone lamps."""
+    """Offer the hub once and migrate the old visibility preference."""
     if entry.version > 2:
         return False
-    if entry.version == 2 and entry.minor_version >= 2:
+    if entry.version == 2 and entry.minor_version >= 3:
         return True
 
-    if not hass.config_entries.async_entry_for_domain_unique_id(DOMAIN, HUB):
+    if (
+        entry.version == 1 or entry.minor_version < 2
+    ) and not hass.config_entries.async_entry_for_domain_unique_id(DOMAIN, HUB):
         hass.async_create_task(
             hass.config_entries.flow.async_init(
                 DOMAIN, context={"source": SOURCE_IMPORT}
             )
         )
 
-    data = _migrate_layout(entry) if entry.version == 1 else entry.data
-    hass.config_entries.async_update_entry(entry, data=data, version=2, minor_version=2)
+    data = _migrate_layout(entry) if entry.version == 1 else dict(entry.data)
+    if not data.pop(CONF_HIDE_MEMBERS, False) and (
+        hidden := async_hide_members(hass, None, data[CONF_MEMBERS])
+    ):
+        data[CONF_HIDDEN_MEMBER_IDS] = hidden
+    hass.config_entries.async_update_entry(entry, data=data, version=2, minor_version=3)
     return True
 
 

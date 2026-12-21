@@ -23,11 +23,13 @@ Use **Reconfigure** on a composite to edit its name, members or brightness setti
 
 ### Physical light and switch visibility
 
-**Hide physical lights and switches** is on for new lamps. Existing lamps keep their current visibility until you enable it under **Reconfigure**. Lightflow can hide only members in Home Assistant’s entity registry.
+Individual Lightflow lights appear on the same Home Assistant device as their source and inherit the device’s area unless you set their own. Assign an area manually for sources without a device, composite lamps and older standalone lamps.
 
-**Assign each wrapper to its area** so room controls reach it. Home Assistant skips [hidden entities](https://www.home-assistant.io/docs/configuration/customizing-entities/#hidden-entities) on automatic dashboards and in commands targeting areas, devices or labels.
+Lightflow automatically hides registered physical lights and switches, including on upgrade if you previously turned hiding off. Home Assistant skips [hidden entities](https://www.home-assistant.io/docs/configuration/customizing-entities/#hidden-entities) on automatic dashboards and in device, area and label commands. A device-targeted `light.turn_on` sends the color through Lightflow once. For wrapped switches, change device-targeted `switch.turn_on` and `switch.turn_off` actions to the corresponding light actions or target the original switch by entity ID.
 
-You can still target a member by entity ID. Existing cards and automations that target it directly keep working, and existing voice assistant exposure stays unchanged. To show one member, turn on **Visible** in its entity settings. Turning off the checkbox, removing a member or deleting the lamp restores only the entities Lightflow hid.
+If a composite shares an area with its wrappers, an area command can reach the same bulb twice at different brightness levels. Target the composite by entity ID to use its calibration.
+
+Direct source entity IDs still work and bypass Lightflow. Existing voice assistant exposure stays unchanged. You can turn on **Visible** in the original entity’s settings, but then a device or area command may reach the same bulb twice. Removing a member or deleting the entry restores only the entities Lightflow hid.
 
 ### Brightness per light or switch
 
