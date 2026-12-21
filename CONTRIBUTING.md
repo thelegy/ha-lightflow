@@ -28,7 +28,7 @@ Each failing target opens one issue assigned to the repository owner, with the v
 
 To run compatibility checks manually, choose **Actions → HA compatibility → Run workflow**. Manual runs always test the minimum, stable and any available preview. Leave the checkbox off for a read-only run. Selecting it simulates two consecutive preview failures and a recovery using one real test issue assigned to the owner. The test uses a separate marker so it leaves scheduled issues alone.
 
-The tests run Home Assistant with simulated lights and switches. We've tested on Core 2026.12.0 and 2026.12.2. To check a physical bulb's firmware, try the [30-second bulb trial](README.md#run-a-30-second-bulb-trial). One tested bulb visibly reversed an eight-second fade halfway through.
+The tests run Home Assistant with simulated lights and switches. We've tested on Core 2026.12.0 and 2026.12.2.
 
 ## Install main and restart Home Assistant
 

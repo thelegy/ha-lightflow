@@ -71,4 +71,4 @@ For hue and saturation, dimming moves `W` toward 2000 K by `(1 − B) × (1 − 
 
 ## Hardware boundary
 
-Tests exercise the real Home Assistant runtime with simulated bulbs. They check command values, ordering and timing. A bulb's actual interpolation, command latency, ability to cancel a fade and behavior when fading to or from off need a physical trial. Start with the [30-second bulb trial](README.md#run-a-30-second-bulb-trial), then try the [Lightflow interruption demo](README.md#try-an-interruption).
+Tests exercise the real Home Assistant runtime with simulated bulbs. They check command values, ordering and timing. A bulb's actual interpolation, command latency, ability to cancel a fade and behavior when fading to or from off require testing on actual hardware. Try the [Lightflow interruption demo](README.md#try-an-interruption).
