@@ -3,6 +3,11 @@ mode: single
 sequence:
   - variables:
       lightflow_update: update.lightflow
+      restart_script: script.restart_after_lightflow_update
+  - if: "{{ not is_state(restart_script, 'off') }}"
+    then:
+      - stop: Check that the restart script exists and is idle.
+        error: true
   - if: "{{ not has_value(lightflow_update) }}"
     then:
       - stop: Check the Lightflow Marketplace update entity ID and availability.
@@ -20,4 +25,6 @@ sequence:
       {{ has_value(lightflow_update) and previous_version and current_version
          and current_version != previous_version }}
     then:
-      - action: homeassistant.restart
+      - action: script.turn_on
+        target:
+          entity_id: "{{ restart_script }}"
