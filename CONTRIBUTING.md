@@ -35,7 +35,7 @@ The tests run Home Assistant with simulated lights and switches. We've tested on
 Use this script to try the latest commit on `main` with an existing [Marketplace installation](README.md#install-and-configure). The script installs `main` on every run. **It restarts all of Home Assistant only when Marketplace reports a different installed version.** For `main`, that version is the commit ID.
 
 1. In **Settings → Automations & scenes → Scripts**, create an empty script and open **⋮ → Edit in YAML**.
-2. Paste [update-main.yaml](examples/update-main.yaml) and save it. If you already have the update script, replace its YAML in place. Replace `update.lightflow` with the update entity ID on Lightflow's Marketplace device page if yours differs.
-3. Run the script as an administrator when a restart is convenient. If the entity is unavailable or installation fails, the script stops before the restart.
+2. Paste [update-main.yaml](examples/update-main.yaml). Replace `update.lightflow` with the update entity ID on Lightflow's Marketplace device page if yours differs.
+3. Save and run the script as an administrator when a restart is convenient. If the entity is unavailable or installation fails, the script stops before the restart.
 
-When the commit changes, the script starts a second run of itself in the background so the manual run can return before Home Assistant disconnects. The background run waits five seconds and checks that the new commit is still installed before requesting a restart. You may see two traces for one update. If Marketplace cannot report both versions, the script skips the restart.
+Run the script again to pick up later commits. If Marketplace cannot report the installed version before or after installation, the script skips the restart.
