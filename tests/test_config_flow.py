@@ -75,17 +75,20 @@ async def test_edit_lamp_with_offline_member(hass, add_bulb, add_lamp):
             circadian=False,
         )
     )
-    expected = {**data, "dim_to_warm": True, "hide_members": False}
-    assert entry.data == expected
     registry = er.async_get(hass)
-    assert not registry.async_get(first.entity_id).hidden
+    hidden = [registry.async_get(m).id for m in data["members"]]
+    expected = {**data, "dim_to_warm": True, "hidden_member_ids": hidden}
+    assert entry.data == expected
+    assert registry.async_get(first.entity_id).hidden
 
-    # Older lamps had a combined adjustment and no visibility setting.
+    # Older lamps had a combined adjustment.
     mappings = {
         first.entity_id: {"start": 10, "end": 100, "maximum": 80},
         second.entity_id: {"start": 0, "end": 60, "maximum": 100},
     }
-    hass.config_entries.async_update_entry(entry, data={**data, "mappings": mappings})
+    hass.config_entries.async_update_entry(
+        entry, data={**data, "mappings": mappings, "hidden_member_ids": hidden}
+    )
 
     second._attr_available = False
     second.async_write_ha_state()
@@ -102,7 +105,7 @@ async def test_edit_lamp_with_offline_member(hass, add_bulb, add_lamp):
     assert entry.title == "Desk"
     expected = {**expected, **edited, "dim_to_warm": False, "mappings": mappings}
     assert entry.data == expected
-    assert not registry.async_get(first.entity_id).hidden
+    assert registry.async_get(first.entity_id).hidden
     assert entry.state is ConfigEntryState.LOADED
 
     # Removing a member drops its settings without changing the others.
@@ -135,7 +138,7 @@ async def test_hide_only_visible_members_and_restore_on_removal(
         private.entity_id, hidden_by=er.RegistryEntryHider.USER
     )
 
-    entry_id = await add_lamp(desk, shelf, other, private)
+    entry_id = await add_lamp(desk, shelf, other, private, hide_members=False)
     assert registry.async_get(desk.entity_id).hidden_by == integration
     assert registry.async_get(shelf.entity_id).hidden_by == integration
     assert registry.async_get(private.entity_id).hidden_by == er.RegistryEntryHider.USER
@@ -176,7 +179,7 @@ async def test_customize_mixed_lamp(hass, add_lamp):
     )
     hass.states.async_set("switch.plug", STATE_OFF)
     flow = hass.config_entries.flow
-    entry_id = await add_lamp(name="Room", hide_members=False)
+    entry_id = await add_lamp(name="Room")
     form = await flow.async_init(
         DOMAIN, context={"source": SOURCE_RECONFIGURE, "entry_id": entry_id}
     )
@@ -185,7 +188,7 @@ async def test_customize_mixed_lamp(hass, add_lamp):
         "name": "Room",
         "members": ["light.instant", "light.relay", "switch.plug"],
     }
-    await flow.async_configure(fid, {**lamp, "customize": True, "hide_members": True})
+    await flow.async_configure(fid, {**lamp, "customize": True})
     await flow.async_configure(fid, {"member": "light.instant"})
     invalid = await flow.async_configure(fid, {"start": 50, "end": 25})
     assert invalid["errors"] == {"end": "invalid_range"}
@@ -209,13 +212,13 @@ async def test_customize_mixed_lamp(hass, add_lamp):
     context = {"source": SOURCE_RECONFIGURE, "entry_id": entry.entry_id}
     form = await flow.async_init(DOMAIN, context=context)
     fid = form["flow_id"]
-    await flow.async_configure(fid, {"customize": True, "hide_members": False})
+    await flow.async_configure(fid, {"customize": True})
     await flow.async_configure(fid, {"member": "switch.plug"})
     await flow.async_configure(fid, {"threshold": 0})
     await flow.async_configure(fid, {"member": "save"})
     await hass.async_block_till_done()
     assert entry.data["mappings"] == {"light.instant": dimmer}
-    assert not registry.async_get("switch.plug").hidden
+    assert registry.async_get("switch.plug").hidden
 
 
 async def test_reject_unsafe_members(hass, add_bulb, add_lamp):
@@ -380,3 +383,41 @@ async def test_add_composite_label(hass):
         labels["component.lightflow.config_subentries.composite.initiate_flow.user"]
         == "Add composite lamp"
     )
+
+
+async def test_device_color_reaches_only_wrapper(hass, add_bulb, add_lamp):
+    from homeassistant.components.light import ColorMode
+    from homeassistant.helpers import device_registry as dr
+
+    bulb = await add_bulb("light.spot", modes={ColorMode.HS})
+    owner = await add_lamp(name="Other")
+    devices = dr.async_get(hass)
+    device = devices.async_get_or_create(
+        config_entry_id=owner, identifiers={("test", "spot")}, name="Spot"
+    )
+    registry = er.async_get(hass)
+    registry.async_update_entity(bulb.entity_id, device_id=device.id)
+    flow = hass.config_entries.flow
+    hub = hass.config_entries.async_entry_for_domain_unique_id(DOMAIN, "hub")
+    form = await flow.async_init(
+        DOMAIN, context={"source": SOURCE_RECONFIGURE, "entry_id": hub.entry_id}
+    )
+    await flow.async_configure(form["flow_id"], {"members": [bulb.entity_id]})
+    await hass.async_block_till_done()
+    (wrapper,) = er.async_entries_for_config_entry(registry, hub.entry_id)
+    assert wrapper.device_id == device.id
+    assert registry.async_get(bulb.entity_id).hidden
+    await hass.services.async_call(
+        "light",
+        "turn_on",
+        {"hs_color": [120, 100]},
+        target={"device_id": device.id},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+    assert len(bulb.calls) == 1
+    assert bulb.hs_color == (120, 100)
+    assert hass.states.is_state(wrapper.entity_id, "on")
+    registry.async_update_entity(bulb.entity_id, device_id=None)
+    await hass.async_block_till_done()
+    assert registry.async_get(wrapper.entity_id).device_id is None

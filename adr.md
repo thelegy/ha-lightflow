@@ -10,7 +10,7 @@ Lightflow registers as a local, calculated service. Home Assistant’s Integrati
 
 ## Hide physical members through Home Assistant
 
-An area command can reach both a virtual lamp and its physical members, bypassing calibration or interrupting a fade. Like Home Assistant’s Group helper, Lightflow can hide registered members while keeping them available for direct control. New lamps default to hiding members. Existing lamps opt in so an upgrade leaves room automations alone.
+An area command can reach both a virtual lamp and its physical members, bypassing calibration or interrupting a fade. Each individual wrapper links to its source device so device and area commands reach it. Lightflow automatically hides registered sources to avoid sending the same command directly to the hardware as well. Composites and legacy lamps stay independent of any one device.
 
 Home Assistant records that an integration hid an entity without identifying which integration. Lightflow tracks the members it hid so it can undo its own changes and preserve existing visibility choices. A user can make a member visible again without losing that exception on reload.
 

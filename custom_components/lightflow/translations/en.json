@@ -30,7 +30,6 @@
         "data": {
           "name": "Lamp name",
           "members": "Lights and switches",
-          "hide_members": "Hide physical lights and switches",
           "fade_limit": "Maximum fade duration",
           "join_time": "Return fade duration",
           "circadian": "Adjust colors with daylight",
@@ -38,8 +37,7 @@
           "customize": "Customize brightness per light or switch"
         },
         "data_description": {
-          "members": "By default, dimmers match the lamp brightness. Switches and on/off lights turn on above 0%.",
-          "hide_members": "Keep members off automatic dashboards and out of area commands. Assign this lamp to its area to control it there. You can still target each member directly.",
+          "members": "Lightflow hides the originals from automatic dashboards and area commands. Switches and on/off lights turn on above 0%.",
           "fade_limit": "Lightflow splits longer fades into segments. Reduce this if your lights struggle to interrupt a fade.",
           "join_time": "How long to fade back to the current scene after an override. Set to zero for an immediate return.",
           "circadian": "Warm colors as the sun goes down, including colors you choose manually.",
@@ -52,15 +50,13 @@
         "description": "Choose lights and switches to control individually. Add composite lamps after saving.",
         "data": {
           "members": "Lights and switches",
-          "hide_members": "Hide physical lights and switches",
           "fade_limit": "Maximum fade duration",
           "join_time": "Return fade duration",
           "circadian": "Adjust colors with daylight",
           "dim_to_warm": "Warm colors when dimming"
         },
         "data_description": {
-          "members": "Each selection creates a separate Lightflow light. Leave this empty to add lights later.",
-          "hide_members": "Hide original entities from automatic dashboards and area commands. Assign each wrapper to its area.",
+          "members": "Each selection creates a separate Lightflow light. Lightflow hides the originals from automatic dashboards and device or area commands. You can still target them directly.",
           "fade_limit": "Lightflow splits longer fades into segments. Reduce this if your lights struggle to interrupt a fade.",
           "join_time": "How long to fade back to the current scene after an override. Set to zero for an immediate return.",
           "circadian": "Warm colors as the sun goes down, including colors you choose manually.",

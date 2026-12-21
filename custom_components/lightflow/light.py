@@ -22,6 +22,7 @@ from homeassistant.core import (
     callback,
 )
 from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.event import async_track_state_change_event
@@ -53,6 +54,7 @@ async def async_setup_entry(
         return
 
     registry = er.async_get(hass)
+    devices = dr.async_get(hass)
     wrappers = {}
     for member in entry.data[CONF_MEMBERS]:
         state = hass.states.get(member)
@@ -63,6 +65,8 @@ async def async_setup_entry(
             f"{name} Lightflow",
             {**entry.data, CONF_MEMBERS: [member]},
         )
+        if (source := registry.async_get(member)) and source.device_id:
+            wrappers[member].device_entry = devices.async_get(source.device_id)
     active = {w.unique_id for w in wrappers.values()}
     for entity in er.async_entries_for_config_entry(registry, entry.entry_id):
         if not entity.config_subentry_id and entity.unique_id not in active:
