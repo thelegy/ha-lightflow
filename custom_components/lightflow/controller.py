@@ -84,6 +84,7 @@ class Controller:
         self.join: float = config[CONF_JOIN_TIME]
         self.publish = publish
         self.lamp = Lamp()
+        self.switch_deadline: tuple[Demand, float] | None = None
         self.frame: Frame | None = None
         self.managed = False
         self.next_wake = inf
@@ -296,6 +297,12 @@ class Controller:
     ) -> tuple[dict[str, Target], float]:
         """Ignore effects. Only switches need a wake inside a manual fade."""
         frame = resolve(now, steady)
+        if self.switch_deadline:
+            request, deadline = self.switch_deadline
+            if now >= deadline or self.lamp.requests.get("manual") is not request:
+                self.switch_deadline = None
+            elif frame.owner == "manual":
+                return {}, min(frame.wake, deadline)
         if (
             self._adopted
             and frame.owner == "base"

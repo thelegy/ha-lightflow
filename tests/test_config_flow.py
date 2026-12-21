@@ -51,11 +51,10 @@ async def test_migrate_weighted_overlap(hass, add_bulb, add_lamp):
         )
 
 
-async def test_edit_lamp_with_offline_member(hass, add_bulb):
+async def test_edit_lamp_with_offline_member(hass, add_bulb, add_lamp):
     first = await add_bulb("light.first")
     second = await add_bulb("light.second")
     flow = hass.config_entries.flow
-    form = await flow.async_init(DOMAIN, context={"source": SOURCE_USER})
     data = {
         "name": "Reading lamp",
         "members": [second.entity_id, first.entity_id],
@@ -63,10 +62,17 @@ async def test_edit_lamp_with_offline_member(hass, add_bulb):
         "fade_limit": 10,
         "circadian": False,
     }
-    created = await flow.async_configure(
-        form["flow_id"], {**data, "hide_members": False}
+    entry = hass.config_entries.async_get_entry(
+        await add_lamp(
+            second,
+            first,
+            name="Reading lamp",
+            hide_members=False,
+            join_time=0,
+            fade_limit=10,
+            circadian=False,
+        )
     )
-    entry = created["result"]
     expected = {**data, "dim_to_warm": True, "hide_members": False}
     assert entry.data == expected
     registry = er.async_get(hass)
@@ -157,7 +163,7 @@ async def test_hide_only_visible_members_and_restore_on_removal(
     assert registry.async_get(private.entity_id).hidden_by == er.RegistryEntryHider.USER
 
 
-async def test_customize_mixed_lamp(hass):
+async def test_customize_mixed_lamp(hass, add_lamp):
     registry = er.async_get(hass)
     registry.async_get_or_create("switch", "demo", "plug", suggested_object_id="plug")
     hass.states.async_set(
@@ -168,13 +174,16 @@ async def test_customize_mixed_lamp(hass):
     )
     hass.states.async_set("switch.plug", STATE_OFF)
     flow = hass.config_entries.flow
-    form = await flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    entry_id = await add_lamp(name="Room", hide_members=False)
+    form = await flow.async_init(
+        DOMAIN, context={"source": SOURCE_RECONFIGURE, "entry_id": entry_id}
+    )
     fid = form["flow_id"]
     lamp = {
         "name": "Room",
         "members": ["light.instant", "light.relay", "switch.plug"],
     }
-    await flow.async_configure(fid, {**lamp, "customize": True})
+    await flow.async_configure(fid, {**lamp, "customize": True, "hide_members": True})
     await flow.async_configure(fid, {"member": "light.instant"})
     invalid = await flow.async_configure(fid, {"start": 50, "end": 25})
     assert invalid["errors"] == {"end": "invalid_range"}
@@ -185,8 +194,8 @@ async def test_customize_mixed_lamp(hass):
     await flow.async_configure(fid, {"member": "light.relay"})
     await flow.async_configure(fid, {"threshold": 0})
     assert not registry.async_get("switch.plug").hidden
-    result = await flow.async_configure(fid, {"member": "save"})
-    entry = result["result"]
+    await flow.async_configure(fid, {"member": "save"})
+    entry = hass.config_entries.async_get_entry(entry_id)
     await hass.async_block_till_done()
     assert registry.async_get("switch.plug").hidden
     assert entry.data["mappings"] == {
@@ -207,14 +216,10 @@ async def test_customize_mixed_lamp(hass):
     assert not registry.async_get("switch.plug").hidden
 
 
-async def test_reject_unsafe_members(hass, add_bulb):
+async def test_reject_unsafe_members(hass, add_bulb, add_lamp):
     bulb = await add_bulb("light.bulb")
     flow = hass.config_entries.flow
-    form = await flow.async_init(DOMAIN, context={"source": SOURCE_USER})
-    created = await flow.async_configure(
-        form["flow_id"], {"name": "Desk", "members": [bulb.entity_id]}
-    )
-    await hass.config_entries.async_unload(created["result"].entry_id)
+    await hass.config_entries.async_unload(await add_lamp(bulb, name="Desk"))
 
     hass.states.async_set(
         "light.group", STATE_OFF, {"entity_id": ["light.bulb", "light.lamp"]}
@@ -228,8 +233,109 @@ async def test_reject_unsafe_members(hass, add_bulb):
         (["sensor.lux"], "unsupported_member"),
         (["light.instant", "light.instant"], "duplicate_member"),
     ]:
-        result = await flow.async_configure(
-            form["flow_id"], {"name": "Room", "members": members}
-        )
+        result = await flow.async_configure(form["flow_id"], {"members": members})
         assert result["type"] is FlowResultType.FORM
         assert result["errors"] == {"members": reason}
+
+
+async def test_shared_wrappers(hass, add_bulb):
+    first = await add_bulb("light.first")
+    second = await add_bulb("light.second")
+    members = [first.entity_id, second.entity_id]
+    flow = hass.config_entries.flow
+    form = await flow.async_init(DOMAIN, context={"source": "user"})
+    result = await flow.async_configure(form["flow_id"], {"members": members})
+    entry = result["result"]
+    await hass.async_block_till_done()
+    sub = hass.config_entries.subentries
+    handler = (entry.entry_id, "composite")
+    for title, selection in [("Room", members), ("Desk", members[:1])]:
+        form = await sub.async_init(handler, context={"source": "user"})
+        fid = form["flow_id"]
+        result = await sub.async_configure(
+            fid, {"name": title, "members": selection, "customize": title == "Room"}
+        )
+        if title == "Room":
+            await sub.async_configure(fid, {"member": members[0]})
+            await sub.async_configure(fid, {"maximum": 50})
+            result = await sub.async_configure(fid, {"member": "save"})
+        assert result["type"] == FlowResultType.CREATE_ENTRY
+        await hass.async_block_till_done()
+    assert len(entry.subentries) == 2
+
+    async def command(entity, service, **data):
+        await hass.services.async_call(
+            "light", service, data, target={"entity_id": entity}, blocking=True
+        )
+        await hass.async_block_till_done()
+
+    await command("light.room", "turn_on", brightness=200)
+    assert (first.brightness, second.brightness) == (100, 200)
+    assert hass.states.is_state("light.desk", "on")
+    wrapper = hass.states.get("light.desk").attributes["entity_id"][0]
+    er.async_get(hass).async_update_entity(wrapper, new_entity_id="light.renamed")
+    await hass.async_block_till_done()
+    wrapper = "light.renamed"
+    assert hass.states.get("light.desk").attributes["entity_id"] == [wrapper]
+    await command(wrapper, "turn_off")
+    assert hass.states.is_state("light.desk", "off")
+    assert hass.states.is_state("light.room", "on")
+    await command("light.desk", "turn_on", brightness=200)
+    assert first.brightness == 200
+    await hass.services.async_call(
+        DOMAIN,
+        "request",
+        {"key": "door", "source": "blackout"},
+        target={"entity_id": ["light.desk", "light.room"]},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+    assert not first.is_on and not second.is_on
+    await hass.services.async_call(
+        DOMAIN,
+        "release",
+        {"key": "door"},
+        target={"entity_id": "light.room"},
+        blocking=True,
+    )
+    await command("light.room", "turn_off")
+    assert not first.is_on and not second.is_on
+    form = await flow.async_init(
+        DOMAIN, context={"source": "reconfigure", "entry_id": entry.entry_id}
+    )
+    result = await flow.async_configure(form["flow_id"], {"members": members[1:]})
+    assert result["reason"] == "still_used"
+    room, desk = entry.subentries
+    form = await sub.async_init(
+        handler, context={"source": "reconfigure", "subentry_id": room}
+    )
+    await sub.async_configure(form["flow_id"], {"members": members[1:]})
+    await hass.async_block_till_done()
+    assert "mappings" not in entry.subentries[room].data
+    hass.config_entries.async_remove_subentry(entry, desk)
+    await hass.async_block_till_done()
+    assert hass.states.get("light.desk") is None
+    assert hass.states.get(wrapper)
+    form = await flow.async_init(
+        DOMAIN, context={"source": "reconfigure", "entry_id": entry.entry_id}
+    )
+    await flow.async_configure(form["flow_id"], {"members": members[1:]})
+    await hass.async_block_till_done()
+    assert not er.async_get(hass).async_get(first.entity_id).hidden
+    assert er.async_get(hass).async_get(wrapper) is None
+
+
+async def test_empty_hub(hass):
+    flow = hass.config_entries.flow
+    form = await flow.async_init(DOMAIN, context={"source": "user"})
+    result = await flow.async_configure(form["flow_id"], {})
+    entry = result["result"]
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
+    assert "composite" in entry.supported_subentry_types
+    duplicate = await flow.async_init(DOMAIN, context={"source": "user"})
+    assert duplicate["reason"] == "already_configured"
+    result = await hass.config_entries.subentries.async_init(
+        (entry.entry_id, "composite"), context={"source": "user"}
+    )
+    assert result["reason"] == "no_wrappers"

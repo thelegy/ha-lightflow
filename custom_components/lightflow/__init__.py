@@ -17,6 +17,7 @@ from .const import (
     CONF_MEMBERS,
     CONF_OVERLAP,
     CONF_WEIGHTS,
+    HUB,
 )
 from .services import async_setup_services
 
@@ -31,6 +32,8 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up one independently configured virtual lamp."""
+    if entry.unique_id == HUB:
+        entry.async_on_unload(entry.add_update_listener(_reload_hub))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 
@@ -116,3 +119,7 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         data[CONF_MAPPINGS] = mappings
     hass.config_entries.async_update_entry(entry, data=data, version=2)
     return True
+
+
+async def _reload_hub(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    await hass.config_entries.async_reload(entry.entry_id)

@@ -1,10 +1,12 @@
 """Exercise Lightflow through HA's real config entries and light services."""
 
+from types import MappingProxyType
+
 import pytest
 from homeassistant import bootstrap, loader
 from homeassistant.components import light
 from homeassistant.components.light import ColorMode, LightEntity, LightEntityFeature
-from homeassistant.config_entries import ConfigEntries
+from homeassistant.config_entries import ConfigEntries, ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
@@ -69,23 +71,37 @@ def add_bulb(hass):
 @pytest.fixture
 def add_lamp(hass):
     async def add(*bulbs, name="Study", mappings=None, **options):
-        flow = hass.config_entries.flow
-        form = await flow.async_init("lightflow", context={"source": "user"})
-        result = await flow.async_configure(
-            form["flow_id"],
-            {
-                "name": name,
-                "members": [bulb.entity_id for bulb in bulbs],
-                "customize": bool(mappings),
-                **options,
-            },
-        )
+        from custom_components.lightflow import async_hide_members
+
+        members = [b.entity_id for b in bulbs]
+        data = {
+            "name": name,
+            "members": members,
+            "hide_members": True,
+            "fade_limit": 60,
+            "join_time": 0.5,
+            "circadian": True,
+            "dim_to_warm": True,
+            **options,
+        }
         if mappings:
-            for member, mapping in mappings.items():
-                await flow.async_configure(form["flow_id"], {"member": member})
-                await flow.async_configure(form["flow_id"], mapping)
-            result = await flow.async_configure(form["flow_id"], {"member": "save"})
+            data["mappings"] = mappings
+        if data["hide_members"] and (hidden := async_hide_members(hass, None, members)):
+            data["hidden_member_ids"] = hidden
+        entry = ConfigEntry(
+            domain="lightflow",
+            title=name,
+            data=data,
+            version=2,
+            minor_version=1,
+            source="user",
+            unique_id=None,
+            options={},
+            discovery_keys=MappingProxyType({}),
+            subentries_data=None,
+        )
+        await hass.config_entries.async_add(entry)
         await hass.async_block_till_done()
-        return result["result"].entry_id
+        return entry.entry_id
 
     return add

@@ -12,7 +12,7 @@ from homeassistant.helpers import service
 from homeassistant.helpers.typing import VolDictType, VolSchemaType
 
 from .const import DOMAIN, PULSE, SCENES
-from .light import LightflowLight
+from .light import CompositeLight, LightflowLight
 
 
 def _validate_request(data: dict[str, Any]) -> dict[str, Any]:
@@ -72,10 +72,20 @@ def async_setup_services(hass: HomeAssistant) -> None:
     """Register actions once, with HA's native entity and area targeting."""
 
     async def async_handle_action(
-        entities: list[LightflowLight], call: ServiceCall
+        entities: list[LightflowLight | CompositeLight], call: ServiceCall
     ) -> None:
         now = hass.loop.time()
-        await asyncio.gather(*(entity.async_action(call, now) for entity in entities))
+        targets = set()
+        for entity in entities:
+            if isinstance(entity, CompositeLight):
+                targets.update(
+                    w
+                    for w in entity.wrappers.values()
+                    if w.hass and w.available and w.entity_id
+                )
+            else:
+                targets.add(entity)
+        await asyncio.gather(*(entity.async_action(call, now) for entity in targets))
 
     for name, schema in _SCHEMAS.items():
         service.async_register_batched_platform_entity_service(

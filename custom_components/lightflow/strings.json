@@ -2,7 +2,29 @@
   "title": "Lightflow",
   "config": {
     "step": {
-      "user": {
+      "mappings": {
+        "title": "Customize brightness",
+        "description": "Select a light or switch to edit it. Each dimmer shows lamp brightness → light output. Choose Save lamp when finished.",
+        "data": {
+          "member": "Light or switch"
+        }
+      },
+      "mapping": {
+        "title": "Brightness for {member}",
+        "data": {
+          "start": "Start dimming above",
+          "end": "Reach maximum at",
+          "maximum": "Maximum light output",
+          "threshold": "Switch on at"
+        },
+        "data_description": {
+          "start": "The light stays off up to this lamp brightness.",
+          "end": "Output increases evenly from the start until the lamp reaches this brightness.",
+          "maximum": "The light stays at this output as the lamp gets brighter.",
+          "threshold": "The switch turns on at or above this lamp brightness. Set to 0% for any positive brightness. It always turns off at 0%."
+        }
+      },
+      "legacy": {
         "title": "Configure a virtual lamp",
         "description": "Choose individual lights and switches for this lamp. Each can belong to one Lightflow lamp.",
         "data": {
@@ -25,26 +47,24 @@
           "customize": "Set a dimming range, cap the output or choose a switch threshold. Leave unchecked to keep existing settings."
         }
       },
-      "mappings": {
-        "title": "Customize brightness",
-        "description": "Select a light or switch to edit it. Each dimmer shows lamp brightness → light output. Choose Save lamp when finished.",
+      "user": {
+        "title": "Configure Lightflow",
+        "description": "Choose lights and switches to control individually. Add composite lamps after saving.",
         "data": {
-          "member": "Light or switch"
-        }
-      },
-      "mapping": {
-        "title": "Brightness for {member}",
-        "data": {
-          "start": "Start dimming above",
-          "end": "Reach maximum at",
-          "maximum": "Maximum light output",
-          "threshold": "Switch on at"
+          "members": "Lights and switches",
+          "hide_members": "Hide physical lights and switches",
+          "fade_limit": "Maximum fade duration",
+          "join_time": "Return fade duration",
+          "circadian": "Adjust colors with daylight",
+          "dim_to_warm": "Warm colors when dimming"
         },
         "data_description": {
-          "start": "The light stays off up to this lamp brightness.",
-          "end": "Output increases evenly from the start until the lamp reaches this brightness.",
-          "maximum": "The light stays at this output as the lamp gets brighter.",
-          "threshold": "The switch turns on at or above this lamp brightness. Set to 0% for any positive brightness. It always turns off at 0%."
+          "members": "Each selection creates a separate Lightflow light. Leave this empty to add lights later.",
+          "hide_members": "Hide original entities from automatic dashboards and area commands. Assign each wrapper to its area.",
+          "fade_limit": "Lightflow splits longer fades into segments. Reduce this if your lights struggle to interrupt a fade.",
+          "join_time": "How long to fade back to the current scene after an override. Set to zero for an immediate return.",
+          "circadian": "Warm colors as the sun goes down, including colors you choose manually.",
+          "dim_to_warm": "Dimming warms whites more than pastels. Fully saturated colors keep their hue."
         }
       }
     },
@@ -57,6 +77,56 @@
       "unavailable_member": "Choose available lights and switches so Lightflow can check their capabilities.",
       "unsupported_member": "Choose only lights and switches.",
       "invalid_range": "Choose a brightness above the start of the range."
+    },
+    "abort": {
+      "still_used": "Remove these lights from the following composite lamps first: {lamps}.",
+      "already_configured": "Lightflow is already set up. Reconfigure it to change the wrapped lights."
+    }
+  },
+  "config_subentries": {
+    "composite": {
+      "entry_type": "Composite lamp",
+      "step": {
+        "user": {
+          "title": "Configure composite lamp",
+          "description": "Choose wrapped lights. A light can belong to multiple composite lamps.",
+          "data": {
+            "name": "Lamp name",
+            "members": "Wrapped lights",
+            "customize": "Customize brightness per member"
+          }
+        },
+        "mapping": {
+          "title": "Brightness for {member}",
+          "data": {
+            "start": "Start dimming above",
+            "end": "Reach maximum at",
+            "maximum": "Maximum light output",
+            "threshold": "Switch on at"
+          },
+          "data_description": {
+            "start": "The light stays off up to this lamp brightness.",
+            "end": "Output increases evenly from the start until the lamp reaches this brightness.",
+            "maximum": "The light stays at this output as the lamp gets brighter.",
+            "threshold": "The switch turns on at or above this lamp brightness. Set to 0% for any positive brightness. It always turns off at 0%."
+          }
+        },
+        "mappings": {
+          "title": "Customize brightness",
+          "description": "Select a light or switch to edit it. Each dimmer shows lamp brightness → light output. Choose Save lamp when finished.",
+          "data": {
+            "member": "Light or switch"
+          }
+        }
+      },
+      "error": {
+        "invalid_members": "Choose one or more distinct lights from this hub.",
+        "empty_name": "Enter a lamp name.",
+        "invalid_range": "Choose a brightness above the start of the range."
+      },
+      "abort": {
+        "no_wrappers": "Reconfigure Lightflow to wrap at least one light or switch first."
+      }
     }
   }
 }

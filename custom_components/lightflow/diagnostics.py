@@ -11,12 +11,20 @@ from .output import available
 
 
 async def async_get_config_entry_diagnostics(
-    hass: HomeAssistant, entry: ConfigEntry[Controller]
+    hass: HomeAssistant, entry: ConfigEntry[Controller | dict[str, Controller]]
 ) -> dict[str, Any]:
     """Identify members by their position in the setup form."""
     if entry.state is not ConfigEntryState.LOADED:
         return {"state": entry.state.value}
-    controller = entry.runtime_data
+    if isinstance(entry.runtime_data, dict):
+        return {
+            "wrappers": [_describe(hass, c) for c in entry.runtime_data.values()],
+            "composites": len(entry.subentries),
+        }
+    return _describe(hass, entry.runtime_data)
+
+
+def _describe(hass: HomeAssistant, controller: Controller):
     lamp = controller.lamp
     now = hass.loop.time()
     frame = controller.frame

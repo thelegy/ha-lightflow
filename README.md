@@ -10,8 +10,14 @@ Lightflow combines lights and switches into a single Home Assistant lamp. It use
 
 1. In **Settings → Marketplace → Add from link**, enter `https://github.com/thelegy/ha-lightflow`. Choose **Add**, open **Lightflow** and select **Install**. For a manual installation instead, copy the [lightflow folder](custom_components/lightflow) into `custom_components` in your Home Assistant configuration directory.
 2. Restart Home Assistant. Open **Settings → Devices & services → Integrations → Add integration** and search for **Lightflow**.
-3. Name the lamp and choose individual lights or switches that are online. A switch can be added directly without a helper. Use each device in just one Lightflow lamp and avoid groups.
-4. Save for the defaults, or enable **Customize brightness per light or switch**. To edit a lamp, open **Lightflow** under Integrations and choose **⋮ → Reconfigure** on its entry.
+3. Choose individual lights and switches to wrap and set the shared fade and color settings. Save to create one independently controllable Lightflow light per selection. You can also save an empty hub and add lights later under **Reconfigure**.
+4. On the Lightflow integration page, add a **Composite lamp**. Name it, select wrapped lights and save. Repeat to create more groups. The same wrapper can belong to several groups.
+
+A composite is on when any member is on. Individual controls and overlapping groups follow changes to the same wrappers. Each composite can map explicit brightness commands differently. Plain on/off commands and effects use the wrappers' own behavior. Lightflow actions sent to overlapping composites in one call reach each wrapper once.
+
+Use **Reconfigure** on a composite to edit its name, members or brightness settings. Deleting a composite leaves its wrappers intact. Remove a wrapper from its composites before deselecting it on the hub.
+
+**Existing installations** keep their original lamp entries, settings and entity IDs. They remain independently editable. To use the new layout, add the Lightflow hub and select unused lights. A physical output cannot be controlled by both an old lamp and a hub wrapper.
 
 **Switching from a manual installation?** Keep your lamp entries. Marketplace replaces `custom_components/lightflow` when you install, so save any local edits first. Restart Home Assistant after switching and use Marketplace for future updates.
 
@@ -19,7 +25,7 @@ Lightflow combines lights and switches into a single Home Assistant lamp. It use
 
 **Hide physical lights and switches** is on for new lamps. Existing lamps keep their current visibility until you enable it under **Reconfigure**. Lightflow can hide only members in Home Assistant’s entity registry.
 
-**Assign the Lightflow lamp to its area** so room controls reach it. Home Assistant skips [hidden entities](https://www.home-assistant.io/docs/configuration/customizing-entities/#hidden-entities) on automatic dashboards and in commands targeting areas, devices or labels.
+**Assign each wrapper to its area** so room controls reach it. Home Assistant skips [hidden entities](https://www.home-assistant.io/docs/configuration/customizing-entities/#hidden-entities) on automatic dashboards and in commands targeting areas, devices or labels.
 
 You can still target a member by entity ID. Existing cards and automations that target it directly keep working, and existing voice assistant exposure stays unchanged. To show one member, turn on **Visible** in its entity settings. Turning off the checkbox, removing a member or deleting the lamp restores only the entities Lightflow hid.
 
@@ -27,7 +33,7 @@ You can still target a member by entity ID. Existing cards and automations that 
 
 New dimmers follow the lamp **1:1**. At 40% brightness every dimmer gets 40%, regardless of selection order. Switches and on/off lights turn on at any positive brightness by default.
 
-To change this, enable **Customize brightness per light or switch**, select a member and enter percentages. Repeat for any others, then choose **Save lamp**.
+To change this for a composite, enable **Customize brightness per member**, select a member and enter percentages. Repeat for any others, then choose **Save lamp**.
 
 - **Dimmer** — Set where it starts, where it reaches maximum and how bright that maximum is. For example, a range of 20–80% with a 60% maximum gives 0% at 20%, 30% at 50% and 60% from 80% upward. To tame a bright bulb, change just its maximum.
 - **Switch or on/off light** — Set **Switch on at** to 60% to turn it on at 60% and above, and off below that. During a ten-second fade from off to full, it turns on six seconds in. A threshold of 0% still turns off when the lamp is off.

@@ -155,3 +155,74 @@ async def test_color_edit_preserves_capped_output_at_adoption(hass, add_bulb, ad
     )
     await command(hass, "light.turn_on", color_temp_kelvin=4000)
     assert (bulb.brightness, bulb.color_temp_kelvin) == (128, 4000)
+
+
+async def test_composite_switch_crossing(hass, add_bulb, advance_to):
+    assert await async_setup_component(hass, "switch", {})
+    relay = Relay()
+    await hass.data[switch.DATA_COMPONENT].async_add_entities([relay])
+    dimmer = await add_bulb("light.dimmer")
+    flow = hass.config_entries.flow
+    members = [dimmer.entity_id, relay.entity_id]
+    form = await flow.async_init("lightflow", context={"source": "user"})
+    entry = (await flow.async_configure(form["flow_id"], {"members": members}))[
+        "result"
+    ]
+    await hass.async_block_till_done()
+    sub = hass.config_entries.subentries
+    form = await sub.async_init(
+        (entry.entry_id, "composite"), context={"source": "user"}
+    )
+    fid = form["flow_id"]
+    await sub.async_configure(
+        fid, {"name": "Study", "members": members, "customize": True}
+    )
+    await sub.async_configure(fid, {"member": relay.entity_id})
+    await sub.async_configure(fid, {"threshold": 60})
+    await sub.async_configure(fid, {"member": "save"})
+    await hass.async_block_till_done()
+    form = await sub.async_init(
+        (entry.entry_id, "composite"), context={"source": "user"}
+    )
+    await sub.async_configure(form["flow_id"], {"name": "Other", "members": members})
+    await hass.async_block_till_done()
+    await command(hass, "light.turn_on", brightness=255, transition=10)
+    await advance_to(5.9)
+    assert not relay.is_on
+    await advance_to(6.1)
+    assert relay.is_on
+    await advance_to(10)
+    await command(hass, "light.turn_off", transition=10)
+    await advance_to(13.9)
+    assert relay.is_on
+    await advance_to(14.1)
+    assert not relay.is_on
+    await advance_to(20)
+    await command(hass, "light.turn_on", brightness=255, transition=10)
+    wrapper = hass.states.get("light.study").attributes["entity_id"][1]
+    await hass.services.async_call(
+        "light", "turn_off", target={"entity_id": wrapper}, blocking=True
+    )
+    await advance_to(27)
+    assert not relay.is_on
+    await advance_to(30)
+    await command(hass, "light.turn_off")
+    await command(hass, "light.turn_on", brightness=255, transition=10)
+    await advance_to(32)
+    # From 20% to ~90% in seven seconds, crossing 60% four seconds later.
+    await command(hass, "light.turn_on", brightness=230, transition=7)
+    await advance_to(35.9)
+    assert not relay.is_on
+    await advance_to(36.1)
+    assert relay.is_on
+    # Another group replaces the fade while its original ramp is still active.
+    await hass.services.async_call(
+        "light", "turn_off", target={"entity_id": "light.other"}, blocking=True
+    )
+    await hass.async_block_till_done()
+    assert not relay.is_on
+    await command(hass, "light.turn_on", brightness=255, transition=10)
+    await advance_to(42)
+    assert not relay.is_on
+    await advance_to(42.2)
+    assert relay.is_on
