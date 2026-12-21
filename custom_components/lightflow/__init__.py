@@ -4,7 +4,7 @@ from itertools import accumulate, pairwise
 from math import sumprod
 from typing import Any
 
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
@@ -17,6 +17,7 @@ from .const import (
     CONF_MEMBERS,
     CONF_OVERLAP,
     CONF_WEIGHTS,
+    DOMAIN,
     HUB,
 )
 from .services import async_setup_services
@@ -82,10 +83,26 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
 
 
 async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Convert v1's ordered, weighted layout to independent brightness curves."""
-    if entry.version != 1:
-        return entry.version == 2
+    """Offer the hub once on upgrade without changing standalone lamps."""
+    if entry.version > 2:
+        return False
+    if entry.version == 2 and entry.minor_version >= 2:
+        return True
 
+    if not hass.config_entries.async_entry_for_domain_unique_id(DOMAIN, HUB):
+        hass.async_create_task(
+            hass.config_entries.flow.async_init(
+                DOMAIN, context={"source": SOURCE_IMPORT}
+            )
+        )
+
+    data = _migrate_layout(entry) if entry.version == 1 else entry.data
+    hass.config_entries.async_update_entry(entry, data=data, version=2, minor_version=2)
+    return True
+
+
+def _migrate_layout(entry: ConfigEntry) -> dict[str, Any]:
+    """Convert v1's ordered, weighted layout to independent brightness curves."""
     data = dict(entry.data)
     members = data[CONF_MEMBERS]
     ratings = data.pop(CONF_WEIGHTS, {})
@@ -117,8 +134,7 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             if len(curve) > 2:
                 mappings[member]["points"] = curve[1:-1]
         data[CONF_MAPPINGS] = mappings
-    hass.config_entries.async_update_entry(entry, data=data, version=2)
-    return True
+    return data
 
 
 async def _reload_hub(hass: HomeAssistant, entry: ConfigEntry) -> None:

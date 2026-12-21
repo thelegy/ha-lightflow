@@ -86,6 +86,9 @@
   "config_subentries": {
     "composite": {
       "entry_type": "Composite lamp",
+      "initiate_flow": {
+        "user": "Add composite lamp"
+      },
       "step": {
         "user": {
           "title": "Configure composite lamp",

@@ -17,7 +17,7 @@ A composite is on when any member is on. Individual controls and overlapping gro
 
 Use **Reconfigure** on a composite to edit its name, members or brightness settings. Deleting a composite leaves its wrappers intact. Remove a wrapper from its composites before deselecting it on the hub.
 
-**Existing installations** keep their original lamp entries, settings and entity IDs. They remain independently editable. To use the new layout, add the Lightflow hub and select unused lights. A physical output cannot be controlled by both an old lamp and a hub wrapper.
+**Existing installations** keep their original lamp entries, settings and entity IDs. They remain independently editable. On upgrade, Lightflow adds an empty hub if you don’t already have one. Use **Reconfigure** on the hub to select unused lights, then **Add composite lamp** to group them. A physical output cannot be controlled by both an old lamp and a hub wrapper.
 
 **Switching from a manual installation?** Keep your lamp entries. Marketplace replaces `custom_components/lightflow` when you install, so save any local edits first. Restart Home Assistant after switching and use Marketplace for future updates.
 

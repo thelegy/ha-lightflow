@@ -184,6 +184,7 @@ class LightflowConfigFlow(MappingSteps, ConfigFlow, domain=DOMAIN):
     """Use one form by default, with optional per-member brightness settings."""
 
     VERSION = 2
+    MINOR_VERSION = 2
     _entry: ConfigEntry | None = None
 
     @classmethod
@@ -243,6 +244,10 @@ class LightflowConfigFlow(MappingSteps, ConfigFlow, domain=DOMAIN):
         )
 
     async_step_legacy = async_step_user
+
+    async def async_step_import(self, import_data):
+        """Create an empty hub with the same defaults as the user form."""
+        return await self._hub(_schema({CONF_MEMBERS: []}, hub=True)({}))
 
     async def _hub(self, user_input):
         entry = self._entry
