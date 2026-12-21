@@ -5,6 +5,7 @@ from typing import Any
 
 import probatio
 from homeassistant.config_entries import (
+    SOURCE_IMPORT,
     ConfigEntry,
     ConfigFlow,
     ConfigFlowResult,
@@ -184,6 +185,7 @@ class LightflowConfigFlow(MappingSteps, ConfigFlow, domain=DOMAIN):
     """Use one form by default, with optional per-member brightness settings."""
 
     VERSION = 2
+    MINOR_VERSION = 2
     _entry: ConfigEntry | None = None
 
     @classmethod
@@ -244,9 +246,16 @@ class LightflowConfigFlow(MappingSteps, ConfigFlow, domain=DOMAIN):
 
     async_step_legacy = async_step_user
 
+    async def async_step_import(self, import_data):
+        """Create an empty hub with the same defaults as the user form."""
+        return await self._hub(_schema({CONF_MEMBERS: []}, hub=True)({}))
+
     async def _hub(self, user_input):
         entry = self._entry
-        await self.async_set_unique_id(HUB)
+        # An open manual form can be canceled and must not block migration.
+        await self.async_set_unique_id(
+            HUB, raise_on_progress=self.source != SOURCE_IMPORT
+        )
         if not entry:
             self._abort_if_unique_id_configured()
         errors = {}

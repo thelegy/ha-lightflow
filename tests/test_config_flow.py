@@ -1,13 +1,15 @@
 """Configure and edit virtual lamps through Home Assistant."""
 
+import asyncio
+
 from homeassistant.config_entries import (
     SOURCE_RECONFIGURE,
-    SOURCE_USER,
     ConfigEntryState,
 )
 from homeassistant.const import STATE_OFF
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.translation import async_get_translations
 
 from custom_components.lightflow.const import DOMAIN
 
@@ -225,7 +227,10 @@ async def test_reject_unsafe_members(hass, add_bulb, add_lamp):
         "light.group", STATE_OFF, {"entity_id": ["light.bulb", "light.lamp"]}
     )
     hass.states.async_set("sensor.lux", "100")
-    form = await flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    hub = hass.config_entries.async_entry_for_domain_unique_id(DOMAIN, "hub")
+    form = await flow.async_init(
+        DOMAIN, context={"source": SOURCE_RECONFIGURE, "entry_id": hub.entry_id}
+    )
     for members, reason in [
         (["light.bulb"], "member_in_use"),
         (["light.desk"], "group_member"),
@@ -339,3 +344,39 @@ async def test_empty_hub(hass):
         (entry.entry_id, "composite"), context={"source": "user"}
     )
     assert result["reason"] == "no_wrappers"
+
+
+async def test_upgrade_adds_one_empty_hub(hass, add_lamp):
+    entries = hass.config_entries
+    form = await entries.flow.async_init(DOMAIN, context={"source": "user"})
+    first, _ = await asyncio.gather(add_lamp(name="First"), add_lamp(name="Second"))
+    if entries.flow.async_progress_by_handler(DOMAIN):
+        entries.flow.async_abort(form["flow_id"])
+    hub = entries.async_entry_for_domain_unique_id(DOMAIN, "hub")
+    assert hub.state is ConfigEntryState.LOADED
+    assert hub.data["members"] == []
+    assert len(entries.async_entries(DOMAIN)) == 3
+
+    await entries.async_remove(hub.entry_id)
+    await entries.async_reload(first)
+    await hass.async_block_till_done()
+    assert entries.async_entry_for_domain_unique_id(DOMAIN, "hub") is None
+
+
+async def test_upgrade_keeps_manual_hub(hass, add_lamp):
+    entries = hass.config_entries
+    form = await entries.flow.async_init(DOMAIN, context={"source": "user"})
+    result = await entries.flow.async_configure(form["flow_id"], {"fade_limit": 15})
+    await add_lamp()
+    hub = entries.async_entry_for_domain_unique_id(DOMAIN, "hub")
+    assert hub is result["result"]
+    assert hub.data["fade_limit"] == 15
+    assert len(entries.async_entries(DOMAIN)) == 2
+
+
+async def test_add_composite_label(hass):
+    labels = await async_get_translations(hass, "en", "config_subentries", [DOMAIN])
+    assert (
+        labels["component.lightflow.config_subentries.composite.initiate_flow.user"]
+        == "Add composite lamp"
+    )
