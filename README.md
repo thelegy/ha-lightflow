@@ -4,7 +4,7 @@
 
 Lightflow combines lights and switches into a single Home Assistant lamp. It uses the bulbs’ native fades for animations. Motion and doorbell alerts can take over temporarily while the scene keeps time in the background.
 
-**Experimental. Requires Home Assistant 2026.12.0 or later.** Fade behavior varies by device. Try the [30-second bulb trial](#run-a-30-second-bulb-trial) to check yours.
+**Experimental. Requires Home Assistant 2026.12.0 or later.** Fade behavior varies by device.
 
 ## Install and configure
 
@@ -105,28 +105,6 @@ sequence:
 ```
 
 Motion expires at second 25 during the doorbell pulse. At second 26 the scene is at **72%**. With the default **Return fade duration** of 0.5 seconds, the lamp aims for **73% at second 26.5** and continues toward 80% at second 30. The loop keeps playing until you stop or replace it.
-
-## Run a 30-second bulb trial
-
-This optional check uses Home Assistant's built-in light actions. You can run it before installing Lightflow. It changes brightness only. **Watch two rises. The second should be cut short by a quick drop.** You can compare the peaks without a stopwatch.
-
-1. Pick **one physical dimmable bulb** that is already on at a steady level. Avoid groups, virtual lamps and bulbs currently controlled by an automation. Note its brightness so you can restore it if the script stops early.
-2. Under **Settings → Automations & scenes → Scripts**, create a new empty script. Open **⋮ → Edit in YAML** and paste the [bulb trial](examples/bulb-trial.yaml).
-3. Replace `light.your_test_bulb` with that bulb's entity ID. Save and run the script once while watching the bulb. Home Assistant may display a fade's destination immediately.
-
-| Time | What to watch for |
-| --- | --- |
-| 0–2 s | The bulb settles at 10%. |
-| 2–12 s | The first rise takes 8 seconds to reach 90%, then holds for 2 seconds. |
-| 12–14 s | It drops back to 10% and pauses. |
-| 14–18 s | The second rise starts at the same speed. |
-| **18–19 s** | **Halfway through the rise, the bulb should dim back to 10% in one second.** |
-| 19–26 s | It stays dim. |
-| 26–30 s | It fades back to the original brightness. |
-
-If the second rise reaches the same peak as the first, the bulb may queue or ignore the interruption. Try a shorter **Maximum fade duration** in Lightflow. If both rises are instant jumps, check whether the bulb and its Home Assistant integration support transitions. If you stop the script or it fails, restore the noted brightness manually.
-
-The script trace includes `reported_full`, `reported_before_reversal` and `reported_after_reversal` on Home Assistant’s 1–255 scale. **A visibly shorter second rise counts as a pass even if the first two readings both show 230.** Some devices report the 90% target as soon as the fade starts.
 
 ## Check Lightflow after installation
 
