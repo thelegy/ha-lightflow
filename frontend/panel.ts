@@ -194,7 +194,8 @@ class LightflowPanel extends LitElement {
       gap: 8px;
     }
     header {
-      height: 60px;
+      box-sizing: border-box;
+      height: var(--header-height, 56px);
       background: var(--card-background-color);
       font-size: 20px;
       border-bottom: 1px solid var(--divider-color);
