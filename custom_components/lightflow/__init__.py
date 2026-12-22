@@ -16,10 +16,13 @@ from .const import (
     CONF_MAPPINGS,
     CONF_MEMBERS,
     CONF_OVERLAP,
+    CONF_RAW_NAMES,
     CONF_WEIGHTS,
     DOMAIN,
     HUB,
 )
+from .entity_ids import TRANSFERS, physical_ids, sync_transfers
+from .names import async_sync_raw_names
 from .services import async_setup_services
 
 PLATFORMS = [Platform.LIGHT]
@@ -34,9 +37,19 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up one independently configured virtual lamp."""
     if entry.unique_id == HUB:
+        transfers = await sync_transfers(hass, entry)
+        if transfers != entry.data.get(TRANSFERS, {}):
+            hass.config_entries.async_update_entry(
+                entry, data={**entry.data, TRANSFERS: transfers}
+            )
+        names = async_sync_raw_names(hass, entry, physical_ids(entry))
+        if names != entry.data.get(CONF_RAW_NAMES, {}):
+            hass.config_entries.async_update_entry(
+                entry, data={**entry.data, CONF_RAW_NAMES: names}
+            )
         entry.async_on_unload(entry.add_update_listener(_reload_hub))
     registry = er.async_get(hass)
-    members = set(entry.data[CONF_MEMBERS])
+    members = set(physical_ids(entry).values())
 
     @callback
     def source_changed(event):
@@ -94,7 +107,7 @@ def async_hide_members(
             registry.async_update_entity(entity.entity_id, hidden_by=None)
 
     # Leave existing members alone if the user made them visible individually.
-    retained = previous.get(CONF_MEMBERS, ())
+    retained = physical_ids(entry).values() if entry else ()
     for member in members:
         if member in retained:
             continue
@@ -109,7 +122,9 @@ def async_hide_members(
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Restore member visibility on deletion, leaving ordinary reloads alone."""
+    async_sync_raw_names(hass, entry, {})
     async_hide_members(hass, entry, [])
+    await sync_transfers(hass, entry, remove=True)
 
 
 async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

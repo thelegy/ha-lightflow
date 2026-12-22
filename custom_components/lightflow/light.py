@@ -33,9 +33,19 @@ from homeassistant.helpers.restore_state import (
 )
 from homeassistant.util.color import color_temperature_to_hs
 
-from .const import CONF_MAPPINGS, CONF_MEMBERS, DOMAIN, HUB, SCENES, wrapper_id
+from .const import (
+    CONF_MAPPINGS,
+    CONF_MEMBERS,
+    CONF_RAW_NAMES,
+    DOMAIN,
+    HUB,
+    SCENES,
+    wrapper_id,
+)
 from .controller import Controller, sun_elevation
 from .engine import Frame, Layout, Track
+from .entity_ids import physical_ids
+from .names import source_name
 from .output import available, can_fade, capabilities
 
 PARALLEL_UPDATES = 0
@@ -56,17 +66,34 @@ async def async_setup_entry(
     registry = er.async_get(hass)
     devices = dr.async_get(hass)
     wrappers = {}
-    for member in entry.data[CONF_MEMBERS]:
-        state = hass.states.get(member)
-        name = state.name if state else member.split(".", 1)[1].replace("_", " ")
+    for member, physical in physical_ids(entry).items():
+        source = registry.async_get(physical)
+        device = (
+            devices.async_get(source.device_id) if source and source.device_id else None
+        )
+        if device and (device.name_by_user or device.name):
+            name = None
+        elif source:
+            name = source_name(source, member)
+            if source.name and source.name != entry.data.get(CONF_RAW_NAMES, {}).get(
+                source.id
+            ):
+                name = source.name
+        else:
+            state = hass.states.get(member)
+            name = state.name if state else member.split(".", 1)[1].replace("_", " ")
         wrappers[member] = LightflowLight(
             hass,
             wrapper_id(entry.entry_id, member),
-            f"{name} Lightflow",
-            {**entry.data, CONF_MEMBERS: [member]},
+            name,
+            {**entry.data, CONF_MEMBERS: [physical]},
         )
-        if (source := registry.async_get(member)) and source.device_id:
-            wrappers[member].device_entry = devices.async_get(source.device_id)
+        wrappers[member].device_entry = device
+        wrappers[member].entity_id = (
+            member
+            if member != physical
+            else f"light.{member.split('.', 1)[1]}_lightflow"
+        )
     active = {w.unique_id for w in wrappers.values()}
     for entity in er.async_entries_for_config_entry(registry, entry.entry_id):
         if not entity.config_subentry_id and entity.unique_id not in active:
@@ -189,6 +216,7 @@ class LightflowLight(LightEntity, RestoreEntity):
 
     def __init__(self, hass, unique_id, name, data):
         self._attr_unique_id = unique_id
+        self._attr_has_entity_name = name is None
         self._attr_name = name
         self.command_number = 0
         self.controller = Controller(hass, data, self._publish)

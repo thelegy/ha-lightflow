@@ -53,14 +53,16 @@
           "fade_limit": "Maximum fade duration",
           "join_time": "Return fade duration",
           "circadian": "Adjust colors with daylight",
-          "dim_to_warm": "Warm colors when dimming"
+          "dim_to_warm": "Warm colors when dimming",
+          "take_over_ids": "Give wrappers the original light entity IDs"
         },
         "data_description": {
           "members": "Each selection creates a separate Lightflow light. Lightflow hides the originals from automatic dashboards and device or area commands. You can still target them directly.",
           "fade_limit": "Lightflow splits longer fades into segments. Reduce this if your lights struggle to interrupt a fade.",
           "join_time": "How long to fade back to the current scene after an override. Set to zero for an immediate return.",
           "circadian": "Warm colors as the sun goes down, including colors you choose manually.",
-          "dim_to_warm": "Dimming warms whites more than pastels. Fully saturated colors keep their hue."
+          "dim_to_warm": "Dimming warms whites more than pastels. Fully saturated colors keep their hue.",
+          "take_over_ids": "Move registered lights to IDs ending in _raw. Existing light IDs will control the wrappers. Update references to previous wrapper IDs. Switch IDs stay unchanged."
         }
       }
     },
@@ -72,7 +74,8 @@
       "group_member": "Choose individual lights and switches. Groups and Lightflow lamps cannot be members.",
       "unavailable_member": "Choose available lights and switches so Lightflow can check their capabilities.",
       "unsupported_member": "Choose only lights and switches.",
-      "invalid_range": "Choose a brightness above the start of the range."
+      "invalid_range": "Choose a brightness above the start of the range.",
+      "id_conflict": "A required _raw ID is unavailable. Free it or turn off entity ID takeover."
     },
     "abort": {
       "still_used": "Remove these lights from the following composite lamps first: {lamps}.",

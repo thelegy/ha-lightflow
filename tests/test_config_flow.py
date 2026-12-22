@@ -311,7 +311,9 @@ async def test_shared_wrappers(hass, add_bulb):
     form = await flow.async_init(
         DOMAIN, context={"source": "reconfigure", "entry_id": entry.entry_id}
     )
-    result = await flow.async_configure(form["flow_id"], {"members": members[1:]})
+    result = await flow.async_configure(
+        form["flow_id"], {"members": [second.entity_id]}
+    )
     assert result["reason"] == "still_used"
     room, desk = entry.subentries
     form = await sub.async_init(
@@ -327,7 +329,7 @@ async def test_shared_wrappers(hass, add_bulb):
     form = await flow.async_init(
         DOMAIN, context={"source": "reconfigure", "entry_id": entry.entry_id}
     )
-    await flow.async_configure(form["flow_id"], {"members": members[1:]})
+    await flow.async_configure(form["flow_id"], {"members": [second.entity_id]})
     await hass.async_block_till_done()
     assert not er.async_get(hass).async_get(first.entity_id).hidden
     assert er.async_get(hass).async_get(wrapper) is None
@@ -393,7 +395,7 @@ async def test_device_color_reaches_only_wrapper(hass, add_bulb, add_lamp):
     owner = await add_lamp(name="Other")
     devices = dr.async_get(hass)
     device = devices.async_get_or_create(
-        config_entry_id=owner, identifiers={("test", "spot")}, name="Spot"
+        config_entry_id=owner, identifiers={("test", "spot")}, name="Büro Accent 1"
     )
     registry = er.async_get(hass)
     registry.async_update_entity(bulb.entity_id, device_id=device.id)
@@ -406,6 +408,16 @@ async def test_device_color_reaches_only_wrapper(hass, add_bulb, add_lamp):
     await hass.async_block_till_done()
     (wrapper,) = er.async_entries_for_config_entry(registry, hub.entry_id)
     assert wrapper.device_id == device.id
+    assert er.async_get_full_entity_name(hass, wrapper) == "Büro Accent 1"
+    assert hass.states.get(wrapper.entity_id).name == "Büro Accent 1"
+    assert (
+        er.async_get_full_entity_name(hass, registry.async_get(bulb.entity_id))
+        == "Büro Accent 1 Raw"
+    )
+    devices.async_update_device(device.id, name_by_user="Büro Neu")
+    await hass.async_block_till_done()
+    assert hass.states.get(wrapper.entity_id).name == "Büro Neu"
+    assert hass.states.get(bulb.entity_id).name == "Büro Neu Raw"
     assert registry.async_get(bulb.entity_id).hidden
     await hass.services.async_call(
         "light",
@@ -421,3 +433,185 @@ async def test_device_color_reaches_only_wrapper(hass, add_bulb, add_lamp):
     registry.async_update_entity(bulb.entity_id, device_id=None)
     await hass.async_block_till_done()
     assert registry.async_get(wrapper.entity_id).device_id is None
+    await hass.config_entries.async_remove(hub.entry_id)
+    assert registry.async_get(bulb.entity_id).name is None
+
+
+async def test_hub_restores_only_its_own_raw_names(hass, add_bulb):
+    registry = er.async_get(hass)
+    for member in ("light.desk", "light.shelf", "light.bed"):
+        await add_bulb(member)
+    registry.async_update_entity("light.bed", name="Reading light")
+    entries = hass.config_entries
+    form = await entries.flow.async_init(DOMAIN, context={"source": "user"})
+    result = await entries.flow.async_configure(
+        form["flow_id"],
+        {"take_over_ids": False, "members": ["light.desk", "light.shelf", "light.bed"]},
+    )
+    await hass.async_block_till_done()
+    hub = result["result"]
+    assert registry.async_get("light.desk").name == "desk Raw"
+    assert registry.async_get("light.bed").name == "Reading light"
+    registry.async_update_entity("light.shelf", name="My shelf")
+    registry.async_update_entity("light.desk_lightflow", name="My desk")
+    await entries.async_reload(hub.entry_id)
+    await hass.async_block_till_done()
+    assert registry.async_get("light.desk").name == "desk Raw"
+    assert hass.states.get("light.desk_lightflow").name == "My desk"
+    assert registry.async_get("light.shelf").name == "My shelf"
+
+    form = await entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_RECONFIGURE, "entry_id": hub.entry_id}
+    )
+    await entries.flow.async_configure(
+        form["flow_id"], {"members": ["light.shelf", "light.bed"]}
+    )
+    await hass.async_block_till_done()
+    assert registry.async_get("light.desk").name is None
+    await entries.async_remove(hub.entry_id)
+    assert registry.async_get("light.shelf").name == "My shelf"
+    assert registry.async_get("light.bed").name == "Reading light"
+
+
+async def test_take_over_ids(hass, add_bulb):
+    bulb = await add_bulb("light.desk")
+    entries = hass.config_entries
+    registry = er.async_get(hass)
+    source = registry.async_get("light.desk")
+    flow = entries.flow
+    form = await flow.async_init(DOMAIN, context={"source": "user"})
+    result = await flow.async_configure(form["flow_id"], {"members": ["light.desk"]})
+    hub = result["result"]
+    await hass.async_block_till_done()
+    wrapper = registry.async_get("light.desk")
+    assert wrapper.platform == DOMAIN
+    assert bulb.entity_id == "light.desk_raw"
+    assert hass.states.get("light.desk").name == "desk"
+    assert hass.states.get("light.desk_raw").name == "desk Raw"
+    assert registry.async_get(bulb.entity_id).id == source.id
+    assert registry.async_get(bulb.entity_id).hidden
+    await entries.async_reload(hub.entry_id)
+    await hass.async_block_till_done()
+    assert registry.async_get("light.desk").id == wrapper.id
+    for enabled in (False, True):
+        form = await flow.async_init(
+            DOMAIN, context={"source": SOURCE_RECONFIGURE, "entry_id": hub.entry_id}
+        )
+        result = await flow.async_configure(
+            form["flow_id"], {"members": [bulb.entity_id], "take_over_ids": enabled}
+        )
+        assert result["reason"] == "reconfigure_successful"
+        await hass.async_block_till_done()
+        assert hub.state == ConfigEntryState.LOADED
+        assert bulb.entity_id == ("light.desk_raw" if enabled else "light.desk")
+        assert registry.async_get(wrapper.id).entity_id == (
+            "light.desk" if enabled else "light.desk_lightflow"
+        )
+    await entries.async_remove(hub.entry_id)
+    await hass.async_block_till_done()
+    assert bulb.entity_id == "light.desk"
+    assert registry.async_get("light.desk").id == source.id
+    assert not registry.async_get("light.desk").hidden
+    assert not registry.async_get("light.desk").name
+
+
+async def test_existing_hub_opts_in_and_restores_custom_wrapper_id(hass, add_bulb):
+    bulb = await add_bulb("light.lamp")
+    entries = hass.config_entries
+    registry = er.async_get(hass)
+    flow = entries.flow
+    form = await flow.async_init(DOMAIN, context={"source": "user"})
+    result = await flow.async_configure(
+        form["flow_id"], {"members": ["light.lamp"], "take_over_ids": False}
+    )
+    hub = result["result"]
+    await hass.async_block_till_done()
+    wrapper = registry.async_update_entity(
+        "light.lamp_lightflow", new_entity_id="light.custom"
+    )
+    await hass.async_block_till_done()
+    # Simulate the data of a hub saved before this option existed.
+    entries.async_update_entry(
+        hub,
+        data={
+            k: v
+            for k, v in hub.data.items()
+            if k not in ("take_over_ids", "id_transfers")
+        },
+    )
+    await hass.async_block_till_done()
+    for options, expected in [
+        ({}, "light.custom"),
+        ({"take_over_ids": True}, "light.lamp"),
+        ({"take_over_ids": False}, "light.custom"),
+    ]:
+        form = await flow.async_init(
+            DOMAIN, context={"source": SOURCE_RECONFIGURE, "entry_id": hub.entry_id}
+        )
+        await flow.async_configure(
+            form["flow_id"], {"members": [bulb.entity_id], **options}
+        )
+        await hass.async_block_till_done()
+        assert registry.async_get(wrapper.id).entity_id == expected
+        assert hass.states.get(expected)
+        assert bulb.entity_id == (
+            "light.lamp_raw" if expected == "light.lamp" else "light.lamp"
+        )
+
+
+async def test_taken_raw_id_prevents_partial_changes(hass, add_bulb):
+    for member in ("light.first", "light.second", "light.second_raw"):
+        await add_bulb(member)
+    flow = hass.config_entries.flow
+    form = await flow.async_init(DOMAIN, context={"source": "user"})
+    result = await flow.async_configure(
+        form["flow_id"], {"members": ["light.first", "light.second"]}
+    )
+    assert result["errors"] == {"take_over_ids": "id_conflict"}
+    registry = er.async_get(hass)
+    assert not registry.async_get("light.first").hidden
+    assert registry.async_get("light.first_raw") is None
+
+
+async def test_unwrap_and_rewrap_light(hass, add_bulb):
+    bulb = await add_bulb("light.lamp")
+    entries = hass.config_entries
+    flow = entries.flow
+    form = await flow.async_init(DOMAIN, context={"source": "user"})
+    result = await flow.async_configure(form["flow_id"], {"members": [bulb.entity_id]})
+    hub = result["result"]
+    await hass.async_block_till_done()
+    for selected in (False, True):
+        form = await flow.async_init(
+            DOMAIN, context={"source": SOURCE_RECONFIGURE, "entry_id": hub.entry_id}
+        )
+        await flow.async_configure(
+            form["flow_id"], {"members": [bulb.entity_id] if selected else []}
+        )
+        await hass.async_block_till_done()
+        assert bulb.entity_id == ("light.lamp_raw" if selected else "light.lamp")
+        assert er.async_get(hass).async_get(bulb.entity_id).hidden == selected
+        assert (
+            er.async_get(hass).async_get("light.lamp").platform == DOMAIN
+        ) == selected
+
+
+async def test_takeover_skips_switches_and_unregistered_lights(hass):
+    registry = er.async_get(hass)
+    plug = registry.async_get_or_create(
+        "switch", "demo", "plug", suggested_object_id="plug"
+    )
+    hass.states.async_set(plug.entity_id, STATE_OFF)
+    hass.states.async_set(
+        "light.relay", STATE_OFF, {"supported_color_modes": ["onoff"]}
+    )
+    flow = hass.config_entries.flow
+    form = await flow.async_init(DOMAIN, context={"source": "user"})
+    await flow.async_configure(
+        form["flow_id"], {"members": ["switch.plug", "light.relay"]}
+    )
+    await hass.async_block_till_done()
+    assert registry.async_get("switch.plug").id == plug.id
+    assert registry.async_get("light.relay") is None
+    assert registry.async_get("light.plug_lightflow").platform == DOMAIN
+    assert registry.async_get("light.relay_lightflow").platform == DOMAIN
