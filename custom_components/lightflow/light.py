@@ -24,6 +24,7 @@ from homeassistant.core import (
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.restore_state import (
@@ -45,6 +46,7 @@ from .const import (
     wrapper_id,
 )
 from .controller import Controller, sun_elevation
+from .curves import CURVES
 from .engine import Frame, Layout, Track
 from .entity_ids import physical_ids
 from .names import source_name
@@ -258,6 +260,12 @@ class LightflowLight(LightEntity, RestoreEntity):
                 adaptive=controller.adaptive,
             )
             controller.managed = True
+        if any(controller.curve_ids):
+            self.async_on_remove(
+                async_dispatcher_connect(
+                    self.hass, CURVES, controller.async_curve_changed
+                )
+            )
         watched = list(controller.members)
         if controller.circadian:
             watched.append("sun.sun")

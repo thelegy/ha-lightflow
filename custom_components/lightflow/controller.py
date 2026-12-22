@@ -24,6 +24,7 @@ from .const import (
     CONF_MAPPINGS,
     CONF_MEMBERS,
 )
+from .curves import CURVES, FIELDS, evaluate
 from .engine import Color, Demand, Fade, Frame, Layout, Track, plan, resolve
 from .lamp import Lamp
 from .output import (
@@ -81,6 +82,7 @@ class Controller:
         self._steady_color: Color | None = None
         self.circadian: bool = config[CONF_CIRCADIAN]
         self.dim_to_warm: bool = config.get(CONF_DIM_TO_WARM, self.circadian)
+        self.curve_ids = tuple(config.get(k) for k in FIELDS)
         self.adaptive = self.circadian or self.dim_to_warm
         self.limit: float = config[CONF_FADE_LIMIT]
         self.join: float = config[CONF_JOIN_TIME]
@@ -109,11 +111,20 @@ class Controller:
         angle += elevation(observer, end) - elevation(observer, sun.last_updated)
         return min(1.0, max(0.0, (angle + 6) / 36))
 
+    async def async_curve_changed(self, key: str) -> None:
+        if key in self.curve_ids and self.managed:
+            self._steady_target = None
+            await self.async_refresh()
+
     def _color_at(self, fade: Fade, seconds: float) -> Color:
+        library = self.hass.data.get(CURVES, {})
+        daylight, dimming = (
+            library.get(k, {}).get("segments", []) for k in self.curve_ids
+        )
         return adjust_color(
             fade.color,
-            self._daylight(seconds) if self.circadian else 1,
-            fade.level if self.dim_to_warm else 1,
+            evaluate(daylight, self._daylight(seconds)) if self.circadian else 1,
+            evaluate(dimming, fade.level) if self.dim_to_warm else 1,
         )
 
     def _visible_shift(

@@ -35,6 +35,7 @@ from .const import (
     HUB,
     wrapper_id,
 )
+from .curves import CURVES, FIELDS, LINEAR
 from .entity_ids import TAKE_OVER, TRANSFERS, physical_ids, plan_transfers
 from .output import available, is_binary
 
@@ -54,7 +55,7 @@ def _seconds(minimum: float) -> selector.Selector[selector.NumberSelectorConfig]
     )
 
 
-def _schema(values: Mapping[str, Any], *, hub: bool) -> probatio.Schema:
+def _schema(values: Mapping[str, Any], *, hub: bool, curves=None) -> probatio.Schema:
     def field(key: str, initial: Any = probatio.UNDEFINED) -> probatio.Required:
         return probatio.Required(key, default=values.get(key, initial))
 
@@ -77,6 +78,18 @@ def _schema(values: Mapping[str, Any], *, hub: bool) -> probatio.Schema:
         ): selector.BooleanSelector(),
     }
     if hub:
+        if curves:
+            options = [selector.SelectOptionDict(value=LINEAR, label="Linear")]
+            options.extend(
+                selector.SelectOptionDict(value=k, label=c["name"])
+                for k, c in curves.items()
+            )
+            for key in FIELDS:
+                fields[field(key, LINEAR)] = selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=options, mode=selector.SelectSelectorMode.DROPDOWN
+                    )
+                )
         fields[field(TAKE_OVER, True)] = selector.BooleanSelector()
     else:
         fields[field(CONF_NAME)] = selector.TextSelector()
@@ -262,6 +275,7 @@ class LightflowConfigFlow(MappingSteps, ConfigFlow, domain=DOMAIN):
         if not entry:
             self._abort_if_unique_id_configured()
         errors = {}
+        curves = self.hass.data.get(CURVES, {})
         sources = physical_ids(entry) if entry else {}
         # Upgraded hubs with existing wrappers must explicitly opt in.
         values = {
@@ -273,6 +287,8 @@ class LightflowConfigFlow(MappingSteps, ConfigFlow, domain=DOMAIN):
             members = user_input[CONF_MEMBERS]
             reverse = {physical: key for key, physical in sources.items()}
             keys = [reverse.get(member, member) for member in members]
+            if any(user_input.get(k, LINEAR) not in (LINEAR, *curves) for k in FIELDS):
+                return self.async_abort(reason="curve_removed")
             if members and (error := self._validate_members(members)):
                 errors[CONF_MEMBERS] = error
             elif entry and (
@@ -305,7 +321,9 @@ class LightflowConfigFlow(MappingSteps, ConfigFlow, domain=DOMAIN):
             values = user_input
 
         return self.async_show_form(
-            step_id="user", errors=errors, data_schema=_schema(values, hub=True)
+            step_id="user",
+            errors=errors,
+            data_schema=_schema(values, hub=True, curves=curves),
         )
 
     def _validate_members(self, members: list[str]) -> str | None:
