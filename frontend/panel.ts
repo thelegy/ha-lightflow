@@ -22,6 +22,16 @@ class LightflowPanel extends LitElement {
   private message = "";
   private usage = false;
 
+  private refresh = () => this.send("refresh");
+
+  connectedCallback() {
+    super.connectedCallback();
+    window.addEventListener("focus", this.refresh);
+  }
+  disconnectedCallback() {
+    window.removeEventListener("focus", this.refresh);
+    super.disconnectedCallback();
+  }
   firstUpdated() {
     this.send();
   }
@@ -30,7 +40,12 @@ class LightflowPanel extends LitElement {
     const curve = key ? this.library!.curves[key] : undefined;
     this.key = copy ? undefined : key;
     this.draft = curve
-      ? { ...curve, name: curve.name + (copy ? " copy" : "") }
+      ? {
+          ...curve,
+          name: copy
+            ? curve.name.slice(0, 59).toWellFormed() + " copy"
+            : curve.name,
+        }
       : { name: "", segments: [presets["Ease in-out"]] };
     this.dirty = copy;
     this.message = "";
@@ -42,7 +57,7 @@ class LightflowPanel extends LitElement {
     this.message = "";
     this.requestUpdate();
   }
-  private async send(action?: "save" | "delete") {
+  private async send(action?: "save" | "delete" | "refresh") {
     if (this.busy || (action === "delete" && !confirm("Delete this curve?")))
       return;
     this.busy = true;
@@ -50,11 +65,17 @@ class LightflowPanel extends LitElement {
     try {
       this.library = await this.hass.callWS({
         type: "lightflow/curves",
-        key: this.key,
-        revision: this.draft.revision,
+        ...(action === "refresh"
+          ? {}
+          : { key: this.key, revision: this.draft.revision }),
         ...(action === "save" ? this.draft : {}),
         delete: action === "delete",
       });
+      if (action === "refresh") {
+        if (!this.dirty && this.key)
+          this.select(this.library.curves[this.key] ? this.key : undefined);
+        return;
+      }
       this.dirty = false;
       this.select(
         action === "save"
@@ -82,6 +103,7 @@ class LightflowPanel extends LitElement {
               class=${this.usage === !!i ? "selected" : ""}
               @click=${() => {
                 this.usage = !!i;
+                if (this.usage) this.refresh();
                 this.requestUpdate();
               }}
             >

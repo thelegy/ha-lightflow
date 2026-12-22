@@ -127,15 +127,17 @@ async def async_setup_curves(hass: HomeAssistant) -> None:
                 for k, c in library.items()
             ):
                 return error("Choose a different name. This one is in use.")
+            changed = key and library[key]["segments"] != msg["segments"]
             key = key or uuid4().hex
             library[key] = {
                 "name": name,
                 "segments": msg["segments"],
                 "revision": uuid4().hex,
             }
+            if changed:
+                async_dispatcher_send(hass, CURVES, key)
         if msg.get("delete") or "segments" in msg:
             store.async_delay_save(lambda: library, 1)
-            async_dispatcher_send(hass, CURVES, key)
         connection.send_result(
             msg["id"], {"curves": library, "bindings": bindings, "key": key}
         )
