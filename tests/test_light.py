@@ -26,12 +26,12 @@ async def test_dashboard_edits_during_a_slow_turn_on(
 
     await command(hass, "turn_on", brightness_pct=80, transition=30)
     assert hass.states.get("light.study").attributes["brightness"] == 204
-    # A separate color command must leave the brightness fade in progress.
-    await command(hass, "turn_on", color_temp_kelvin=3500)
+    # A color command can change the duration while keeping the destination.
+    await command(hass, "turn_on", color_temp_kelvin=3500, transition=4)
     assert hass.states.get("light.study").attributes["color_temp_kelvin"] == 3500
     assert bulb.calls[-1] == (
         "turn_on",
-        {"brightness": 204, "color_temp_kelvin": 3200, "transition": 30},
+        {"brightness": 204, "color_temp_kelvin": 3200, "transition": 4},
     )
     await command(hass, "turn_on", brightness_step_pct=-20)
     assert bulb.brightness == 153 and bulb.is_on
@@ -158,7 +158,7 @@ async def test_steady_light_follows_sun_until_interrupted(
 ):
     advance_to = solar_clock(hass, monkeypatch)
     bulb = await add_bulb("light.one", modes={ColorMode.COLOR_TEMP})
-    await add_lamp(bulb)
+    await add_lamp(bulb, default_transition=0)
     await command(hass, "turn_on", brightness=255)
     assert bulb.calls[-1][1]["transition"] == 0
     assert bulb.color_temp_kelvin == 3850
@@ -301,3 +301,24 @@ async def test_recovered_member_alone_rejoins_current_level(hass, add_bulb, add_
     await hass.async_block_till_done()
     assert second.brightness == 180
     assert not first.calls
+
+
+async def test_default_transition_and_overrides(hass, add_bulb, add_lamp, monkeypatch):
+    bulb = await add_bulb("light.one", modes={ColorMode.COLOR_TEMP})
+    await add_lamp(bulb, default_transition=2.5, circadian=False, dim_to_warm=False)
+    start = round(hass.loop.time())
+    monkeypatch.setattr(hass.loop, "time", lambda: start)
+    await command(hass, "turn_on", brightness=200)
+    assert bulb.calls[-1][1]["transition"] == 2.5
+    await command(hass, "turn_on", color_temp_kelvin=4000, transition=0)
+    assert bulb.calls[-1][1] == {
+        "brightness": 200,
+        "color_temp_kelvin": 4000,
+        "transition": 0,
+    }
+    await command(hass, "turn_on", brightness=120, transition=5)
+    assert bulb.calls[-1][1]["transition"] == 5
+    await command(hass, "turn_off")
+    assert bulb.calls[-1] == ("turn_off", {"transition": 2.5})
+    await command(hass, "turn_off", transition=0)
+    assert bulb.calls[-1] == ("turn_off", {"transition": 0})

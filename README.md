@@ -71,7 +71,9 @@ Both settings are on for new lamps. When upgrading from 0.1.x, both inherit your
 
 Use the new `light` entity for power, brightness, color and transitions. Select **breathe** for a minute-long loop from 20% to 80% and back, or **spectrum** to add cycling hues. Selecting the **off** effect stops the loop at the current brightness. Switching the lamp off keeps it dark until you turn it back on, even if motion fires.
 
-When you set a manual fade, the dashboard shows the requested brightness immediately. A brightness step during the fade uses that destination. A color change without its own transition follows the remaining fade time.
+Set **Default transition duration** under **Reconfigure** to choose the fade time for power, brightness and color commands across all wrapped lights and composite lamps. It starts at 1 second. A command’s `transition` overrides this setting. Use `transition: 0` for an immediate change, or set the default to 0 to fade only when requested.
+
+When you set a manual fade, the dashboard shows the requested brightness immediately. A brightness step during the fade uses that destination. A color change during a fade keeps the brightness destination and uses the new command’s duration.
 
 Lightflow resolves brightness and color separately. From highest priority to lowest, the sources are blackout, notification, manual control, motion, scene and the initial lamp state. A brightness-only motion request can leave a scene’s colors running. When motion should take over again after a dashboard edit, release the `manual` key.
 

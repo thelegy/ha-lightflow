@@ -34,9 +34,11 @@ from homeassistant.helpers.restore_state import (
 from homeassistant.util.color import color_temperature_to_hs
 
 from .const import (
+    CONF_DEFAULT_TRANSITION,
     CONF_MAPPINGS,
     CONF_MEMBERS,
     CONF_RAW_NAMES,
+    DEFAULT_TRANSITION,
     DOMAIN,
     HUB,
     SCENES,
@@ -108,7 +110,12 @@ async def async_setup_entry(
             for m, w in members.items()
         }
         missing.update(members[m].unique_id for m, i in ids.items() if not i)
-        group = CompositeLight(sub, members, ids)
+        group = CompositeLight(
+            sub,
+            members,
+            ids,
+            entry.data.get(CONF_DEFAULT_TRANSITION, DEFAULT_TRANSITION),
+        )
         async_add_entities([group], config_subentry_id=sub.subentry_id)
 
     @callback
@@ -133,7 +140,8 @@ async def async_setup_entry(
 class CompositeLight(LightGroup):
     """Use HA group state and apply this group's curves to brightness commands."""
 
-    def __init__(self, sub, members, ids):
+    def __init__(self, sub, members, ids, default_transition):
+        self.default_transition = default_transition
         super().__init__(
             sub.subentry_id, sub.title, [i for i in ids.values() if i], False
         )
@@ -145,7 +153,7 @@ class CompositeLight(LightGroup):
         self._ramp_commands: dict[str, int] = {}
 
     async def async_turn_off(self, **kwargs):
-        if self.mappings and kwargs.get(Arg.TRANSITION):
+        if self.mappings and kwargs.get(Arg.TRANSITION, self.default_transition):
             await self.async_turn_on(**kwargs, brightness=0)
             return
         self._ramp = None
@@ -158,7 +166,7 @@ class CompositeLight(LightGroup):
             return
         level = kwargs[Arg.BRIGHTNESS] / 255
         now = self.hass.loop.time()
-        duration = kwargs.get(Arg.TRANSITION, 0)
+        duration = kwargs.setdefault(Arg.TRANSITION, self.default_transition)
         start = (self.brightness or 0) / 255 if self.is_on else 0
         # HA reports the destination during a fade. Retarget from the current
         # group level so the relay still waits for the threshold crossing.
@@ -218,6 +226,7 @@ class LightflowLight(LightEntity, RestoreEntity):
         self._attr_unique_id = unique_id
         self._attr_has_entity_name = name is None
         self._attr_name = name
+        self.default_transition = data.get(CONF_DEFAULT_TRANSITION, DEFAULT_TRANSITION)
         self.command_number = 0
         self.controller = Controller(hass, data, self._publish)
         self._update_capabilities(hass)
@@ -351,8 +360,15 @@ class LightflowLight(LightEntity, RestoreEntity):
         )
         controller = self.controller
         self.command_number += 1
+        if effect == EFFECT_OFF and level is None and color is None:
+            # Freeze a running scene at its current brightness.
+            kwargs.setdefault(Arg.TRANSITION, 0)
         transition = controller.lamp.manual(
-            self.hass.loop.time(), level, color, effect, kwargs.get(Arg.TRANSITION, 0)
+            self.hass.loop.time(),
+            level,
+            color,
+            effect,
+            kwargs.get(Arg.TRANSITION, self.default_transition),
         )
         controller.managed = True
         controller.yielded.clear()

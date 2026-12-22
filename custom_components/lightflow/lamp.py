@@ -150,6 +150,10 @@ class Lamp:
 
         target = previous.level if previous else None
         steady_level = self._steady_level
+        # Brightness and color share a native duration. A color command can
+        # retime an ongoing brightness fade or finish it immediately.
+        if level is None and isinstance(target, Track):
+            level = target.points[-1][1]
         if level is not None:
             target, steady_level = level, None
             if steady is not None:
@@ -157,10 +161,6 @@ class Lamp:
                 target = _fade(now, start, level, transition)
                 if steady != start:
                     steady_level = _fade(now, steady, level, transition)
-        elif isinstance(target, Track) and not transition:
-            # Native brightness and color share a duration. Keep the existing
-            # deadline when a color edit arrives at the start of a fade from off.
-            transition = max(0.0, target.start + target.duration - now)
         tint = previous.color if previous and color is None else color
         self._release("manual")
         self._steady_level = steady_level

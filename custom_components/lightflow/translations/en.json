@@ -30,6 +30,7 @@
         "data": {
           "name": "Lamp name",
           "members": "Lights and switches",
+          "default_transition": "Default transition duration",
           "fade_limit": "Maximum fade duration",
           "join_time": "Return fade duration",
           "circadian": "Adjust colors with daylight",
@@ -38,6 +39,7 @@
         },
         "data_description": {
           "members": "Lightflow hides the originals from automatic dashboards and area commands. Switches and on/off lights turn on above 0%.",
+          "default_transition": "Fade time for light commands without a transition. Set to zero for immediate changes. A command can override this, including with zero.",
           "fade_limit": "Lightflow splits longer fades into segments. Reduce this if your lights struggle to interrupt a fade.",
           "join_time": "How long to fade back to the current scene after an override. Set to zero for an immediate return.",
           "circadian": "Warm colors as the sun goes down, including colors you choose manually.",
@@ -50,6 +52,7 @@
         "description": "Choose lights and switches to control individually. Add composite lamps after saving.",
         "data": {
           "members": "Lights and switches",
+          "default_transition": "Default transition duration",
           "fade_limit": "Maximum fade duration",
           "join_time": "Return fade duration",
           "circadian": "Adjust colors with daylight",
@@ -58,6 +61,7 @@
         },
         "data_description": {
           "members": "Each selection creates a separate Lightflow light. Lightflow hides the originals from automatic dashboards and device or area commands. You can still target them directly.",
+          "default_transition": "Fade time for light commands without a transition. Set to zero for immediate changes. A command can override this, including with zero.",
           "fade_limit": "Lightflow splits longer fades into segments. Reduce this if your lights struggle to interrupt a fade.",
           "join_time": "How long to fade back to the current scene after an override. Set to zero for an immediate return.",
           "circadian": "Warm colors as the sun goes down, including colors you choose manually.",
