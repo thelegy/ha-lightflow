@@ -118,14 +118,21 @@ var e=globalThis,t=e.ShadowRoot&&(e.ShadyCSS===void 0||e.ShadyCSS.nativeShadow)&
       cursor: pointer;
       color: var(--primary-color);
     }
-  `}};customElements.define(`lightflow-editor`,rt);var $={daylight_curve:`Daylight response`,dimming_curve:`Dimming warmth`},it=class extends X{constructor(...e){super(...e),this.draft={name:``,segments:[Z[`Ease in-out`]]},this.dirty=!1,this.busy=!1,this.message=``,this.usage=!1,this.refresh=()=>this.send(`refresh`)}static{this.properties={hass:{attribute:!1}}}connectedCallback(){super.connectedCallback(),window.addEventListener(`focus`,this.refresh)}disconnectedCallback(){window.removeEventListener(`focus`,this.refresh),super.disconnectedCallback()}firstUpdated(){this.send()}select(e,t=!1){if(this.dirty&&!confirm(`Discard unsaved changes?`))return;let n=e?this.library.curves[e]:void 0;this.key=t?void 0:e,this.draft=n?{...n,name:t?n.name.slice(0,59).toWellFormed()+` copy`:n.name}:{name:``,segments:[Z[`Ease in-out`]]},this.dirty=t,this.message=``,this.requestUpdate()}edit(e){this.draft={...this.draft,...e},this.dirty=!0,this.message=``,this.requestUpdate()}async send(e){if(!(this.busy||e===`delete`&&!confirm(`Delete this curve?`))){this.busy=!0,this.requestUpdate();try{if(this.library=await this.hass.callWS({type:`lightflow/curves`,...e===`refresh`?{}:{key:this.key,revision:this.draft.revision},...e===`save`?this.draft:{},delete:e===`delete`}),e===`refresh`){!this.dirty&&this.key&&this.select(this.library.curves[this.key]?this.key:void 0);return}this.dirty=!1,this.select(e===`save`?this.library.key:Object.keys(this.library.curves)[0]),this.message=e===`save`?`Saved`:``}catch(e){this.message=e.message}finally{this.busy=!1,this.requestUpdate()}}}render(){let{curves:e={},bindings:t={}}=this.library??{},n=Object.keys($).filter(e=>this.key&&t[e]===this.key);return R`<header>
-        <ha-menu-button .hass=${this.hass}></ha-menu-button>Lightflow
-        ${[`Curves`,`Hub settings`].map((e,t)=>R`<button
-              class=${this.usage===!!t?`selected`:``}
-              @click=${()=>{this.usage=!!t,this.usage&&this.refresh(),this.requestUpdate()}}
-            >
-              ${e}
-            </button>`)}
+  `}};customElements.define(`lightflow-editor`,rt);var $={daylight_curve:`Daylight response`,dimming_curve:`Dimming warmth`},it=class extends X{constructor(...e){super(...e),this.draft={name:``,segments:[Z[`Ease in-out`]]},this.dirty=!1,this.busy=!1,this.message=``,this.usage=!1,this.refresh=()=>this.send(`refresh`)}static{this.properties={hass:{attribute:!1},narrow:{type:Boolean,reflect:!0}}}reactivateHub(e){this.usage&&(e instanceof KeyboardEvent&&![`Enter`,` `].includes(e.key)||this.refresh())}connectedCallback(){super.connectedCallback(),window.addEventListener(`focus`,this.refresh)}disconnectedCallback(){window.removeEventListener(`focus`,this.refresh),super.disconnectedCallback()}firstUpdated(){this.send()}select(e,t=!1){if(this.dirty&&!confirm(`Discard unsaved changes?`))return;let n=e?this.library.curves[e]:void 0;this.key=t?void 0:e,this.draft=n?{...n,name:t?n.name.slice(0,59).toWellFormed()+` copy`:n.name}:{name:``,segments:[Z[`Ease in-out`]]},this.dirty=t,this.message=``,this.requestUpdate()}edit(e){this.draft={...this.draft,...e},this.dirty=!0,this.message=``,this.requestUpdate()}async send(e){if(!(this.busy||e===`delete`&&!confirm(`Delete this curve?`))){this.busy=!0,this.requestUpdate();try{if(this.library=await this.hass.callWS({type:`lightflow/curves`,...e===`refresh`?{}:{key:this.key,revision:this.draft.revision},...e===`save`?this.draft:{},delete:e===`delete`}),e===`refresh`){!this.dirty&&this.key&&this.select(this.library.curves[this.key]?this.key:void 0);return}this.dirty=!1,this.select(e===`save`?this.library.key:Object.keys(this.library.curves)[0]),this.message=e===`save`?`Saved`:``}catch(e){this.message=e.message}finally{this.busy=!1,this.requestUpdate()}}}render(){let{curves:e={},bindings:t={}}=this.library??{},n=Object.keys($).filter(e=>this.key&&t[e]===this.key);return R`<header>
+        <ha-menu-button .hass=${this.hass}></ha-menu-button>
+        <ha-tab-group
+          .active=${this.usage?`hub`:`curves`}
+          @wa-tab-show=${e=>{this.usage=e.detail.name===`hub`,this.usage&&this.refresh(),this.requestUpdate()}}
+        >
+          <ha-tab-group-tab slot="nav" panel="curves">Curves</ha-tab-group-tab>
+          <ha-tab-group-tab
+            slot="nav"
+            panel="hub"
+            @click=${this.reactivateHub}
+            @keydown=${this.reactivateHub}
+            >Hub settings</ha-tab-group-tab
+          >
+        </ha-tab-group>
       </header>
       ${this.usage?R`<article>
               <h2>Hub settings</h2>
@@ -193,7 +200,6 @@ var e=globalThis,t=e.ShadowRoot&&(e.ShadyCSS===void 0||e.ShadyCSS.nativeShadow)&
       background: var(--primary-background-color);
       color: var(--primary-text-color);
     }
-    header,
     div,
     button {
       display: flex;
@@ -201,14 +207,42 @@ var e=globalThis,t=e.ShadowRoot&&(e.ShadyCSS===void 0||e.ShadyCSS.nativeShadow)&
       gap: 8px;
     }
     header {
+      display: flex;
+      align-items: center;
       box-sizing: border-box;
+      position: sticky;
+      top: 0;
+      z-index: 1;
       height: var(--header-height, 56px);
-      background: var(--card-background-color);
-      font-size: 20px;
-      border-bottom: 1px solid var(--divider-color);
+      padding: 0 12px;
+      background: var(--app-header-background-color);
+      color: var(--app-header-text-color);
+      border-bottom: var(--app-header-border-bottom, none);
     }
-    header button:first-of-type {
-      margin-left: 20px;
+    :host([narrow]) header {
+      padding: 0 4px;
+    }
+    ha-tab-group {
+      --ha-tab-indicator-color: var(
+        --app-header-selection-bar-color,
+        var(--app-header-text-color)
+      );
+      --ha-tab-active-text-color: var(--app-header-text-color);
+      --ha-tab-track-color: transparent;
+      min-width: 0;
+      height: 100%;
+    }
+    ha-tab-group::part(nav) {
+      padding: 0;
+    }
+    ha-tab-group-tab {
+      line-height: var(--ha-line-height-normal, 1.6);
+      height: var(--header-height, 56px);
+    }
+    ha-tab-group-tab::part(base) {
+      padding-inline-start: var(--ha-tab-padding-start, var(--wa-space-l));
+      padding-inline-end: var(--ha-tab-padding-end, var(--wa-space-l));
+      padding-top: calc((var(--header-height, 56px) - 20px) / 2);
     }
     main,
     article {
@@ -314,15 +348,8 @@ var e=globalThis,t=e.ShadowRoot&&(e.ShadyCSS===void 0||e.ShadyCSS.nativeShadow)&
         max-height: 220px;
         overflow: auto;
       }
-      header button:first-of-type {
-        margin-left: auto;
-      }
       button {
         padding: 9px 7px;
-      }
-      header {
-        font-size: 17px;
-        gap: 2px;
       }
     }
   `}};customElements.define(`lightflow-panel`,it);
