@@ -1,12 +1,24 @@
 # Contributing to Lightflow
 
-See the [runtime architecture](ARCHITECTURE.md) for how Lightflow controls a lamp and the [decision records](adr.md) for why it works that way. Keep the [development version](AGENTS.md#versioning) unchanged for ordinary commits.
+See the [runtime architecture](ARCHITECTURE.md) for how Lightflow controls a lamp and the [decision records](adr.md) for why it works that way.
 
 ## Pull requests
 
-Open a pull request against `main` for every change. Give it a semantic title such as `fix: preserve brightness during a color change`. GitHub uses the title as the commit subject when you **Squash and merge**, the only merge method enabled for this repository.
+When opening a pull request, target `main` and give it a semantic title such as `fix: preserve brightness during a color change`. GitHub uses the title as the commit subject when you **Squash and merge**, the only merge method enabled for this repository.
 
-Wait for **Lightflow checks** to pass on the latest revision. Reviewdog shows Ruff lint and formatting errors as annotations on the affected lines. Address review feedback before merging and explain any findings you decline.
+Wait for **Lightflow checks** to pass on the latest revision. Reviewdog shows Ruff lint and formatting errors as annotations on the affected lines. Address review feedback before merging and explain any findings you decline. Passing checks alone do not authorize a merge.
+
+## Versioning
+
+Keep the version in `custom_components/lightflow/manifest.json` at
+`<next-release>-dev` throughout development, for example `0.6.0-dev`.
+Use the Git commit to identify an individual snapshot. Leave the version
+unchanged for ordinary feature, fix, and documentation commits.
+
+Reserve version changes for manually triggered release workflows unless the
+maintainer explicitly requests a change. Publish beta or release candidate
+builds only when requested. After a stable release, set the manifest to the
+next development version, for example `0.7.0-dev` after `0.6.0`.
 
 ## Run the checks
 
