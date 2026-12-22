@@ -12,7 +12,11 @@ const labels: Record<string, string> = {
   dimming_curve: "Dimming warmth",
 };
 class LightflowPanel extends LitElement {
-  static properties = { hass: { attribute: false } };
+  static properties = {
+    hass: { attribute: false },
+    narrow: { type: Boolean, reflect: true },
+  };
+  declare narrow: boolean;
   declare hass: { callWS: (msg: object) => Promise<Library> };
   private library?: Library;
   private key?: string;
@@ -23,6 +27,13 @@ class LightflowPanel extends LitElement {
   private usage = false;
 
   private refresh = () => this.send("refresh");
+
+  private reactivateHub(event: MouseEvent | KeyboardEvent) {
+    if (!this.usage) return;
+    if (event instanceof KeyboardEvent && !["Enter", " "].includes(event.key))
+      return;
+    this.refresh();
+  }
 
   connectedCallback() {
     super.connectedCallback();
@@ -96,20 +107,24 @@ class LightflowPanel extends LitElement {
       (k) => this.key && bindings[k] === this.key,
     );
     return html`<header>
-        <ha-menu-button .hass=${this.hass}></ha-menu-button>Lightflow
-        ${["Curves", "Hub settings"].map(
-          (name, i) =>
-            html`<button
-              class=${this.usage === !!i ? "selected" : ""}
-              @click=${() => {
-                this.usage = !!i;
-                if (this.usage) this.refresh();
-                this.requestUpdate();
-              }}
-            >
-              ${name}
-            </button>`,
-        )}
+        <ha-menu-button .hass=${this.hass}></ha-menu-button>
+        <ha-tab-group
+          .active=${this.usage ? "hub" : "curves"}
+          @wa-tab-show=${(event: CustomEvent<{ name: string }>) => {
+            this.usage = event.detail.name === "hub";
+            if (this.usage) this.refresh();
+            this.requestUpdate();
+          }}
+        >
+          <ha-tab-group-tab slot="nav" panel="curves">Curves</ha-tab-group-tab>
+          <ha-tab-group-tab
+            slot="nav"
+            panel="hub"
+            @click=${this.reactivateHub}
+            @keydown=${this.reactivateHub}
+            >Hub settings</ha-tab-group-tab
+          >
+        </ha-tab-group>
       </header>
       ${
         this.usage
@@ -186,7 +201,6 @@ class LightflowPanel extends LitElement {
       background: var(--primary-background-color);
       color: var(--primary-text-color);
     }
-    header,
     div,
     button {
       display: flex;
@@ -194,14 +208,42 @@ class LightflowPanel extends LitElement {
       gap: 8px;
     }
     header {
+      display: flex;
+      align-items: center;
       box-sizing: border-box;
+      position: sticky;
+      top: 0;
+      z-index: 1;
       height: var(--header-height, 56px);
-      background: var(--card-background-color);
-      font-size: 20px;
-      border-bottom: 1px solid var(--divider-color);
+      padding: 0 12px;
+      background: var(--app-header-background-color);
+      color: var(--app-header-text-color);
+      border-bottom: var(--app-header-border-bottom, none);
     }
-    header button:first-of-type {
-      margin-left: 20px;
+    :host([narrow]) header {
+      padding: 0 4px;
+    }
+    ha-tab-group {
+      --ha-tab-indicator-color: var(
+        --app-header-selection-bar-color,
+        var(--app-header-text-color)
+      );
+      --ha-tab-active-text-color: var(--app-header-text-color);
+      --ha-tab-track-color: transparent;
+      min-width: 0;
+      height: 100%;
+    }
+    ha-tab-group::part(nav) {
+      padding: 0;
+    }
+    ha-tab-group-tab {
+      line-height: var(--ha-line-height-normal, 1.6);
+      height: var(--header-height, 56px);
+    }
+    ha-tab-group-tab::part(base) {
+      padding-inline-start: var(--ha-tab-padding-start, var(--wa-space-l));
+      padding-inline-end: var(--ha-tab-padding-end, var(--wa-space-l));
+      padding-top: calc((var(--header-height, 56px) - 20px) / 2);
     }
     main,
     article {
@@ -307,15 +349,8 @@ class LightflowPanel extends LitElement {
         max-height: 220px;
         overflow: auto;
       }
-      header button:first-of-type {
-        margin-left: auto;
-      }
       button {
         padding: 9px 7px;
-      }
-      header {
-        font-size: 17px;
-        gap: 2px;
       }
     }
   `;
