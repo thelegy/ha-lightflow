@@ -1,0 +1,144 @@
+"""Route real HA composite commands with a simulated Zigbee2MQTT bridge."""
+
+import json
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+from homeassistant import components
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
+
+from custom_components.lightflow import zigbee
+
+TOPIC = "floor/zigbee2mqtt"
+A = "0x0000000000000001"
+B = "0x0000000000000002"
+
+
+@pytest.mark.parametrize("mapped", [False, True])
+async def test_composite_routing(hass, monkeypatch, mapped):
+    registry = er.async_get(hass)
+    mqtt = SimpleNamespace(
+        async_wait_for_mqtt_client=AsyncMock(return_value=not mapped),
+        async_subscribe=AsyncMock(return_value=Mock(return_value=None)),
+        async_subscribe_connection_status=Mock(return_value=Mock(return_value=None)),
+    )
+    monkeypatch.setattr(components, "mqtt", mqtt, raising=False)
+    hass.config.components.add("mqtt")
+
+    def light(name, identifier):
+        entity = registry.async_get_or_create(
+            "light", "mqtt", f"{identifier}_light_{TOPIC}", suggested_object_id=name
+        )
+        hass.states.async_set(
+            entity.entity_id,
+            "off",
+            {"supported_color_modes": ["brightness"], "supported_features": 32},
+        )
+        return entity.entity_id
+
+    members = [light("first", A), light("second", B)]
+    group = light("ceiling", 7)
+    send = AsyncMock()
+    monkeypatch.setattr(zigbee, "async_send", send)
+    flow = hass.config_entries.flow
+    form = await flow.async_init("lightflow", context={"source": "user"})
+    result = await flow.async_configure(
+        form["flow_id"], {"members": members, "take_over_ids": False}
+    )
+    entry = result["result"]
+    await hass.async_block_till_done()
+    sub = hass.config_entries.subentries
+    form = await sub.async_init(
+        (entry.entry_id, "composite"), context={"source": "user"}
+    )
+    await sub.async_configure(
+        form["flow_id"], {"name": "Room", "members": members, "customize": mapped}
+    )
+    if mapped:
+        fid = form["flow_id"]
+        await sub.async_configure(fid, {"member": members[0]})
+        await sub.async_configure(fid, {"maximum": 50})
+        await sub.async_configure(fid, {"member": "save"})
+    await hass.async_block_till_done()
+    _, connection = mqtt.async_subscribe_connection_status.call_args.args
+    if mapped:
+        # Simulate the bridge becoming available after hub startup.
+        mqtt.async_subscribe.assert_not_called()
+        await connection(True)
+    _, topic, receive = mqtt.async_subscribe.call_args.args
+    assert topic == f"{TOPIC}/bridge/groups"
+
+    def publish(*addresses):
+        payload = json.dumps(
+            [
+                {
+                    "id": 7,
+                    "members": [{"ieee_address": a, "endpoint": 1} for a in addresses],
+                }
+            ]
+        )
+        receive(SimpleNamespace(topic=f"{TOPIC}/bridge/groups", payload=payload))
+
+    async def command(level):
+        send.reset_mock()
+        await hass.services.async_call(
+            "light",
+            "turn_on",
+            {"entity_id": "light.room", "brightness": level, "transition": 2},
+            blocking=True,
+        )
+        await hass.async_block_till_done()
+        return sorted(call.args[1] for call in send.call_args_list)
+
+    publish(A, B)
+    assert registry.async_get(group).hidden
+    if mapped:
+        assert await command(180) == members
+        assert sorted(c.args[2] for c in send.call_args_list) == [90, 180]
+        # Both mapped outputs converge on off.
+        assert await command(0) == [group]
+        return
+    assert await command(180) == [group]
+    assert send.call_args.args[2:5] == (180, None, pytest.approx(2, abs=0.001))
+    assert await command(0) == [group]
+
+    # A direct wrapper command must never spill over to its siblings.
+    send.reset_mock()
+    wrapper = hass.states.get("light.room").attributes["entity_id"][0]
+    await hass.services.async_call(
+        "light", "turn_on", {"entity_id": wrapper, "brightness": 50}, blocking=True
+    )
+    assert send.call_count == 1
+    assert send.call_args.args[1] in members
+
+    # A rejected group call retries each individual output.
+    send.side_effect = [HomeAssistantError("offline"), None, None]
+    assert await command(110) == sorted([group, *members])
+    send.side_effect = None
+    assert await command(110) == []
+    await connection(False)
+    assert not registry.async_get(group).hidden
+    assert await command(140) == members
+    publish(A, B)
+    receive(SimpleNamespace(topic=topic, payload="invalid"))
+    assert not registry.async_get(group).hidden
+    publish(A, B, "0x0000000000000003")
+    assert not registry.async_get(group).hidden
+    assert await command(90) == members
+    registry.async_update_entity(group, hidden_by=er.RegistryEntryHider.USER)
+    publish(A, B)
+    publish()
+    assert registry.async_get(group).hidden_by is er.RegistryEntryHider.USER
+    registry.async_update_entity(group, hidden_by=None)
+    publish(A, B)
+    await hass.config_entries.async_remove(entry.entry_id)
+    assert not registry.async_get(group).hidden
+    assert (
+        mqtt.async_subscribe.return_value.call_count == mqtt.async_subscribe.call_count
+    )
+    assert (
+        mqtt.async_subscribe_connection_status.return_value.call_count
+        == mqtt.async_subscribe_connection_status.call_count
+    )

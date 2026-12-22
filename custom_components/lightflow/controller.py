@@ -5,6 +5,7 @@ import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import timedelta
+from functools import partial
 from math import inf, isfinite
 from typing import Any
 
@@ -71,6 +72,7 @@ class Controller:
         publish: Callable[[Frame], None],
     ) -> None:
         self.hass = hass
+        self.send = partial(async_send, hass)
         self.members: list[str] = config[CONF_MEMBERS]
         self.layout = Layout(self.members, config.get(CONF_MAPPINGS, {}))
         self._native_wake = inf
@@ -417,7 +419,7 @@ class Controller:
         ):
             return
         try:
-            await async_send(self.hass, member, level, color, target.duration, context)
+            await self.send(member, level, color, target.duration, context)
         except (HomeAssistantError, TimeoutError) as err:
             self.forget(member)
             if member not in self.faults:
