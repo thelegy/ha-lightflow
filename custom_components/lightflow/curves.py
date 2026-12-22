@@ -4,7 +4,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import probatio
-from homeassistant.components import panel_custom, websocket_api
+from homeassistant.components import frontend, panel_custom, websocket_api
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_send
@@ -70,15 +70,20 @@ async def async_setup_curves(hass: HomeAssistant) -> None:
         return
 
     url = "/lightflow-static/panel.js"
+    icon_url = "/lightflow-static/icon.js"
     await hass.http.async_register_static_paths(
-        [StaticPathConfig(url, str(Path(__file__).with_name("panel.js")), False)]
+        [
+            StaticPathConfig(url, str(Path(__file__).with_name("panel.js")), False),
+            StaticPathConfig(icon_url, str(Path(__file__).with_name("icon.js")), False),
+        ]
     )
+    frontend.add_extra_js_url(hass, icon_url)
     await panel_custom.async_register_panel(
         hass,
         DOMAIN,
         "lightflow-panel",
         sidebar_title="Lightflow",
-        sidebar_icon="mdi:chart-bell-curve",
+        sidebar_icon="lightflow:logo",
         module_url=url,
         require_admin=True,
     )
