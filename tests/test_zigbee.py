@@ -20,7 +20,7 @@ B = "0x0000000000000002"
 async def test_composite_routing(hass, monkeypatch, mapped):
     registry = er.async_get(hass)
     mqtt = SimpleNamespace(
-        async_wait_for_mqtt_client=AsyncMock(return_value=True),
+        async_wait_for_mqtt_client=AsyncMock(return_value=not mapped),
         async_subscribe=AsyncMock(return_value=Mock(return_value=None)),
         async_subscribe_connection_status=Mock(return_value=Mock(return_value=None)),
     )
@@ -62,9 +62,13 @@ async def test_composite_routing(hass, monkeypatch, mapped):
         await sub.async_configure(fid, {"maximum": 50})
         await sub.async_configure(fid, {"member": "save"})
     await hass.async_block_till_done()
+    _, connection = mqtt.async_subscribe_connection_status.call_args.args
+    if mapped:
+        # Simulate the bridge becoming available after hub startup.
+        mqtt.async_subscribe.assert_not_called()
+        await connection(True)
     _, topic, receive = mqtt.async_subscribe.call_args.args
     assert topic == f"{TOPIC}/bridge/groups"
-    _, connection = mqtt.async_subscribe_connection_status.call_args.args
 
     def publish(*addresses):
         payload = json.dumps(
@@ -114,7 +118,7 @@ async def test_composite_routing(hass, monkeypatch, mapped):
     assert await command(110) == sorted([group, *members])
     send.side_effect = None
     assert await command(110) == []
-    connection(False)
+    await connection(False)
     assert not registry.async_get(group).hidden
     assert await command(140) == members
     publish(A, B)

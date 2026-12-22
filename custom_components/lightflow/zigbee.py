@@ -56,8 +56,13 @@ class ZigbeeGroups:
             # MQTT is optional. Its dependencies need not be installed.
             from homeassistant.components import mqtt
 
-            if await mqtt.async_wait_for_mqtt_client(self.hass):
-                for topic in topics:
+            async def connection(connected):
+                if not connected:
+                    self._close()
+                    return
+                # HA restores successful subscriptions on reconnect. Retry only
+                # topics that were missed while the MQTT client was starting.
+                for topic in topics.copy():
                     try:
                         unsubscribe = await mqtt.async_subscribe(
                             self.hass, f"{topic}/bridge/groups", self._received
@@ -68,9 +73,13 @@ class ZigbeeGroups:
                         )
                         continue
                     entry.async_on_unload(unsubscribe)
-                entry.async_on_unload(
-                    mqtt.async_subscribe_connection_status(self.hass, self._connection)
-                )
+                    topics.remove(topic)
+
+            entry.async_on_unload(
+                mqtt.async_subscribe_connection_status(self.hass, connection)
+            )
+            if await mqtt.async_wait_for_mqtt_client(self.hass):
+                await connection(True)
         entry.async_on_unload(
             self.hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, self._changed)
         )
@@ -80,11 +89,6 @@ class ZigbeeGroups:
     def _close(self):
         self.inventory.clear()
         self._sync()
-
-    @callback
-    def _connection(self, connected):
-        if not connected:
-            self._close()
 
     @callback
     def _changed(self, event):
@@ -159,10 +163,14 @@ class ZigbeeGroups:
             self.hidden.remove(uid)
             self._save()
 
-    def _matching_groups(self, remaining, fading, binary, color):
+    def _matching_groups(self, durations, fading, binary, color):
         """Prefer the largest complete group and never send twice to a member."""
+        remaining = set(durations)
         for group, members in self.groups.items():
             if len(members) < 2 or not members <= remaining:
+                continue
+            times = [durations[m] for m in members]
+            if max(times) - min(times) >= 0.001:
                 continue
             state = self.hass.states.get(group)
             if not available(state):
@@ -176,7 +184,7 @@ class ZigbeeGroups:
                 and member_color(state, color) == color
             ):
                 remaining -= members
-                yield group, members
+                yield group, members, min(times)
 
     async def async_send(
         self,
@@ -192,35 +200,29 @@ class ZigbeeGroups:
         # Controllers sample the same manual fade a few microseconds apart.
         fading = can_fade(self.hass, member)
         binary = is_binary(self.hass, member)
-        key = (
-            context.parent_id,
-            level,
-            color,
-            round(duration, 3),
-            fading,
-            binary,
-        )
-        batch = self.pending.setdefault(key, {})
-        batch[member] = None
+        key = (context.parent_id, level, color, fading, binary)
+        batch = self.pending.setdefault(key, ({}, {}))
+        durations, tasks = batch
+        durations[member] = duration
         try:
             await asyncio.sleep(0)
             if self.pending.get(key) is batch:
                 del self.pending[key]
-                for group, members in self._matching_groups(
-                    set(batch), fading, binary, color
+                for group, members, fade in self._matching_groups(
+                    durations, fading, binary, color
                 ):
                     task = self.hass.async_create_task(
-                        async_send(self.hass, group, level, color, duration, context)
+                        async_send(self.hass, group, level, color, fade, context)
                     )
                     for sibling in members:
-                        batch[sibling] = task
-            if task := batch[member]:
+                        tasks[sibling] = task
+            if task := tasks.get(member):
                 try:
                     return await asyncio.shield(task)
                 except (HomeAssistantError, TimeoutError):
                     pass
         finally:
-            batch.pop(member, None)
-            if not batch and self.pending.get(key) is batch:
+            durations.pop(member, None)
+            if not durations and self.pending.get(key) is batch:
                 del self.pending[key]
         await async_send(self.hass, member, level, color, duration, context)
