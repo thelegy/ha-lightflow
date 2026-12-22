@@ -43,7 +43,7 @@ async def test_migrate_weighted_overlap(hass, add_bulb, add_lamp):
         await hass.services.async_call(
             "light",
             "turn_on",
-            {"brightness": level},
+            {"brightness": level, "transition": 0},
             target={"entity_id": "light.study"},
             blocking=True,
         )
@@ -103,7 +103,13 @@ async def test_edit_lamp_with_offline_member(hass, add_bulb, add_lamp):
     await hass.async_block_till_done()
     assert result["reason"] == "reconfigure_successful"
     assert entry.title == "Desk"
-    expected = {**expected, **edited, "dim_to_warm": False, "mappings": mappings}
+    expected = {
+        **expected,
+        **edited,
+        "default_transition": 1,
+        "dim_to_warm": False,
+        "mappings": mappings,
+    }
     assert entry.data == expected
     assert registry.async_get(first.entity_id).hidden
     assert entry.state is ConfigEntryState.LOADED
@@ -376,6 +382,7 @@ async def test_upgrade_keeps_manual_hub(hass, add_lamp):
     hub = entries.async_entry_for_domain_unique_id(DOMAIN, "hub")
     assert hub is result["result"]
     assert hub.data["fade_limit"] == 15
+    assert hub.data["default_transition"] == 1
     assert len(entries.async_entries(DOMAIN)) == 2
 
 

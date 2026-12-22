@@ -20,6 +20,7 @@ from . import async_hide_members
 from .const import (
     COMPOSITE,
     CONF_CIRCADIAN,
+    CONF_DEFAULT_TRANSITION,
     CONF_DIM_TO_WARM,
     CONF_FADE_LIMIT,
     CONF_HIDDEN_MEMBER_IDS,
@@ -29,6 +30,7 @@ from .const import (
     CONF_RAW_NAMES,
     DEFAULT_FADE_LIMIT,
     DEFAULT_JOIN_TIME,
+    DEFAULT_TRANSITION,
     DOMAIN,
     HUB,
     wrapper_id,
@@ -65,6 +67,7 @@ def _schema(values: Mapping[str, Any], *, hub: bool) -> probatio.Schema:
                 ),
             )
         ),
+        field(CONF_DEFAULT_TRANSITION, DEFAULT_TRANSITION): _seconds(0),
         field(CONF_FADE_LIMIT, DEFAULT_FADE_LIMIT): _seconds(0.1),
         field(CONF_JOIN_TIME, DEFAULT_JOIN_TIME): _seconds(0),
         field(CONF_CIRCADIAN, True): selector.BooleanSelector(),

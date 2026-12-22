@@ -101,7 +101,7 @@ async def test_only_fader_wakes_for_pulse_or_follows_scene(
     )
     assert fader.is_on and not dimmer.is_on and not relay.is_on
     await advance_to(2)
-    await command(hass, "light.turn_on", brightness=180)
+    await command(hass, "light.turn_on", brightness=180, transition=0)
     assert dimmer.brightness == 180 and relay.is_on
     dimmer.calls.clear()
     # Neither a daylight update nor an effect should step the dimmer's white.
@@ -165,9 +165,11 @@ async def test_composite_switch_crossing(hass, add_bulb, advance_to):
     flow = hass.config_entries.flow
     members = [dimmer.entity_id, relay.entity_id]
     form = await flow.async_init("lightflow", context={"source": "user"})
-    entry = (await flow.async_configure(form["flow_id"], {"members": members}))[
-        "result"
-    ]
+    entry = (
+        await flow.async_configure(
+            form["flow_id"], {"members": members, "default_transition": 10}
+        )
+    )["result"]
     await hass.async_block_till_done()
     sub = hass.config_entries.subentries
     form = await sub.async_init(
@@ -186,13 +188,13 @@ async def test_composite_switch_crossing(hass, add_bulb, advance_to):
     )
     await sub.async_configure(form["flow_id"], {"name": "Other", "members": members})
     await hass.async_block_till_done()
-    await command(hass, "light.turn_on", brightness=255, transition=10)
+    await command(hass, "light.turn_on", brightness=255)
     await advance_to(5.9)
     assert not relay.is_on
     await advance_to(6.1)
     assert relay.is_on
     await advance_to(10)
-    await command(hass, "light.turn_off", transition=10)
+    await command(hass, "light.turn_off")
     await advance_to(13.9)
     assert relay.is_on
     await advance_to(14.1)
@@ -201,12 +203,16 @@ async def test_composite_switch_crossing(hass, add_bulb, advance_to):
     await command(hass, "light.turn_on", brightness=255, transition=10)
     wrapper = hass.states.get("light.study").attributes["entity_id"][1]
     await hass.services.async_call(
-        "light", "turn_off", target={"entity_id": wrapper}, blocking=True
+        "light",
+        "turn_off",
+        {"transition": 0},
+        target={"entity_id": wrapper},
+        blocking=True,
     )
     await advance_to(27)
     assert not relay.is_on
     await advance_to(30)
-    await command(hass, "light.turn_off")
+    await command(hass, "light.turn_off", transition=0)
     await command(hass, "light.turn_on", brightness=255, transition=10)
     await advance_to(32)
     # From 20% to ~90% in seven seconds, crossing 60% four seconds later.
@@ -217,7 +223,11 @@ async def test_composite_switch_crossing(hass, add_bulb, advance_to):
     assert relay.is_on
     # Another group replaces the fade while its original ramp is still active.
     await hass.services.async_call(
-        "light", "turn_off", target={"entity_id": "light.other"}, blocking=True
+        "light",
+        "turn_off",
+        {"transition": 0},
+        target={"entity_id": "light.other"},
+        blocking=True,
     )
     await hass.async_block_till_done()
     assert not relay.is_on
