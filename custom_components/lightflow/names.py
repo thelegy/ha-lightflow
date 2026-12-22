@@ -7,24 +7,24 @@ from homeassistant.helpers import entity_registry as er
 from .const import CONF_RAW_NAMES
 
 
-def source_name(source: er.RegistryEntry) -> str | None:
+def source_name(source: er.RegistryEntry, key: str) -> str | None:
     """Return the source's own name without a device prefix or our override."""
     if source.device_id:
         if source.original_name_unprefixed is not None:
             return source.original_name_unprefixed or None
         return source.original_name
-    return source.original_name or source.entity_id.split(".", 1)[1].replace("_", " ")
+    return source.original_name or key.split(".", 1)[1].replace("_", " ")
 
 
 @callback
 def async_sync_raw_names(
-    hass: HomeAssistant, entry: ConfigEntry, members: list[str]
+    hass: HomeAssistant, entry: ConfigEntry, members: dict[str, str]
 ) -> dict[str, str | None]:
     """Track our overrides by registry ID, respecting edits and manual resets."""
     registry = er.async_get(hass)
     previous = entry.data.get(CONF_RAW_NAMES, {})
     names = {}
-    for member in members:
+    for key, member in members.items():
         source = registry.async_get(member)
         if source is None:
             continue
@@ -34,7 +34,7 @@ def async_sync_raw_names(
         ):
             names[source.id] = None
             continue
-        base = source_name(source)
+        base = source_name(source, key)
         raw = f"{base} Raw" if base else "Raw"
         if source.name != raw:
             registry.async_update_entity(member, name=raw)

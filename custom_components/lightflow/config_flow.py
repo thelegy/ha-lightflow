@@ -33,6 +33,7 @@ from .const import (
     HUB,
     wrapper_id,
 )
+from .entity_ids import TAKE_OVER, TRANSFERS, physical_ids, plan_transfers
 from .output import available, is_binary
 
 _DIMMER = {"start": 0, "end": 100, "maximum": 100}
@@ -72,7 +73,9 @@ def _schema(values: Mapping[str, Any], *, hub: bool) -> probatio.Schema:
             CONF_DIM_TO_WARM, values.get(CONF_CIRCADIAN, True)
         ): selector.BooleanSelector(),
     }
-    if not hub:
+    if hub:
+        fields[field(TAKE_OVER, True)] = selector.BooleanSelector()
+    else:
         fields[field(CONF_NAME)] = selector.TextSelector()
         fields[field("customize", False)] = selector.BooleanSelector()
     return probatio.Schema(fields)
@@ -256,31 +259,48 @@ class LightflowConfigFlow(MappingSteps, ConfigFlow, domain=DOMAIN):
         if not entry:
             self._abort_if_unique_id_configured()
         errors = {}
+        sources = physical_ids(entry) if entry else {}
+        # Upgraded hubs with existing wrappers must explicitly opt in.
+        values = {
+            TAKE_OVER: not sources,
+            **(entry.data if entry else {}),
+            CONF_MEMBERS: list(sources.values()),
+        }
         if user_input is not None:
             members = user_input[CONF_MEMBERS]
+            reverse = {physical: key for key, physical in sources.items()}
+            keys = [reverse.get(member, member) for member in members]
             if members and (error := self._validate_members(members)):
                 errors[CONF_MEMBERS] = error
             elif entry and (
                 used := [
                     sub.title
                     for sub in entry.subentries.values()
-                    if set(sub.data[CONF_MEMBERS]).difference(members)
+                    if set(sub.data[CONF_MEMBERS]).difference(keys)
                 ]
             ):
                 return self.async_abort(
                     reason="still_used",
                     description_placeholders={"lamps": ", ".join(used)},
                 )
+            elif (
+                transfers := plan_transfers(
+                    self.hass, entry, keys, user_input[TAKE_OVER]
+                )
+            ) is None:
+                errors[TAKE_OVER] = "id_conflict"
             else:
                 if hidden := async_hide_members(self.hass, entry, members):
                     user_input[CONF_HIDDEN_MEMBER_IDS] = hidden
+                user_input[CONF_MEMBERS] = keys
+                user_input[TRANSFERS] = transfers
                 if entry:
                     if CONF_RAW_NAMES in entry.data:
                         user_input[CONF_RAW_NAMES] = entry.data[CONF_RAW_NAMES]
                     return self.async_update_and_abort(entry, data=user_input)
                 return self.async_create_entry(title="Lightflow", data=user_input)
+            values = user_input
 
-        values = user_input or (entry.data if entry else {CONF_MEMBERS: []})
         return self.async_show_form(
             step_id="user", errors=errors, data_schema=_schema(values, hub=True)
         )
@@ -293,7 +313,7 @@ class LightflowConfigFlow(MappingSteps, ConfigFlow, domain=DOMAIN):
             return "duplicate_member"
         for other in self._async_current_entries(include_ignore=False):
             if other is not self._entry and selected.intersection(
-                other.data[CONF_MEMBERS]
+                physical_ids(other).values()
             ):
                 return "member_in_use"
 
@@ -306,7 +326,7 @@ class LightflowConfigFlow(MappingSteps, ConfigFlow, domain=DOMAIN):
                 return "group_member"
             state = self.hass.states.get(entity_id)
             if state is None or not available(state):
-                if self._entry and entity_id in self._entry.data[CONF_MEMBERS]:
+                if self._entry and entity_id in physical_ids(self._entry).values():
                     continue  # Keep a previously validated member while it is offline.
                 return "unavailable_member"
             attrs = state.attributes

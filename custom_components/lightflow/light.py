@@ -44,6 +44,7 @@ from .const import (
 )
 from .controller import Controller, sun_elevation
 from .engine import Frame, Layout, Track
+from .entity_ids import physical_ids
 from .names import source_name
 from .output import available, can_fade, capabilities
 
@@ -65,15 +66,15 @@ async def async_setup_entry(
     registry = er.async_get(hass)
     devices = dr.async_get(hass)
     wrappers = {}
-    for member in entry.data[CONF_MEMBERS]:
-        source = registry.async_get(member)
+    for member, physical in physical_ids(entry).items():
+        source = registry.async_get(physical)
         device = (
             devices.async_get(source.device_id) if source and source.device_id else None
         )
         if device and (device.name_by_user or device.name):
             name = None
         elif source:
-            name = source_name(source)
+            name = source_name(source, member)
             if source.name and source.name != entry.data.get(CONF_RAW_NAMES, {}).get(
                 source.id
             ):
@@ -85,10 +86,14 @@ async def async_setup_entry(
             hass,
             wrapper_id(entry.entry_id, member),
             name,
-            {**entry.data, CONF_MEMBERS: [member]},
+            {**entry.data, CONF_MEMBERS: [physical]},
         )
         wrappers[member].device_entry = device
-        wrappers[member].entity_id = f"light.{member.split('.', 1)[1]}_lightflow"
+        wrappers[member].entity_id = (
+            member
+            if member != physical
+            else f"light.{member.split('.', 1)[1]}_lightflow"
+        )
     active = {w.unique_id for w in wrappers.values()}
     for entity in er.async_entries_for_config_entry(registry, entry.entry_id):
         if not entity.config_subentry_id and entity.unique_id not in active:

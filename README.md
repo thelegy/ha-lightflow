@@ -21,17 +21,25 @@ Use **Reconfigure** on a composite to edit its name, members or brightness setti
 
 **Switching from a manual installation?** Keep your lamp entries. Marketplace replaces `custom_components/lightflow` when you install, so save any local edits first. Restart Home Assistant after switching and use Marketplace for future updates.
 
+### Entity IDs
+
+**Give wrappers the original light entity IDs** is on by default for new and empty hubs. If your hub already has wrappers when you upgrade, the setting starts off. Open **Reconfigure** on the hub to change it for all registered lights. Switches and lights without registry entries keep their IDs.
+
+With the setting on, `light.desk` controls the wrapper and `light.desk_raw` controls the physical bulb. With it off, `light.desk` controls the bulb and a new wrapper gets `light.desk_lightflow`. Lightflow checks for occupied Raw IDs before saving.
+
+Review dashboards and automations when switching. Commands sent to the original ID now go through Lightflow. Update references to previous wrapper IDs and use the Raw ID for commands that should bypass Lightflow. Turning the setting off, deselecting a light or deleting the hub restores the physical light’s original ID if it is still available.
+
 ### Physical light and switch visibility
 
 Individual Lightflow lights appear on the same Home Assistant device as their source and inherit the device’s area unless you set their own. Assign an area manually for sources without a device, composite lamps and older standalone lamps.
 
-The wrapper takes the device name, including any later device renames. For example, **Büro Accent 1** controls the light through Lightflow and **Büro Accent 1 Raw** controls it directly. Lightflow leaves custom entity names and existing entity IDs alone. Removing a wrapper clears the Raw label if you haven’t changed it.
+The wrapper takes the device name, including any later device renames. For example, **Büro Accent 1** controls the light through Lightflow and **Büro Accent 1 Raw** controls it directly. Lightflow preserves custom entity names. Removing a wrapper clears the Raw label if you haven’t changed it.
 
 Lightflow automatically hides registered physical lights and switches, including on upgrade if you previously turned hiding off. Home Assistant skips [hidden entities](https://www.home-assistant.io/docs/configuration/customizing-entities/#hidden-entities) on automatic dashboards and in device, area and label commands. A device-targeted `light.turn_on` sends the color through Lightflow once. For wrapped switches, change device-targeted `switch.turn_on` and `switch.turn_off` actions to the corresponding light actions or target the original switch by entity ID.
 
 If a composite shares an area with its wrappers, an area command can reach the same bulb twice at different brightness levels. Target the composite by entity ID to use its calibration.
 
-Direct source entity IDs still work and bypass Lightflow. Existing voice assistant exposure stays unchanged. You can turn on **Visible** in the original entity’s settings, but then a device or area command may reach the same bulb twice. Removing a member or deleting the entry restores only the entities Lightflow hid.
+Existing voice assistant exposure stays unchanged. You can turn on **Visible** in the original entity’s settings, but then a device or area command may reach the same bulb twice. Removing a member or deleting the entry restores only the entities Lightflow hid.
 
 ### Brightness per light or switch
 
