@@ -21,6 +21,7 @@ from .const import (
     DOMAIN,
     HUB,
 )
+from .curves import async_setup_curves
 from .entity_ids import TRANSFERS, physical_ids, sync_transfers
 from .names import async_sync_raw_names
 from .services import async_setup_services
@@ -30,6 +31,7 @@ PLATFORMS = [Platform.LIGHT]
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Register actions once for all lamps."""
+    await async_setup_curves(hass)
     async_setup_services(hass)
     return True
 

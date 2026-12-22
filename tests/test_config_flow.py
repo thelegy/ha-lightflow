@@ -622,3 +622,46 @@ async def test_takeover_skips_switches_and_unregistered_lights(hass):
     assert registry.async_get("light.relay") is None
     assert registry.async_get("light.plug_lightflow").platform == DOMAIN
     assert registry.async_get("light.relay_lightflow").platform == DOMAIN
+
+
+async def test_hub_curves_adjust_color_only(hass, add_bulb):
+    from homeassistant.components.light import ColorMode
+    from homeassistant.helpers.dispatcher import async_dispatcher_send
+
+    from custom_components.lightflow.curves import CURVES
+
+    bulb = await add_bulb("light.desk", modes={ColorMode.COLOR_TEMP})
+    flow = hass.config_entries.flow
+    form = await flow.async_init(DOMAIN, context={"source": "user"})
+    hub = (await flow.async_configure(form["flow_id"], {}))["result"]
+    await hass.async_block_till_done()
+    # x=t, y=t³. Missing sun yields 0.5 before applying the daylight curve.
+    curve = {"name": "Evening", "segments": [[1 / 3, 0, 2 / 3, 0, 1, 1]]}
+    hass.data[CURVES]["evening"] = curve
+    form = await flow.async_init(
+        DOMAIN, context={"source": SOURCE_RECONFIGURE, "entry_id": hub.entry_id}
+    )
+    await flow.async_configure(
+        form["flow_id"],
+        {
+            "members": [bulb.entity_id],
+            "take_over_ids": False,
+            "daylight_curve": "evening",
+            "dimming_curve": "evening",
+        },
+    )
+    await hass.async_block_till_done()
+    await hass.services.async_call(
+        "light",
+        "turn_on",
+        {"brightness": 204, "color_temp_kelvin": 5000, "transition": 0},
+        target={"entity_id": "light.desk_lightflow"},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+    assert bulb.brightness == 204
+    assert bulb.color_temp_kelvin == round(2000 + (700 + 2300 * 0.5**3) * 0.8**3)
+    curve["segments"] = [[0, 0, 1, 1, 1, 1]]
+    async_dispatcher_send(hass, CURVES, "evening")
+    await hass.async_block_till_done()
+    assert bulb.color_temp_kelvin == 3480

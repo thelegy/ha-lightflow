@@ -51,3 +51,7 @@ Use this script to try the latest commit on `main` with an existing [Marketplace
 3. Save and run the script as an administrator when a restart is convenient. If the entity is unavailable or installation fails, the script stops before the restart.
 
 Run the script again to pick up later commits. If Marketplace cannot report the installed version before or after installation, the script skips the restart.
+
+## Build the Lightflow panel
+
+Use Node.js 24 and run `npm ci` followed by `npm run build` in `frontend/`. The build type-checks the Lit components and writes the bundled module to `custom_components/lightflow/panel.js`. Commit it with frontend changes so manual and Marketplace installations work without Node.js.

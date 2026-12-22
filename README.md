@@ -75,6 +75,19 @@ With daylight enabled, a steady lamp fades toward the predicted color for the ne
 
 Both settings are on for new lamps. When upgrading from 0.1.x, both inherit your previous daylight setting. Change them independently under **Reconfigure**. Disabling both sends explicit colors unchanged within each bulb's capabilities. Without a selected color the lamp can retain its existing white.
 
+### Named response curves
+
+As an administrator, open **Lightflow → Curves** in the sidebar. Name a curve, pick a preset and drag the two handles or enter coordinates from 0 to 1. **Split** adds an editable point without changing the shape. **Join next** removes a point and reshapes the two segments into one. Save up to 16 segments per curve.
+
+After saving your first curve, open **Hub settings → Open integration** and choose **Reconfigure** on the hub. Choose a curve for either or both adjustments and enable the corresponding switch.
+
+- **Daylight response** maps sun elevation from −6° to +30° across the horizontal axis. A lower output makes the light warmer at that elevation.
+- **Dimming warmth** maps brightness from off to full. A lower output adds more warmth without changing brightness.
+
+**Linear** keeps the original response. Editing a shared curve updates all its uses. Renaming it keeps its assignments. Switch the hub to another curve before deleting one it uses.
+
+[Curve editor](docs/curves.png) · [Hub configuration](docs/hub.png)
+
 ## Control the lamp
 
 Use the new `light` entity for power, brightness, color and transitions. Select **breathe** for a minute-long loop from 20% to 80% and back, or **spectrum** to add cycling hues. Selecting the **off** effect stops the loop at the current brightness. Switching the lamp off keeps it dark until you turn it back on, even if motion fires.
