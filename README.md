@@ -41,6 +41,14 @@ If a composite shares an area with its wrappers, an area command can reach the s
 
 Existing voice assistant exposure stays unchanged. You can turn on **Visible** in the original entity’s settings, but then a device or area command may reach the same bulb twice. Removing a member or deleting the entry restores only the entities Lightflow hid.
 
+### Zigbee2MQTT groups
+
+Create a group in Zigbee2MQTT and leave its discovered Home Assistant light enabled. Add the individual bulbs to the Lightflow hub. When every group member is managed by the hub, Lightflow hides the group light and uses it for matching commands. You can still call the group by entity ID.
+
+For example, a composite with three grouped ceiling bulbs and a desk lamp can send one command to the ceiling group and one to the desk lamp. If one ceiling bulb needs a different brightness, color or transition, Lightflow controls the bulbs individually. The same applies when only some bulbs are targeted or the group is unavailable.
+
+Discovery uses the retained `<base_topic>/bridge/groups` message and standard Zigbee2MQTT light discovery IDs. Endpoint-specific light IDs and legacy standalone Lightflow entries aren’t supported for grouping. Animation timers still run per bulb.
+
 ### Brightness per light or switch
 
 New dimmers follow the lamp **1:1**. At 40% brightness every dimmer gets 40%, regardless of selection order. Switches and on/off lights turn on at any positive brightness by default.

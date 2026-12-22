@@ -1,0 +1,226 @@
+"""Use Zigbee2MQTT group lights for matching hub outputs."""
+
+import asyncio
+import json
+import logging
+import re
+
+from homeassistant.const import EntityCapabilityAttribute
+from homeassistant.core import Context, HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.singleton import singleton
+from homeassistant.helpers.storage import Store
+
+from .engine import Color
+from .output import async_send, available, can_fade, is_binary, member_color
+
+# Zigbee2MQTT discovery IDs are independent of friendly names and HA renames.
+_LOGGER = logging.getLogger(__name__)
+_LIGHT = re.compile(r"(0x[0-9a-f]{16})_light_([^+#\x00]+)")
+_STORAGE = "lightflow.zigbee_groups"
+
+
+@singleton(_STORAGE)
+def _store(hass):
+    """Share pending visibility writes across hub reloads."""
+    return Store(hass, 1, _STORAGE)
+
+
+class ZigbeeGroups:
+    """Track complete groups and share a service call across their controllers."""
+
+    def __init__(self, hass: HomeAssistant, members: set[str]):
+        self.hass = hass
+        self.registry = er.async_get(hass)
+        self.members = members
+        self.inventory = {}
+        self.groups = {}
+        self.pending = {}
+        self.store = _store(hass)
+
+    async def async_setup(self, entry):
+        self.hidden = set(await self.store.async_load() or ())
+        entry.async_on_unload(self._close)
+        topics = set()
+        for member in self.members:
+            source = self.registry.async_get(member)
+            if (
+                source
+                and source.platform == "mqtt"
+                and source.domain == "light"
+                and (match := _LIGHT.fullmatch(source.unique_id))
+            ):
+                topics.add(match[2])
+        if topics and "mqtt" in self.hass.config.components:
+            # MQTT is optional. Its dependencies need not be installed.
+            from homeassistant.components import mqtt
+
+            if await mqtt.async_wait_for_mqtt_client(self.hass):
+                for topic in topics:
+                    try:
+                        unsubscribe = await mqtt.async_subscribe(
+                            self.hass, f"{topic}/bridge/groups", self._received
+                        )
+                    except HomeAssistantError as err:
+                        _LOGGER.warning(
+                            "Unable to subscribe to %s groups: %s", topic, err
+                        )
+                        continue
+                    entry.async_on_unload(unsubscribe)
+                entry.async_on_unload(
+                    mqtt.async_subscribe_connection_status(self.hass, self._connection)
+                )
+        entry.async_on_unload(
+            self.hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, self._changed)
+        )
+        self._sync()
+
+    @callback
+    def _close(self):
+        self.inventory.clear()
+        self._sync()
+
+    @callback
+    def _connection(self, connected):
+        if not connected:
+            self._close()
+
+    @callback
+    def _changed(self, event):
+        data = event.data
+        if data["entity_id"].startswith("light.") and (
+            data["action"] != "update"
+            or {"entity_id", "unique_id", "disabled_by"} & data["changes"].keys()
+        ):
+            self._sync()
+
+    @callback
+    def _received(self, message):
+        topic = message.topic.removesuffix("/bridge/groups")
+        groups = {}
+        try:
+            records = json.loads(message.payload)
+            if not isinstance(records, list):
+                raise TypeError
+            for record in records:
+                number = record["id"]
+                if type(number) is not int or number <= 0 or number in groups:
+                    raise ValueError
+                addresses = [m["ieee_address"] for m in record["members"]]
+                if not all(
+                    isinstance(a, str) and re.fullmatch(r"0x[0-9a-f]{16}", a)
+                    for a in addresses
+                ):
+                    raise ValueError
+                groups[number] = addresses
+        except (ValueError, KeyError, TypeError):
+            groups.clear()
+        self.inventory[topic] = groups
+        self._sync()
+
+    def _sync(self):
+        routes = {}
+        owned = set()
+        lookup = self.registry.async_get_entity_id
+        for topic, groups in self.inventory.items():
+            for number, addresses in groups.items():
+                group = lookup("light", "mqtt", f"{number}_light_{topic}")
+                if not group or group in self.members or not addresses:
+                    continue
+                members = frozenset(
+                    lookup("light", "mqtt", f"{address}_light_{topic}")
+                    for address in addresses
+                )
+                if len(members) != len(addresses) or not members <= self.members:
+                    continue
+                entity = self.registry.async_get(group)
+                if entity.disabled:
+                    continue
+                routes[group] = members
+                owned.add(entity.id)
+                if entity.id not in self.hidden and entity.hidden_by is None:
+                    self.registry.async_update_entity(
+                        group, hidden_by=er.RegistryEntryHider.INTEGRATION
+                    )
+                    self.hidden.add(entity.id)
+                    self._save()
+        self.groups = dict(sorted(routes.items(), key=lambda item: -len(item[1])))
+        self._restore(owned)
+
+    def _save(self):
+        self.store.async_delay_save(lambda: sorted(self.hidden), 1)
+
+    def _restore(self, owned):
+        for uid in self.hidden - owned:
+            entity = self.registry.async_get(uid)
+            if entity and entity.hidden_by is er.RegistryEntryHider.INTEGRATION:
+                self.registry.async_update_entity(entity.entity_id, hidden_by=None)
+            self.hidden.remove(uid)
+            self._save()
+
+    def _matching_groups(self, remaining, fading, binary, color):
+        """Prefer the largest complete group and never send twice to a member."""
+        for group, members in self.groups.items():
+            if len(members) < 2 or not members <= remaining:
+                continue
+            state = self.hass.states.get(group)
+            if not available(state):
+                continue
+            reported = state.attributes.get(EntityCapabilityAttribute.GROUP_ENTITIES)
+            if reported is not None and set(reported) != members:
+                continue
+            if (
+                can_fade(self.hass, group) == fading
+                and is_binary(self.hass, group) == binary
+                and member_color(state, color) == color
+            ):
+                remaining -= members
+                yield group, members
+
+    async def async_send(
+        self,
+        member: str,
+        level: int,
+        color: Color | None,
+        duration: float,
+        context: Context,
+    ):
+        """Collect sibling writes for one event loop turn, never wait on a lock."""
+        if not context.parent_id or not self.groups:
+            return await async_send(self.hass, member, level, color, duration, context)
+        # Controllers sample the same manual fade a few microseconds apart.
+        fading = can_fade(self.hass, member)
+        binary = is_binary(self.hass, member)
+        key = (
+            context.parent_id,
+            level,
+            color,
+            round(duration, 3),
+            fading,
+            binary,
+        )
+        batch = self.pending.setdefault(key, {})
+        batch[member] = None
+        try:
+            await asyncio.sleep(0)
+            if self.pending.get(key) is batch:
+                del self.pending[key]
+                for group, members in self._matching_groups(
+                    set(batch), fading, binary, color
+                ):
+                    task = self.hass.async_create_task(
+                        async_send(self.hass, group, level, color, duration, context)
+                    )
+                    for sibling in members:
+                        batch[sibling] = task
+            if task := batch[member]:
+                try:
+                    return await asyncio.shield(task)
+                except (HomeAssistantError, TimeoutError):
+                    pass
+        finally:
+            batch.pop(member, None)
+            if not batch and self.pending.get(key) is batch:
+                del self.pending[key]
+        await async_send(self.hass, member, level, color, duration, context)

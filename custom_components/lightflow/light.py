@@ -49,6 +49,7 @@ from .engine import Frame, Layout, Track
 from .entity_ids import physical_ids
 from .names import source_name
 from .output import available, can_fade, capabilities
+from .zigbee import ZigbeeGroups
 
 PARALLEL_UPDATES = 0
 
@@ -68,6 +69,8 @@ async def async_setup_entry(
     registry = er.async_get(hass)
     devices = dr.async_get(hass)
     wrappers = {}
+    groups = ZigbeeGroups(hass, set(physical_ids(entry).values()))
+    await groups.async_setup(entry)
     for member, physical in physical_ids(entry).items():
         source = registry.async_get(physical)
         device = (
@@ -90,6 +93,7 @@ async def async_setup_entry(
             name,
             {**entry.data, CONF_MEMBERS: [physical]},
         )
+        wrappers[member].controller.send = groups.async_send
         wrappers[member].device_entry = device
         wrappers[member].entity_id = (
             member
