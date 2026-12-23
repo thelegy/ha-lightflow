@@ -1,6 +1,8 @@
 """Shared configuration keys and effect names."""
 
 DOMAIN = "lightflow"
+MANAGE_GROUPS = "manage_zigbee_groups"
+OPTIMIZE_GROUPS = "optimize_zigbee_groups"
 CONF_MEMBERS = "members"
 CONF_HIDE_MEMBERS = "hide_members"
 CONF_HIDDEN_MEMBER_IDS = "hidden_member_ids"

@@ -1,5 +1,6 @@
 """Lightflow virtual lamps."""
 
+import asyncio
 from itertools import accumulate, pairwise
 from math import sumprod
 from typing import Any
@@ -24,6 +25,7 @@ from .const import (
 )
 from .curves import CURVES, async_setup_curves, library
 from .entity_ids import TRANSFERS, physical_ids, sync_transfers
+from .managed import managers
 from .names import async_sync_raw_names
 from .services import async_setup_services
 
@@ -129,6 +131,9 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     async_sync_raw_names(hass, entry, {})
     async_hide_members(hass, entry, [])
     await sync_transfers(hass, entry, remove=True)
+    if entry.unique_id == HUB and "mqtt" in hass.config.components:
+        bridges = await managers(hass, entry, {}, lambda: None, remove=True)
+        await asyncio.gather(*(manager.cleanup() for manager in bridges.values()))
 
 
 async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -198,11 +203,15 @@ def _hub_listener(entry):
     def settings(data):
         return {k: v for k, v in data.items() if k != "advanced"}
 
+    def composites(entry):
+        # Home Assistant updates subentry objects in place, replacing their data.
+        return {key: (sub.title, sub.data) for key, sub in entry.subentries.items()}
+
     initial = settings(entry.data)
-    subentries = entry.subentries
+    subentries = composites(entry)
 
     async def updated(hass, entry):
-        if entry.subentries != subentries or settings(entry.data) != initial:
+        if composites(entry) != subentries or settings(entry.data) != initial:
             await hass.config_entries.async_reload(entry.entry_id)
             return
         previous = hass.data[CURVES]

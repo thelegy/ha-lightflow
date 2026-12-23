@@ -66,6 +66,7 @@
           "dim_to_warm": "Warm colors when dimming",
           "daylight_curve": "Daylight response curve",
           "dimming_curve": "Dimming warmth curve",
+          "manage_zigbee_groups": "Manage Zigbee2MQTT groups",
           "take_over_ids": "Give wrappers the original light entity IDs"
         },
         "data_description": {
@@ -75,6 +76,7 @@
           "join_time": "How long to fade back to the current scene after an override. Set to zero for an immediate return.",
           "circadian": "Warm colors as the sun goes down, including colors you choose manually.",
           "dim_to_warm": "Dimming warms whites more than pastels. Fully saturated colors keep their hue.",
+          "manage_zigbee_groups": "Let Lightflow create, update and remove dedicated groups for composite lamps. This can reduce Zigbee traffic. You can opt out for individual lamps.",
           "take_over_ids": "Move registered lights to IDs ending in _raw. Existing light IDs will control the wrappers. Update references to previous wrapper IDs. Switch IDs stay unchanged."
         }
       }
@@ -113,7 +115,11 @@
           "data": {
             "name": "Lamp name",
             "members": "Wrapped lights",
+            "optimize_zigbee_groups": "Optimize with Zigbee groups",
             "customize": "Customize brightness per member"
+          },
+          "data_description": {
+            "optimize_zigbee_groups": "Create dedicated groups for compatible lights on each Zigbee2MQTT network. Lightflow can still reuse existing groups when this is off."
           }
         },
         "mapping": {

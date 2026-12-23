@@ -13,18 +13,30 @@ from homeassistant.helpers.singleton import singleton
 from homeassistant.helpers.storage import Store
 
 from .engine import Color
+from .entity_ids import physical_ids
+from .managed import managers
 from .output import async_send, available, can_fade, is_binary, member_color
 
 # Zigbee2MQTT discovery IDs are independent of friendly names and HA renames.
 _LOGGER = logging.getLogger(__name__)
-_LIGHT = re.compile(r"(0x[0-9a-f]{16})_light_([^+#\x00]+)")
+_LIGHT = re.compile(r"(0x[0-9a-f]{16}|[1-9][0-9]*)_light_([^+#\x00]+)")
 _STORAGE = "lightflow.zigbee_groups"
 
 
 @singleton(_STORAGE)
 def _store(hass):
-    """Share pending visibility writes across hub reloads."""
+    """Share delayed visibility saves across hub reloads."""
     return Store(hass, 1, _STORAGE)
+
+
+def is_zigbee_group(entity):
+    """Recognize a group even before the retained bridge inventory arrives."""
+    return bool(
+        entity
+        and entity.platform == "mqtt"
+        and (match := _LIGHT.fullmatch(entity.unique_id))
+        and match[1].isdigit()
+    )
 
 
 class ZigbeeGroups:
@@ -37,21 +49,28 @@ class ZigbeeGroups:
         self.inventory = {}
         self.groups = {}
         self.pending = {}
+        self.hidden = set()
         self.store = _store(hass)
 
     async def async_setup(self, entry):
+        # Older releases hid every usable group, including user-created ones.
         self.hidden = set(await self.store.async_load() or ())
+        self._restore()
+        entry.async_on_unload(self._restore)
         entry.async_on_unload(self._close)
-        topics = set()
-        for member in self.members:
+        sources = {}
+        for key, member in physical_ids(entry).items():
             source = self.registry.async_get(member)
             if (
                 source
                 and source.platform == "mqtt"
                 and source.domain == "light"
                 and (match := _LIGHT.fullmatch(source.unique_id))
+                and not match[1].isdigit()
             ):
-                topics.add(match[2])
+                sources.setdefault(match[2], {})[key] = match[1]
+        self.managed = await managers(self.hass, entry, sources, self._sync)
+        topics = set(sources) | set(self.managed)
         if topics and "mqtt" in self.hass.config.components:
             # MQTT is optional. Its dependencies need not be installed.
             from homeassistant.components import mqtt
@@ -64,15 +83,21 @@ class ZigbeeGroups:
                 # topics that were missed while the MQTT client was starting.
                 for topic in topics.copy():
                     try:
-                        unsubscribe = await mqtt.async_subscribe(
-                            self.hass, f"{topic}/bridge/groups", self._received
-                        )
+                        if manager := self.managed.get(topic):
+                            subscriptions = await manager.subscribe(self._received)
+                        else:
+                            subscriptions = [
+                                await mqtt.async_subscribe(
+                                    self.hass, f"{topic}/bridge/groups", self._received
+                                )
+                            ]
                     except HomeAssistantError as err:
                         _LOGGER.warning(
                             "Unable to subscribe to %s groups: %s", topic, err
                         )
                         continue
-                    entry.async_on_unload(unsubscribe)
+                    for unsubscribe in subscriptions:
+                        entry.async_on_unload(unsubscribe)
                     topics.remove(topic)
 
             entry.async_on_unload(
@@ -86,7 +111,19 @@ class ZigbeeGroups:
         self._sync()
 
     @callback
+    def _restore(self):
+        for uid in self.hidden:
+            entity = self.registry.async_get(uid)
+            if entity and entity.hidden_by is er.RegistryEntryHider.INTEGRATION:
+                self.registry.async_update_entity(entity.entity_id, hidden_by=None)
+        if self.hidden:
+            self.hidden.clear()
+            self.store.async_delay_save(lambda: sorted(self.hidden), 1)
+
+    @callback
     def _close(self):
+        for manager in self.managed.values():
+            manager.reset()
         self.inventory.clear()
         self._sync()
 
@@ -98,6 +135,8 @@ class ZigbeeGroups:
             or {"entity_id", "unique_id", "disabled_by"} & data["changes"].keys()
         ):
             self._sync()
+            for manager in self.managed.values():
+                manager.reconcile()
 
     @callback
     def _received(self, message):
@@ -121,11 +160,13 @@ class ZigbeeGroups:
         except (ValueError, KeyError, TypeError):
             groups.clear()
         self.inventory[topic] = groups
-        self._sync()
+        if manager := self.managed.get(topic):
+            manager.receive(message)
+        else:
+            self._sync()
 
     def _sync(self):
         routes = {}
-        owned = set()
         lookup = self.registry.async_get_entity_id
         for topic, groups in self.inventory.items():
             for number, addresses in groups.items():
@@ -141,27 +182,22 @@ class ZigbeeGroups:
                 entity = self.registry.async_get(group)
                 if entity.disabled:
                     continue
+                if manager := self.managed.get(topic):
+                    if not manager.compatible(number):
+                        continue
+                    if record := manager.owned(number):
+                        if not entity.hidden:
+                            self.registry.async_update_entity(
+                                group, hidden_by=er.RegistryEntryHider.INTEGRATION
+                            )
+                            self.hidden.add(entity.id)
+                            self.store.async_delay_save(lambda: sorted(self.hidden), 1)
+                        if record["members"] != record["target"]:
+                            continue
+                    elif any(r["id"] == number for r in manager.records.values()):
+                        continue
                 routes[group] = members
-                owned.add(entity.id)
-                if entity.id not in self.hidden and entity.hidden_by is None:
-                    self.registry.async_update_entity(
-                        group, hidden_by=er.RegistryEntryHider.INTEGRATION
-                    )
-                    self.hidden.add(entity.id)
-                    self._save()
         self.groups = dict(sorted(routes.items(), key=lambda item: -len(item[1])))
-        self._restore(owned)
-
-    def _save(self):
-        self.store.async_delay_save(lambda: sorted(self.hidden), 1)
-
-    def _restore(self, owned):
-        for uid in self.hidden - owned:
-            entity = self.registry.async_get(uid)
-            if entity and entity.hidden_by is er.RegistryEntryHider.INTEGRATION:
-                self.registry.async_update_entity(entity.entity_id, hidden_by=None)
-            self.hidden.remove(uid)
-            self._save()
 
     def _matching_groups(self, durations, fading, binary, color):
         """Prefer the largest complete group and never send twice to a member."""
