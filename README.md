@@ -43,11 +43,19 @@ Existing voice assistant exposure stays unchanged. You can turn on **Visible** i
 
 ### Zigbee2MQTT groups
 
-Create a group in Zigbee2MQTT and leave its discovered Home Assistant light enabled. Add the individual bulbs to the Lightflow hub. When every group member is managed by the hub, Lightflow hides the group light and uses it for matching commands. You can still call the group by entity ID.
+Add individual bulbs to the hub and create composite lamps in Lightflow. Lightflow can reuse a matching Zigbee2MQTT group for commands without wrapping or hiding the existing group. A remote bound to that group can still operate it. Editing the Zigbee group does not change your composite lamp.
 
-For example, a composite with three grouped ceiling bulbs and a desk lamp can send one command to the ceiling group and one to the desk lamp. If one ceiling bulb needs a different brightness, color or transition, Lightflow controls the bulbs individually. The same applies when only some bulbs are targeted or the group is unavailable.
+**Manage Zigbee2MQTT groups** is off by default. Turn it on in the hub to let Lightflow create, update and remove dedicated groups. **Optimize with Zigbee groups** then appears on each composite and defaults to on, including for existing composites. Turn it off to opt that lamp out of group creation. Identical sets of bulbs can share one group. Removing the last use of a dedicated group schedules its removal.
 
-Discovery uses the retained `<base_topic>/bridge/groups` message and standard Zigbee2MQTT light discovery IDs. Endpoint-specific light IDs and legacy standalone Lightflow entries aren’t supported for grouping. Animation timers still run per bulb.
+**Edit managed groups in Lightflow.** Lightflow names groups after their composite, for example `Lightflow: Lounge` or `Lightflow: Lounge (Hue)`. A number distinguishes duplicate names. A shared group keeps its original composite’s name until that composite stops using it. While a composite needs a group, Lightflow restores its membership and Hue control setting after manual edits. Removing the ownership marker stops automatic repairs. Lightflow can undo a rename when the group ID and ownership marker in the description still match. If you delete a group, Lightflow can create a replacement with the same display name and a new ID. To stop this, turn off **Optimize with Zigbee groups** on each composite using that group.
+
+Lightflow separates bulbs by Zigbee2MQTT base topic, dimming support and native Hue control. Each set needs at least two compatible bulbs. Native Hue groups require bulbs with `hue_native_control` enabled and the Philips native cluster on their light endpoint. Multiple Zigbee2MQTT instances can share Home Assistant’s MQTT connection with separate base topics.
+
+For example, three ceiling bulbs can receive one group command while a Wi-Fi desk lamp receives its own command. If the bulbs need different brightness, color or transition settings, or the group is unavailable, Lightflow can send individual commands instead.
+
+Leave MQTT discovery and group light entities enabled. Lightflow hides its dedicated group lights in Home Assistant. Each group consumes a group slot on each member. Manage remote bindings and scenes in separate groups. Lightflow skips repairs if ownership is uncertain or the group has a reported remote binding or scene. Check the Home Assistant logs if group setup fails. Keep the bridge online when removing the hub, since offline or conflicting groups can require manual cleanup.
+
+Discovery uses the retained `bridge/groups` inventory and standard Zigbee2MQTT light discovery IDs. Management also needs `bridge/state`, `bridge/info`, `bridge/devices`, group responses and permission to publish group requests. Endpoint-specific light IDs and legacy standalone Lightflow entries aren’t supported for grouping. Animation timers still run per bulb.
 
 ### Brightness per light or switch
 

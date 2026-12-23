@@ -34,11 +34,14 @@ from .const import (
     DEFAULT_TRANSITION,
     DOMAIN,
     HUB,
+    MANAGE_GROUPS,
+    OPTIMIZE_GROUPS,
     wrapper_id,
 )
 from .curves import FIELDS, LINEAR, advanced, library, validate_yaml
 from .entity_ids import TAKE_OVER, TRANSFERS, physical_ids, plan_transfers
 from .output import available, is_binary
+from .zigbee import is_zigbee_group
 
 _DIMMER = {"start": 0, "end": 100, "maximum": 100}
 _BINARY = {"threshold": 0}
@@ -92,6 +95,7 @@ def _schema(values: Mapping[str, Any], *, hub: bool, curves=None) -> probatio.Sc
                     )
                 )
         fields[field(TAKE_OVER, True)] = selector.BooleanSelector()
+        fields[field(MANAGE_GROUPS, False)] = selector.BooleanSelector()
         default = values.get("advanced", advanced({}))
         fields[probatio.Required("advanced", default=default)] = section(
             probatio.Schema(
@@ -364,7 +368,9 @@ class LightflowConfigFlow(MappingSteps, ConfigFlow, domain=DOMAIN):
             if entity_id.partition(".")[0] not in (Platform.LIGHT, Platform.SWITCH):
                 return "unsupported_member"
             registered = registry.async_get(entity_id)
-            if registered and registered.platform in (DOMAIN, "group"):
+            if is_zigbee_group(registered) or (
+                registered and registered.platform in (DOMAIN, "group")
+            ):
                 return "group_member"
             state = self.hass.states.get(entity_id)
             if state is None or not available(state):
@@ -418,6 +424,10 @@ class CompositeFlow(MappingSteps, ConfigSubentryFlow):
                     m: v for m, v in self._mappings.items() if m in members
                 }
                 self._data = {CONF_NAME: name, CONF_MEMBERS: members}
+                if entry.data.get(MANAGE_GROUPS) or OPTIMIZE_GROUPS in previous:
+                    self._data[OPTIMIZE_GROUPS] = user_input.get(
+                        OPTIMIZE_GROUPS, previous.get(OPTIMIZE_GROUPS, True)
+                    )
                 if user_input.get("customize"):
                     return await self.async_step_mappings()
                 if self._mappings:
@@ -434,6 +444,13 @@ class CompositeFlow(MappingSteps, ConfigSubentryFlow):
         if not sources:
             return self.async_abort(reason="no_wrappers")
         values = user_input or previous
+        options = {}
+        if entry.data.get(MANAGE_GROUPS):
+            options[
+                probatio.Required(
+                    OPTIMIZE_GROUPS, default=values.get(OPTIMIZE_GROUPS, True)
+                )
+            ] = selector.BooleanSelector()
         return self.async_show_form(
             step_id="user",
             errors=errors,
@@ -455,6 +472,7 @@ class CompositeFlow(MappingSteps, ConfigSubentryFlow):
                             ],
                         )
                     ),
+                    **options,
                     probatio.Required(
                         "customize", default=False
                     ): selector.BooleanSelector(),

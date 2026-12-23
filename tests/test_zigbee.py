@@ -93,7 +93,7 @@ async def test_composite_routing(hass, monkeypatch, mapped):
         return sorted(call.args[1] for call in send.call_args_list)
 
     publish(A, B)
-    assert registry.async_get(group).hidden
+    assert not registry.async_get(group).hidden
     if mapped:
         assert await command(180) == members
         assert sorted(c.args[2] for c in send.call_args_list) == [90, 180]
@@ -115,9 +115,14 @@ async def test_composite_routing(hass, monkeypatch, mapped):
 
     # A rejected group call retries each individual output.
     send.side_effect = [HomeAssistantError("offline"), None, None]
-    assert await command(110) == sorted([group, *members])
-    send.side_effect = None
-    assert await command(110) == []
+    # Identical levels with different fade deadlines intentionally retime.
+    # Exercise the same deadline regardless of how long the retries take.
+    with monkeypatch.context() as fixed:
+        now = hass.loop.time()
+        fixed.setattr(hass.loop, "time", lambda: now)
+        assert await command(110) == sorted([group, *members])
+        send.side_effect = None
+        assert await command(110) == []
     await connection(False)
     assert not registry.async_get(group).hidden
     assert await command(140) == members
