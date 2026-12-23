@@ -18,11 +18,24 @@ from homeassistant.const import (
 )
 from homeassistant.core import Context, HomeAssistant, State
 from homeassistant.helpers import entity_registry as er
-from homeassistant.util.color import color_temperature_to_rgb
+from homeassistant.util.color import (
+    color_hs_to_xy,
+    color_RGB_to_xy,
+    color_temperature_to_rgb,
+    color_xy_to_hs,
+)
 
-from .engine import DEFAULT_WHITE, Color
+from .engine import DEFAULT_WHITE, XY, Color
 
 _REFERENCE_RGB = color_temperature_to_rgb(DEFAULT_WHITE)
+
+
+def as_xy(color: Color) -> XY:
+    if isinstance(color, XY):
+        return color
+    if isinstance(color, int):
+        return XY(*color_RGB_to_xy(*color_temperature_to_rgb(color)))
+    return XY(*color_hs_to_xy(*color))
 
 
 def adjust_color(color: Color, daylight: float, level: float) -> Color:
@@ -35,11 +48,14 @@ def adjust_color(color: Color, daylight: float, level: float) -> Color:
         shifted = 1 / (1 / color + (1 / white - 1 / DEFAULT_WHITE))
         return round(2000 + max(0, shifted - 2000) * level)
 
+    original = color
+    if isinstance(color, XY):
+        color = color_xy_to_hs(color.x, color.y)
     hue, saturation = color
     warmth = (1 - level) * (1 - saturation / 100) ** 2
     white -= (white - 2000) * warmth
     if white == DEFAULT_WHITE:
-        return color
+        return original
     rgb = hsv_to_rgb(hue / 360, saturation / 100, 1)
     # Relative RGB gains adjust the tint. Brightness belongs to the layout.
     gains = color_temperature_to_rgb(white)
@@ -118,6 +134,8 @@ async def async_send(
         data[Arg.BRIGHTNESS] = brightness
         if isinstance(color, int):
             data[Arg.COLOR_TEMP_KELVIN] = color
+        elif isinstance(color, XY):
+            data[Arg.XY_COLOR] = (color.x, color.y)
         elif color is not None:
             data[Arg.HS_COLOR] = color
     service = SERVICE_TURN_ON if brightness else SERVICE_TURN_OFF

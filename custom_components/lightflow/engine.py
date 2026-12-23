@@ -8,7 +8,15 @@ from math import inf, isfinite
 from typing import Any, cast
 
 type HS = tuple[float, float]  # Degrees, percent
-type Color = int | HS  # Kelvin or hue and saturation
+
+
+@dataclass(frozen=True)
+class XY:
+    x: float
+    y: float
+
+
+type Color = int | HS | XY
 
 DEFAULT_WHITE = 5000
 
@@ -75,11 +83,33 @@ class Track[T: (float, HS)]:
 
 
 @dataclass(frozen=True)
+class ColorFade:
+    """Approximate native white fades in mireds and chromatic fades in xy."""
+
+    start: float
+    duration: float
+    initial: Color
+    target: Color
+    xy_path: tuple[XY, XY] | None = None
+
+    def sample(self, now: float) -> tuple[Color, float]:
+        end = self.start + self.duration
+        if now >= end:
+            return self.target, inf
+        t = max(0.0, (now - self.start) / self.duration)
+        if isinstance(self.initial, int) and isinstance(self.target, int):
+            return round(1 / ((1 - t) / self.initial + t / self.target)), end
+        assert self.xy_path is not None
+        a, b = self.xy_path
+        return XY(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t), end
+
+
+@dataclass(frozen=True)
 class Demand:
     key: str
     source: str
     level: float | Track[float] | None = None
-    color: Color | Track[HS] | None = None
+    color: Color | Track[HS] | ColorFade | None = None
     until: float = inf
 
 
@@ -116,7 +146,7 @@ def _frame(
     level_end = color_end = inf
     if isinstance(level, Track):
         level, level_end = level.sample(now)
-    if isinstance(color, Track):
+    if isinstance(color, (Track, ColorFade)):
         color, color_end = color.sample(now)
         if level == 0 and level_end == inf:
             # A hidden hue animation must not turn an immediate off into a long fade.
@@ -170,6 +200,37 @@ class Layout:
                 # Keep fractional ramp endpoints from perturbing half steps.
                 return round(round(255 * (low + (high - low) * ratio), 10))
         return round(255 * curve[-1][1])
+
+    def composite_level(self, levels: dict[str, float]) -> float:
+        """Invert the summed dimmer curves, retaining exact crossover points."""
+
+        def output(level: float) -> int:
+            return sum(self.brightness(member, level) for member in levels)
+
+        measured = sum(round(value * 255) for value in levels.values())
+        knots = sorted({0.0, 1.0} | self.boundaries(levels))
+        index = bisect_left(knots, measured, key=output)
+        if not index:
+            return 0.0
+        if index == len(knots):
+            return 1.0
+        left, right = knots[index - 1], knots[index]
+        low, high = output(left), output(right)
+        return left + (right - left) * (measured - low) / (high - low)
+
+    def project(self, member: str, level: float | Track[float]) -> float | Track[float]:
+        """Split a linear composite fade at every change of member slope."""
+        if not isinstance(level, Track):
+            return self.brightness(member, level) / 255
+        first, last = level.points[0][1], level.points[-1][1]
+        points = [(0.0, self.brightness(member, first) / 255)]
+        for knot in self.boundaries([member]):
+            if min(first, last) < knot < max(first, last):
+                offset = level.duration * ((knot - first) / (last - first))
+                if 0 < offset < level.duration:
+                    points.append((offset, self.brightness(member, knot) / 255))
+        points.append((level.duration, self.brightness(member, last) / 255))
+        return Track(level.start, tuple(sorted(points)), loop=False)
 
     def members(self, level: float) -> tuple[int, ...]:
         return tuple(self.brightness(member, level) for member in self.curves)

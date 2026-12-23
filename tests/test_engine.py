@@ -103,3 +103,17 @@ def test_restart_keeps_blackout_and_scene_phase_but_drops_leases_and_filters() -
     resumed = resolve(2, restored.active(2))
     assert resumed.owner == "dusk"
     assert resumed.level == pytest.approx(0.74)
+
+
+def test_script_retargets_from_inside_a_composite_plateau():
+    lamp = Lamp()
+    lamp.adopt(0, None)
+    lamp.start_animation("show", lambda: None)
+    mapping = (Layout(["desk"], {"desk": {"start": 50}}), "desk")
+    lamp.animate(0, 1, None, 10, mapping, initial_level=0)
+    first = plan(0, lamp.active(0))
+    assert (first.end, first.level) == (5, 0)
+    # At t=2 the lamp is dark but the logical composite is already at 20%.
+    lamp.animate(2, 1, None, 4, mapping)
+    assert plan(2, lamp.active(2)).end == pytest.approx(3.5)
+    assert resolve(4.75, lamp.active(4.75)).level == pytest.approx(0.5)

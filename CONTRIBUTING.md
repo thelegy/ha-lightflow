@@ -6,7 +6,7 @@ See the [runtime architecture](ARCHITECTURE.md) for how Lightflow controls a lam
 
 When opening a pull request, target `main` and give it a semantic title such as `fix: preserve brightness during a color change`. GitHub uses the title as the commit subject when you **Squash and merge**, the only merge method enabled for this repository.
 
-Wait for **Lightflow checks** to pass on the latest revision. Reviewdog shows Ruff lint and formatting errors as annotations on the affected lines. Address review feedback before merging and explain any findings you decline. Passing checks alone do not authorize a merge.
+Wait for **Lightflow checks** to pass on the latest revision. Reviewdog annotates Ruff findings, Oxlint findings for handwritten JavaScript and TypeScript, and TypeScript diagnostics for the panel and animation examples. Address review feedback before merging and explain any findings you decline. Passing checks alone do not authorize a merge.
 
 ## Versioning
 
@@ -55,3 +55,19 @@ Run the script again to pick up later commits. If Marketplace cannot report the 
 ## Build the Lightflow panel
 
 Use Node.js 24 and run `npm ci` followed by `npm run build` in `frontend/`. The build type-checks the Lit components and writes the bundled module to `custom_components/lightflow/panel.js`. Commit it with frontend changes so manual and Marketplace installations work without Node.js.
+
+
+## Build and check the animation runtime
+
+With Node.js 24, run these commands from the repository root.
+
+```sh
+npm ci --prefix animations
+npm run check --prefix animations
+npm ci --prefix frontend
+npm run runtime --prefix frontend
+frontend/node_modules/.bin/tsc --noEmit -p frontend
+frontend/node_modules/.bin/oxlint --deny-warnings frontend animations custom_components/lightflow --ignore-pattern '**/panel.js' --ignore-pattern 'custom_components/lightflow/animations/transpile.js'
+```
+
+Commit the generated type stripper, QuickJS WASM and license notices alongside dependency changes. CI rebuilds them and checks for drift. The Python tests launch the packaged worker directly, just as installed instances do.

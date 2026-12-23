@@ -1,1 +1,3 @@
 custom_components/lightflow/panel.js linguist-generated=true -whitespace
+custom_components/lightflow/animations/transpile.js linguist-generated=true -whitespace
+custom_components/lightflow/animations/quickjs.wasm binary

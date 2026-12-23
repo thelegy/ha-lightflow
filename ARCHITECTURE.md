@@ -72,3 +72,12 @@ For hue and saturation, dimming moves `W` toward 2000 K by `(1 − B) × (1 − 
 ## Hardware boundary
 
 Tests exercise the real Home Assistant runtime with simulated bulbs. They check command values, ordering and timing. A bulb's actual interpolation, command latency, ability to cancel a fade and behavior when fading to or from off require testing on actual hardware. Try the [Lightflow interruption demo](README.md#try-an-interruption).
+
+
+## TypeScript playback
+
+`lightflow.animate` snapshots an ordered selection of wrappers and reads a local collection on the executor. A single lazily started Python subprocess loads Wasmtime. It shares the compiled QuickJS module and allocates an isolated store for each run. A separate disposable guest strips TypeScript with Sucrase. The worker supplies only the built-in `lightflow/v1` module, stubs system imports and bounds memory, fuel, job counts and output. HA serializes requests, times out the worker and validates cue data before use. A failed worker starts afresh on the next play. Running scripts cannot restore JS continuations after process loss.
+
+The guest advances integer virtual microseconds. The worker drains JS jobs between deadlines, preserving Promise ordering. Playback starts with ten seconds of commands and replenishes five seconds at a time. Each dispatch folds due commands into independent brightness and color tracks. The same HA context groups concurrent writes through the existing Zigbee router. A script changes a scene request, so existing inhibitors, priority resolution, adaptive color, device limits and notification recovery still apply. White transitions interpolate reciprocal temperature. For other script color fades, the model uses a straight line in CIE xy. Both are predictions of device behavior.
+
+Each wrapper detaches independently on release, replacement or unload. The last detach cancels timers and frees the VM. A finite program frees its VM after planning finishes and holds its final scene until released. Built-in scenes retain their existing restoration and hue semantics.

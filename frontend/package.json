@@ -2,13 +2,18 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "tsc --noEmit && vite build"
+    "build": "tsc --noEmit && vite build",
+    "runtime": "node build-runtime.js"
   },
   "dependencies": {
     "lit": "^3.3.3"
   },
   "devDependencies": {
+    "esbuild": "0.28.1",
+    "oxlint": "1.99.0",
     "prettier": "^3.10.3",
+    "quickjs-wasi": "3.10.0",
+    "sucrase": "3.35.1",
     "typescript": "^7.1.2",
     "vite": "^8.4.5"
   }

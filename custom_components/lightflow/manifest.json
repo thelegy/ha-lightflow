@@ -9,5 +9,6 @@
   "documentation": "https://github.com/thelegy/ha-lightflow",
   "integration_type": "service",
   "iot_class": "calculated",
+  "requirements": ["wasmtime==51.0.0"],
   "version": "0.6.0-dev"
 }

@@ -1,0 +1,219 @@
+"""Coordinate one virtual timeline across a stable selection of HA controllers."""
+
+import asyncio
+import logging
+from collections import deque
+from functools import partial
+from pathlib import Path
+from uuid import uuid4
+
+from homeassistant.core import Context, callback
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+
+from ..controller import Controller
+from ..engine import Layout
+from .model import Cue, decode
+from .runtime import Runtime
+
+_LOGGER = logging.getLogger(__name__)
+_WINDOW = 5  # refill one window ahead of playback
+
+
+def _read(directory: str, collection: str) -> str:
+    path = Path(directory) / f"{collection}.ts"
+    if path.is_symlink() or not path.is_file():
+        raise ValueError(f"No animation collection {collection}.ts")
+    with path.open("rb") as file:
+        data = file.read(65537)
+    if len(data) > 65536:
+        raise ValueError("Animation collection exceeds 64 KiB")
+    return data.decode()
+
+
+class Playback:
+    def __init__(
+        self,
+        runtime: Runtime,
+        targets: dict[Controller, tuple[Layout, str] | None],
+        key: str,
+        speed: float,
+    ):
+        self.runtime = runtime
+        self.hass = runtime.hass
+        self.key = key
+        self.speed = speed
+        self.id = uuid4().hex
+        self.targets = list(targets)
+        self.mappings = targets
+        self.active: set[Controller] = set()
+        self.queue: deque[Cue] = deque()
+        self.until = -1
+        self.done = False
+        self.timer = self.refill = None
+
+    async def _fill(self, seconds, **fields):
+        until = round(seconds * self.speed * 1e6)
+        batch = await self.runtime.request(self.id, until=until, **fields)
+        cues, self.done = decode(
+            batch, len(self.targets), self.until, until, self.speed
+        )
+        self.queue.extend(cues)
+        self.until = until
+        if self.done:
+            await self.runtime.request(self.id)
+
+    async def start(self, collection, animation):
+        if self.key in ("manual", "scene", "base"):
+            raise ServiceValidationError("Use a non-reserved animation key")
+        if not 0.1 <= self.speed <= 10:
+            raise ServiceValidationError("Speed must be between 0.1 and 10")
+        if not self.targets:
+            raise ServiceValidationError("Select a dimmer supporting transitions")
+        for controller in self.targets:
+            controller.pending_animation = self
+        try:
+            source = await self.hass.async_add_executor_job(
+                _read, self.hass.config.path("lightflow"), collection
+            )
+            await self._fill(
+                2 * _WINDOW,
+                source=source,
+                animation=animation,
+                members=len(self.targets),
+            )
+            self.active = {c for c in self.targets if c.pending_animation is self}
+            if not self.active:
+                await self._drop()
+                return
+        except (ValueError, TypeError, OSError, HomeAssistantError) as err:
+            await self._drop()
+            raise ServiceValidationError(
+                f"Cannot play {collection}/{animation}: {err}"
+            ) from err
+        finally:
+            for controller in self.targets:
+                if controller.pending_animation is self:
+                    controller.pending_animation = None
+
+        self.start_time = self.hass.loop.time()
+        # Immediate fades take over from the outgoing scene. For later cues,
+        # wait until the cue itself to sample what the new scene is holding.
+        self.starts: dict[Layout, float] = {}
+        for cue in self.queue:
+            if cue.time:
+                break
+            if cue.level is not None:
+                for c in self._targets(cue):
+                    if mapping := self.mappings[c]:
+                        self._seed(mapping[0], self.start_time)
+        for controller in self.active:
+            controller.lamp.start_animation(self.key, partial(self.detach, controller))
+            controller.managed = True
+        self.next_dispatch = self.start_time
+        self._schedule_refill()
+        await self._dispatch(initial=True)
+
+    def _targets(self, cue: Cue) -> set[Controller]:
+        return (
+            self.active
+            if cue.member == -1
+            else self.active & {self.targets[cue.member]}
+        )
+
+    def _seed(self, layout: Layout, at: float) -> None:
+        # A dimmer alone cannot distinguish off from the flat part of its curve.
+        if layout in self.starts:
+            return
+        levels = {}
+        for controller in self.active:
+            mapping = self.mappings[controller]
+            if mapping and mapping[0] is layout:
+                levels[mapping[1]] = controller.lamp.animation_frame(
+                    at, takeover=at == self.start_time
+                ).level
+        self.starts[layout] = layout.composite_level(levels)
+
+    def detach(self, controller):
+        """A release or replacement can remove just one wrapper from a run."""
+        self.active.discard(controller)
+        if self.active:
+            return
+        if self.timer:
+            self.timer.cancel()
+        if self.refill:
+            self.refill.cancel()
+        if not self.done:
+            self.hass.async_create_task(self._drop(), "Release Lightflow animation")
+
+    async def _drop(self):
+        if not self.runtime.closed:
+            await self.runtime.request(self.id)
+
+    def _schedule_refill(self):
+        if not self.done and self.active:
+            deadline = self.start_time + self.until / 1e6 / self.speed - _WINDOW
+            self.refill = self.hass.loop.call_at(deadline, self._refill_due)
+
+    @callback
+    def _refill_due(self):
+        self.hass.async_create_task(self._refill(), "Refill Lightflow animation")
+
+    async def _refill(self):
+        try:
+            await self._fill(self.until / 1e6 / self.speed + _WINDOW)
+        except (ValueError, TypeError, HomeAssistantError) as err:
+            _LOGGER.error("Stopping animation %s: %s", self.key, err)
+            targets = list(self.active)
+            for controller in targets:
+                controller.lamp.apply("release", self.hass.loop.time(), self.key)
+            await asyncio.gather(*(c.async_refresh() for c in targets))
+            return
+        self._schedule_refill()
+        if self.timer is None:
+            self._schedule()
+
+    def _schedule(self):
+        if self.queue and self.active:
+            self.timer = self.hass.loop.call_at(
+                max(self.start_time + self.queue[0].time, self.next_dispatch), self._due
+            )
+
+    @callback
+    def _due(self):
+        self.hass.async_create_task(self._dispatch(), "Play Lightflow animation")
+
+    async def _dispatch(self, initial=False):
+        now = self.hass.loop.time()
+        changed = dict.fromkeys(self.active, False) if initial else {}
+        # A late timer folds missed cues into the current logical state. Never
+        # replay a burst of old commands to physical bulbs.
+        while self.queue and self.start_time + self.queue[0].time <= now:
+            cue = self.queue.popleft()
+            at = self.start_time + cue.time
+            for controller in self._targets(cue):
+                mapping = self.mappings[controller]
+                if mapping and cue.level is not None:
+                    self._seed(mapping[0], at)
+                controller.lamp.animate(
+                    at,
+                    cue.level,
+                    cue.color,
+                    cue.duration,
+                    mapping,
+                    self.starts.get(mapping[0]) if mapping else None,
+                )
+                changed[controller] = (
+                    changed.get(controller, False) or cue.duration == 0
+                )
+        self.next_dispatch = now + 0.05
+        context = Context()
+        await asyncio.gather(
+            *(
+                c.async_refresh(
+                    context, animation_step=True, transition=0 if immediate else None
+                )
+                for c, immediate in changed.items()
+            )
+        )
+        self.timer = None
+        self._schedule()
