@@ -1,5 +1,6 @@
 """Named unit-square cubic Bézier functions shared by the hub's wrappers."""
 
+import json
 from pathlib import Path
 from uuid import uuid4
 
@@ -7,7 +8,6 @@ import probatio
 from homeassistant.components import frontend, panel_custom, websocket_api
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN, HUB
@@ -49,11 +49,13 @@ def evaluate(segments: list[list[float]], value: float) -> float:
 def valid(segments):
     """Both handles must stay inside their segment's horizontal span."""
     start = 0
-    if not 1 <= len(segments) <= 16:
+    if not isinstance(segments, list) or not 1 <= len(segments) <= 16:
         return False
     for segment in segments:
-        if len(segment) != 6 or not all(
-            type(v) in (int, float) and 0 <= v <= 1 for v in segment
+        if (
+            not isinstance(segment, list)
+            or len(segment) != 6
+            or not all(type(v) in (int, float) and 0 <= v <= 1 for v in segment)
         ):
             return False
         ax, _, bx, _, end, height = segment
@@ -63,9 +65,64 @@ def valid(segments):
     return start == height == 1
 
 
+def advanced(curves):
+    return {"yaml": {"curves": curves}}
+
+
+def library(data):
+    return data["advanced"]["yaml"]["curves"]
+
+
+def validate_yaml(config):
+    if (
+        not isinstance(config, dict)
+        or set(config) != {"curves"}
+        or not isinstance(config["curves"], dict)
+    ):
+        return "invalid_config"
+    names = {LINEAR}
+    for key, curve in config["curves"].items():
+        if (
+            not isinstance(key, str)
+            or not key.strip()
+            or key == LINEAR
+            or not isinstance(curve, dict)
+            or set(curve) != {"name", "segments"}
+        ):
+            return "invalid_config"
+        name = curve["name"]
+        if (
+            not isinstance(name, str)
+            or name != name.strip()
+            or not 1 <= len(name) <= 64
+            or name.casefold() in names
+        ):
+            return "invalid_name"
+        names.add(name.casefold())
+        if not valid(curve["segments"]):
+            return "invalid_segments"
+    return None
+
+
+async def async_load_curves(hass, entry):
+    """Import the old store once. Keep the original file for rollback."""
+    if "advanced" not in entry.data:
+        old = await Store(hass, 1, CURVES).async_load() or {}
+        curves = {
+            key: {"name": c["name"], "segments": c["segments"]}
+            for key, c in old.items()
+        }
+        hass.config_entries.async_update_entry(
+            entry, data={**entry.data, "advanced": advanced(curves)}
+        )
+    hass.data[CURVES] = library(entry.data)
+
+
+def _revision(curve):
+    return json.dumps(curve, sort_keys=True)
+
+
 async def async_setup_curves(hass: HomeAssistant) -> None:
-    store = Store(hass, 1, CURVES)
-    library = hass.data[CURVES] = await store.async_load() or {}
     if "frontend" not in hass.config.components:
         return
 
@@ -101,50 +158,44 @@ async def async_setup_curves(hass: HomeAssistant) -> None:
     )
     @callback
     def handle(hass, connection, msg):
-        hub = next(
-            (
-                e
-                for e in hass.config_entries.async_entries(DOMAIN)
-                if e.unique_id == HUB
-            ),
-            None,
-        )
+        hub = hass.config_entries.async_entry_for_domain_unique_id(DOMAIN, HUB)
+        curves = dict(library(hub.data)) if hub and "advanced" in hub.data else {}
         bindings = {k: hub.data.get(k, LINEAR) for k in FIELDS} if hub else {}
         key = msg.get("key")
 
         def error(reason):
             connection.send_error(msg["id"], "invalid_curve", reason)
 
+        writing = msg.get("delete") or "segments" in msg
+        if writing and (not hub or "advanced" not in hub.data):
+            return error("Set up the Lightflow hub first.")
         if key is not None and (
-            key not in library or library[key]["revision"] != msg.get("revision")
+            key not in curves or _revision(curves[key]) != msg.get("revision")
         ):
             return error("Curve changed elsewhere. Reload the panel.")
         if msg.get("delete"):
             if not key or key in bindings.values():
                 return error("Change the hub selection before deleting this curve.")
-            del library[key]
+            del curves[key]
         elif "segments" in msg:
-            name = msg.get("name", "").strip()
-            if not 1 <= len(name) <= 64 or not valid(msg["segments"]):
-                return error("Enter a name and a valid curve.")
-            if name.casefold() == LINEAR or any(
-                k != key and c["name"].casefold() == name.casefold()
-                for k, c in library.items()
-            ):
-                return error("Choose a different name. This one is in use.")
-            changed = key and library[key]["segments"] != msg["segments"]
             key = key or uuid4().hex
-            library[key] = {
-                "name": name,
+            curves[key] = {
+                "name": msg.get("name", "").strip(),
                 "segments": msg["segments"],
-                "revision": uuid4().hex,
             }
-            if changed:
-                async_dispatcher_send(hass, CURVES, key)
-        if msg.get("delete") or "segments" in msg:
-            store.async_delay_save(lambda: library, 1)
+            if reason := validate_yaml({"curves": curves}):
+                if reason == "invalid_name":
+                    return error(
+                        "Choose a unique name of 1–64 characters other than Linear."
+                    )
+                return error("Enter a valid curve.")
+        if writing:
+            hass.config_entries.async_update_entry(
+                hub, data={**hub.data, "advanced": advanced(curves)}
+            )
+        result = {k: {**c, "revision": _revision(c)} for k, c in curves.items()}
         connection.send_result(
-            msg["id"], {"curves": library, "bindings": bindings, "key": key}
+            msg["id"], {"curves": result, "bindings": bindings, "key": key}
         )
 
     websocket_api.async_register_command(hass, handle)

@@ -8,6 +8,7 @@ from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.typing import ConfigType
 
 from .const import (
@@ -21,7 +22,7 @@ from .const import (
     DOMAIN,
     HUB,
 )
-from .curves import async_setup_curves
+from .curves import CURVES, async_load_curves, async_setup_curves, library
 from .entity_ids import TRANSFERS, physical_ids, sync_transfers
 from .names import async_sync_raw_names
 from .services import async_setup_services
@@ -49,7 +50,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             hass.config_entries.async_update_entry(
                 entry, data={**entry.data, CONF_RAW_NAMES: names}
             )
-        entry.async_on_unload(entry.add_update_listener(_reload_hub))
+        await async_load_curves(hass, entry)
+        entry.async_on_unload(entry.add_update_listener(_hub_listener(entry)))
     registry = er.async_get(hass)
     members = set(physical_ids(entry).values())
 
@@ -190,5 +192,22 @@ def _migrate_layout(entry: ConfigEntry) -> dict[str, Any]:
     return data
 
 
-async def _reload_hub(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    await hass.config_entries.async_reload(entry.entry_id)
+def _hub_listener(entry):
+    """Keep active fades running when only the curve library changes."""
+    initial = entry.data
+    subentries = entry.subentries
+
+    async def updated(hass, entry):
+        if entry.subentries != subentries or entry.data != {
+            **initial,
+            "advanced": entry.data["advanced"],
+        }:
+            await hass.config_entries.async_reload(entry.entry_id)
+            return
+        previous = hass.data[CURVES]
+        curves = hass.data[CURVES] = library(entry.data)
+        for key, curve in curves.items():
+            if previous.get(key, {}).get("segments") != curve["segments"]:
+                async_dispatcher_send(hass, CURVES, key)
+
+    return updated

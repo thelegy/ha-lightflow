@@ -49,6 +49,13 @@
       },
       "user": {
         "title": "Configure Lightflow",
+        "sections": {
+          "advanced": {
+            "name": "Advanced configuration",
+            "data": {"yaml": "Configuration (YAML)"},
+            "data_description": {"yaml": "Edit the same curves as the Lightflow panel. Keep curve IDs unchanged to preserve selections. Save new curves before selecting them."}
+          }
+        },
         "description": "Choose lights and switches to control individually. Add composite lamps after saving.",
         "data": {
           "members": "Lights and switches",
@@ -73,6 +80,10 @@
       }
     },
     "error": {
+      "invalid_config": "Provide a curves mapping with an ID, name and segments for each curve. Reserve linear for the default response.",
+      "invalid_name": "Use unique curve names of 1–64 characters without surrounding spaces. Linear is reserved.",
+      "invalid_segments": "Use 1–16 segments with six coordinates each from 0 to 1. Increase x, keep handles within each segment and end at (1, 1).",
+      "curve_in_use": "Choose a different response before removing a selected curve.",
       "empty_name": "Enter a lamp name.",
       "empty_members": "Choose at least one light or switch.",
       "duplicate_member": "Choose each light or switch only once.",
@@ -84,7 +95,7 @@
       "id_conflict": "A required _raw ID is unavailable. Free it or turn off entity ID takeover."
     },
     "abort": {
-      "curve_removed": "A selected curve was deleted. Reopen the hub configuration.",
+      "curves_changed": "Curves changed elsewhere. Reopen the hub configuration.",
       "still_used": "Remove these lights from the following composite lamps first: {lamps}.",
       "already_configured": "Lightflow is already set up. Reconfigure it to change the wrapped lights."
     }

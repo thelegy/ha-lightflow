@@ -13,6 +13,7 @@ from homeassistant.config_entries import (
 )
 from homeassistant.const import CONF_NAME, EntityCapabilityAttribute, Platform
 from homeassistant.core import callback
+from homeassistant.data_entry_flow import section
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import selector
 
@@ -35,7 +36,7 @@ from .const import (
     HUB,
     wrapper_id,
 )
-from .curves import CURVES, FIELDS, LINEAR
+from .curves import FIELDS, LINEAR, advanced, library, validate_yaml
 from .entity_ids import TAKE_OVER, TRANSFERS, physical_ids, plan_transfers
 from .output import available, is_binary
 
@@ -91,6 +92,17 @@ def _schema(values: Mapping[str, Any], *, hub: bool, curves=None) -> probatio.Sc
                     )
                 )
         fields[field(TAKE_OVER, True)] = selector.BooleanSelector()
+        default = values.get("advanced", advanced({}))
+        fields[probatio.Required("advanced", default=default)] = section(
+            probatio.Schema(
+                {
+                    probatio.Required(
+                        "yaml", default=default["yaml"]
+                    ): selector.ObjectSelector()
+                }
+            ),
+            {"collapsed": True},
+        )
     else:
         fields[field(CONF_NAME)] = selector.TextSelector()
         fields[field("customize", False)] = selector.BooleanSelector()
@@ -275,7 +287,9 @@ class LightflowConfigFlow(MappingSteps, ConfigFlow, domain=DOMAIN):
         if not entry:
             self._abort_if_unique_id_configured()
         errors = {}
-        curves = self.hass.data.get(CURVES, {})
+        curves = library(entry.data) if entry and "advanced" in entry.data else {}
+        if user_input is None:
+            self._original_curves = curves
         sources = physical_ids(entry) if entry else {}
         # Upgraded hubs with existing wrappers must explicitly opt in.
         values = {
@@ -287,9 +301,16 @@ class LightflowConfigFlow(MappingSteps, ConfigFlow, domain=DOMAIN):
             members = user_input[CONF_MEMBERS]
             reverse = {physical: key for key, physical in sources.items()}
             keys = [reverse.get(member, member) for member in members]
-            if any(user_input.get(k, LINEAR) not in (LINEAR, *curves) for k in FIELDS):
-                return self.async_abort(reason="curve_removed")
-            if members and (error := self._validate_members(members)):
+            if entry and curves != self._original_curves:
+                return self.async_abort(reason="curves_changed")
+            if reason := validate_yaml(user_input["advanced"]["yaml"]):
+                errors["base"] = reason
+            elif any(
+                user_input.get(k, LINEAR) not in (LINEAR, *library(user_input))
+                for k in FIELDS
+            ):
+                errors["base"] = "curve_in_use"
+            elif members and (error := self._validate_members(members)):
                 errors[CONF_MEMBERS] = error
             elif entry and (
                 used := [
