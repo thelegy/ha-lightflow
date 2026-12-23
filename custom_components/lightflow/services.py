@@ -11,8 +11,11 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import service
 from homeassistant.helpers.typing import VolDictType, VolSchemaType
 
+from .animations.playback import Playback
+from .animations.runtime import Runtime
 from .const import DOMAIN, PULSE, SCENES
 from .light import CompositeLight, LightflowLight
+from .output import can_fade
 
 
 def _validate_request(data: dict[str, Any]) -> dict[str, Any]:
@@ -59,6 +62,16 @@ _SCHEMAS: dict[str, VolDictType | VolSchemaType] = {
         ),
     },
     "release": {probatio.Required("key"): _KEY},
+    "animate": {
+        probatio.Required("key"): _KEY,
+        probatio.Required("collection"): probatio.All(
+            cv.string, probatio.Match(r"^[A-Za-z0-9_-]{1,80}\Z")
+        ),
+        probatio.Required("animation"): probatio.All(_KEY, probatio.Length(max=128)),
+        probatio.Optional("speed", default=1): probatio.All(
+            probatio.Coerce(float), probatio.Range(min=0.1, max=10)
+        ),
+    },
     "play": {
         probatio.Required("key"): _KEY,
         probatio.Required("preset"): probatio.In((*SCENES, PULSE)),
@@ -71,9 +84,30 @@ _SCHEMAS: dict[str, VolDictType | VolSchemaType] = {
 def async_setup_services(hass: HomeAssistant) -> None:
     """Register actions once, with HA's native entity and area targeting."""
 
+    runtime = Runtime(hass)
+
     async def async_handle_action(
         entities: list[LightflowLight | CompositeLight], call: ServiceCall
     ) -> None:
+        if call.service == "animate":
+            selection = {}
+            for entity in sorted(entities, key=lambda e: e.entity_id):
+                if isinstance(entity, CompositeLight):
+                    for member, wrapper in entity.wrappers.items():
+                        if wrapper.hass and can_fade(
+                            hass, wrapper.controller.members[0]
+                        ):
+                            mapping = (
+                                (entity.layout, member) if entity.mappings else None
+                            )
+                            selection.setdefault(wrapper.controller, mapping)
+                elif any(can_fade(hass, m) for m in entity.controller.members):
+                    selection.setdefault(entity.controller, None)
+            data = call.data
+            playback = Playback(runtime, selection, data["key"], data["speed"])
+            await playback.start(data["collection"], data["animation"])
+            return
+
         now = hass.loop.time()
         targets = set()
         for entity in entities:
@@ -81,7 +115,9 @@ def async_setup_services(hass: HomeAssistant) -> None:
                 targets.update(
                     w
                     for w in entity.wrappers.values()
-                    if w.hass and w.available and w.entity_id
+                    if w.hass
+                    and (w.available or call.service == "release")
+                    and w.entity_id
                 )
             else:
                 targets.add(entity)

@@ -1,11 +1,13 @@
 """Requests, presets and durable preferences for one virtual lamp."""
 
+from collections.abc import Callable
 from dataclasses import replace
 from math import inf
 from typing import Any
 
 from .const import PULSE, SCENES
-from .engine import Color, Demand, Track, resolve
+from .engine import Color, ColorFade, Demand, Frame, Layout, Track, resolve
+from .output import as_xy
 
 
 def _target(demand: Demand) -> float | None:
@@ -31,7 +33,9 @@ class Lamp:
         self.last_level = 1.0
         self.scene: str | None = None
         self.scene_key: str | None = None
+        self.detach: Callable[[], None] | None = None
         self._scene_base: Demand | None = None
+        self._composite_level: float | Track[float] | None = None
         self._steady_level: float | Track[float] | None = None
 
     def active(self, now: float) -> list[Demand]:
@@ -39,7 +43,10 @@ class Lamp:
         for key in [k for k, d in self.requests.items() if now >= d.until]:
             del self.requests[key]
         masked = {s for sources in self.inhibitors.values() for s in sources}
-        return [d for d in self.requests.values() if d.source not in masked]
+        active = [d for d in self.requests.values() if d.source not in masked]
+        if self.detach and self._scene_base:
+            active.append(self._scene_base)
+        return active
 
     def steady(self, active: list[Demand]) -> list[Demand]:
         """Ignore animations on members without native transitions."""
@@ -50,7 +57,7 @@ class Lamp:
             for d in active
             if d.source not in ("scene", "notification")
         ]
-        if self._scene_base:
+        if self._scene_base and not self.detach:
             steady.append(self._scene_base)
         return steady
 
@@ -76,12 +83,14 @@ class Lamp:
         if key == "manual":
             self._steady_level = None
         if key == self.scene_key:
+            if self.detach:
+                self.detach()
+                self.detach = None
             self.scene = self.scene_key = None
             self._scene_base = None
+            self._composite_level = None
 
-    def _start_scene(
-        self, key: str, preset: str, start: float, *, keep_manual: bool = False
-    ) -> None:
+    def _prepare_scene(self, key: str, keep_manual: bool) -> None:
         # Hold the last dashboard target at base priority so motion can override it.
         held = self._scene_base
         if not keep_manual and (manual := self.requests.get("manual")):
@@ -102,7 +111,68 @@ class Lamp:
             self._release(self.scene_key)
         self._release(key)
         self._scene_base = held
-        self.scene_key, self.scene = key, preset
+        self.scene_key = key
+
+    def start_animation(self, key: str, detach: Callable[[], None]) -> None:
+        self._prepare_scene(key, self.manual_target == 0)
+        self.detach = detach
+        self.requests[key] = Demand(key, "scene")
+
+    def animation_frame(self, at: float, *, takeover: bool = False) -> Frame:
+        """Ignore temporary overrides when predicting the underlying scene."""
+        demands = [d for d in self.requests.values() if d.source in ("base", "scene")]
+        if self._scene_base:
+            demands.append(self._scene_base)
+        if takeover and (manual := self.requests.get("manual")):
+            demands.append(manual)
+        return resolve(at, demands)
+
+    def animate(
+        self,
+        at: float,
+        level: float | None,
+        color: Color | None,
+        duration: float,
+        mapping: tuple[Layout, str] | None,
+        initial_level: float | None = None,
+    ) -> None:
+        """Sample the unmasked scene even while an alert owns the outputs."""
+        key = self.scene_key
+        assert key and self.detach
+        request = self.requests[key]
+        frame = self.animation_frame(at)
+        brightness = request.level
+        if level is not None:
+            # Retain the logical position even on a flat part of the member curve.
+            if mapping:
+                layout, member = mapping
+                start = self._composite_level
+                if isinstance(start, Track):
+                    start, _ = start.sample(at)
+                if start is None:
+                    start = initial_level
+                assert start is not None
+                self._composite_level = _fade(at, start, level, duration)
+                brightness = layout.project(member, self._composite_level)
+            else:
+                brightness = _fade(at, frame.level, level, duration)
+        tint = request.color
+        if color is not None:
+            if not duration:
+                tint = color
+            elif isinstance(frame.color, int) and isinstance(color, int):
+                tint = ColorFade(at, duration, frame.color, color)
+            else:
+                tint = ColorFade(
+                    at, duration, frame.color, color, (as_xy(frame.color), as_xy(color))
+                )
+        self.requests[key] = Demand(key, "scene", brightness, tint)
+
+    def _start_scene(
+        self, key: str, preset: str, start: float, *, keep_manual: bool = False
+    ) -> None:
+        self._prepare_scene(key, keep_manual)
+        self.scene = preset
         level = Track(start, ((0, 0.2), (30, 0.8), (60, 0.2)))
         color = None
         if preset == "spectrum":
@@ -132,7 +202,7 @@ class Lamp:
             self._release(self.scene_key)
             if level is None:
                 level = current
-        if level is None and color is None and self.scene:
+        if level is None and color is None and self.scene_key:
             self._release("manual")
             return transition
         intended = self.manual_target
@@ -237,7 +307,7 @@ class Lamp:
             for d in self.requests.values()
             if d.source == "blackout" and d.until == inf
         ]
-        if self.scene_key:
+        if self.scene_key and self.scene:
             track = self.requests[self.scene_key].level
             assert isinstance(track, Track)
             data["scene"] = {

@@ -120,12 +120,40 @@ Lightflow resolves brightness and color separately. From highest priority to low
 
 If you control a light or switch directly in Home Assistant, Lightflow yields that member until the next virtual light command. Blackout still takes priority. External remotes may omit the Home Assistant user ID that Lightflow uses to recognize a manual change.
 
+## Write your own animations
+
+Copy [ocean.ts](animations/ocean.ts) to `/config/lightflow/ocean.ts` (create the directory if needed). In **Developer tools → Actions**, run this example with your own Lightflow entity.
+
+```yaml
+action: lightflow.animate
+target:
+  entity_id: light.living_room
+data:
+  key: evening
+  collection: ocean
+  animation: wave
+  speed: 1
+```
+
+Choose `tide` instead of `wave` to fade all members together. Use [the TypeScript starter project](animations/README.md) to write and type-check your own collections. Each start reads the file again. The first run starts a shared worker and can take a few seconds.
+
+To stop playback and release the scene, target the same lamp with the same key.
+
+```yaml
+action: lightflow.release
+target:
+  entity_id: light.living_room
+data:
+  key: evening
+```
+
 ## Automations
 
 Target the virtual lamp. Give each behavior a distinct `key` and reuse it to update or release that behavior. Reserve `base`, `manual` and `scene` for Lightflow. For standard `light.turn_on` and `light.turn_off` actions, avoid targeting both the virtual lamp and its physical bulbs in the same call.
 
 | Action | Behavior |
 | --- | --- |
+| `lightflow.animate` | Play a local TypeScript collection by filename stem and animation ID. Optional `speed` ranges from 0.1 to 10. |
 | `lightflow.play` | Start or replace the loop with `breathe` or `spectrum`. Target multiple lamps in one call to synchronize them. The two-second `warm_double_pulse` notification skips dark lamps unless `wake: true`. Blackout always wins. |
 | `lightflow.request` | Set `brightness_pct`, `color_temp_kelvin` or both. The default source is `motion`, with a 90-second timeout. Repeating the request renews it. Sources `manual` and `blackout` last until released unless you supply `ttl` in seconds. Blackout needs only a key and source. |
 | `lightflow.inhibit` | Suppress one or more sources from `motion`, `scene` and `notification`. Hidden requests continue to age. |

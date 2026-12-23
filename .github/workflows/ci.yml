@@ -49,15 +49,31 @@ jobs:
       - uses: reviewdog/action-setup@d8a7baabd7f3e8544ee4dbde3ee41d0011c3a93f # v1.5.0
         with:
           reviewdog_version: v0.21.3
-      - name: Annotate Ruff findings with reviewdog
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "24"
+      - run: npm ci --prefix frontend && npm ci --prefix animations
+      - name: Annotate Python, JavaScript and TypeScript findings with reviewdog
         shell: bash
         env:
           RUFF_OUTPUT_FORMAT: concise
         run: |
           report() {
-            reviewdog -name=Ruff -efm='%f:%l:%c: %m' -reporter=github-annotations -filter-mode=nofilter
+            reviewdog -name="$1" -efm="${2:-%f:%l:%c: %m}" -reporter=github-annotations -filter-mode=nofilter
           }
           status=0
-          uv run ruff check custom_components tests | report || status=$?
-          uv run ruff format --check custom_components tests | report || status=$?
+          uv run ruff check custom_components tests | report Ruff || status=$?
+          uv run ruff format --check custom_components tests | report Ruff || status=$?
+          frontend/node_modules/.bin/oxlint --deny-warnings -f unix \
+            frontend animations custom_components/lightflow \
+            --ignore-pattern '**/panel.js' --ignore-pattern 'custom_components/lightflow/animations/transpile.js' \
+            | report Oxlint || status=$?
+          for project in animations frontend; do
+            "$project/node_modules/.bin/tsc" --noEmit --pretty false -p "$project" \
+              | report TypeScript '%f(%l,%c): error %m' || status=$?
+          done
           exit "$status"
+      - name: Check packaged animation runtime
+        run: |
+          npm run runtime --prefix frontend
+          git diff --exit-code -- custom_components/lightflow/animations

@@ -32,7 +32,7 @@ from homeassistant.helpers.restore_state import (
     RestoredExtraData,
     RestoreEntity,
 )
-from homeassistant.util.color import color_temperature_to_hs
+from homeassistant.util.color import color_temperature_to_hs, color_xy_to_hs
 
 from .const import (
     CONF_DEFAULT_TRANSITION,
@@ -47,7 +47,7 @@ from .const import (
 )
 from .controller import Controller, sun_elevation
 from .curves import CURVES
-from .engine import Frame, Layout, Track
+from .engine import XY, Frame, Layout, Track
 from .entity_ids import physical_ids
 from .names import source_name
 from .output import available, can_fade, capabilities
@@ -333,7 +333,10 @@ class LightflowLight(LightEntity, RestoreEntity):
             and (controller.adaptive or frame.color_owner)
             else None
         )
-        if isinstance(frame.color, tuple) and ColorMode.HS in modes:
+        if isinstance(frame.color, XY) and ColorMode.HS in modes:
+            self._attr_color_mode = ColorMode.HS
+            self._attr_hs_color = color_xy_to_hs(frame.color.x, frame.color.y)
+        elif isinstance(frame.color, tuple) and ColorMode.HS in modes:
             self._attr_color_mode = ColorMode.HS
             self._attr_hs_color = frame.color
         elif ColorMode.COLOR_TEMP in modes:
@@ -372,6 +375,8 @@ class LightflowLight(LightEntity, RestoreEntity):
         )
         controller = self.controller
         self.command_number += 1
+        if effect is not None:
+            controller.pending_animation = None
         if effect == EFFECT_OFF and level is None and color is None:
             # Freeze a running scene at its current brightness.
             kwargs.setdefault(Arg.TRANSITION, 0)
@@ -398,6 +403,11 @@ class LightflowLight(LightEntity, RestoreEntity):
         if call.service == "play" and not self._attr_effect_list:
             return
         controller = self.controller
+        pending = controller.pending_animation
+        if pending and (
+            call.data["key"] == pending.key or call.data.get("preset") in SCENES
+        ):
+            controller.pending_animation = None
         try:
             controller.lamp.apply(call.service, now, **call.data)
         except ValueError as err:

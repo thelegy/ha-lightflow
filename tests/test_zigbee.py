@@ -1,5 +1,6 @@
 """Route real HA composite commands with a simulated Zigbee2MQTT bridge."""
 
+import asyncio
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -17,7 +18,7 @@ B = "0x0000000000000002"
 
 
 @pytest.mark.parametrize("mapped", [False, True])
-async def test_composite_routing(hass, monkeypatch, mapped):
+async def test_composite_routing(hass, monkeypatch, mapped, tmp_path):
     registry = er.async_get(hass)
     mqtt = SimpleNamespace(
         async_wait_for_mqtt_client=AsyncMock(return_value=not mapped),
@@ -94,6 +95,44 @@ async def test_composite_routing(hass, monkeypatch, mapped):
 
     publish(A, B)
     assert not registry.async_get(group).hidden
+    if not mapped:
+        directory = tmp_path / "lightflow"
+        directory.mkdir()
+        (directory / "dance.ts").write_text("""
+        import {animation} from 'lightflow/v1'
+        animation({id:'dance', name:'Dance', async run({light}) {
+            await light.fade({brightness:80}, 1)
+            await light.fade({brightness:20}, 1)
+            await light.members[1].fade({brightness:90}, 1)
+        }})
+        """)
+        with monkeypatch.context() as fixed:
+            now = hass.loop.time()
+            fixed.setattr(hass.loop, "time", lambda: now)
+            await hass.services.async_call(
+                "lightflow",
+                "animate",
+                {
+                    "entity_id": "light.room",
+                    "key": "demo",
+                    "collection": "dance",
+                    "animation": "dance",
+                },
+                blocking=True,
+            )
+            assert [c.args[1] for c in send.call_args_list] == [group]
+            for expected in [group, members[1]]:
+                send.reset_mock()
+                now += 1
+                await asyncio.sleep(0)
+                await hass.async_block_till_done()
+                assert [c.args[1] for c in send.call_args_list] == [expected]
+            await hass.services.async_call(
+                "lightflow",
+                "release",
+                {"entity_id": "light.room", "key": "demo"},
+                blocking=True,
+            )
     if mapped:
         assert await command(180) == members
         assert sorted(c.args[2] for c in send.call_args_list) == [90, 180]

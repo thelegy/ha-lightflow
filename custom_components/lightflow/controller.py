@@ -100,6 +100,7 @@ class Controller:
         self._lock = asyncio.Lock()
         self._generation = 0
         self._closed = False
+        self.pending_animation = None
 
     def _daylight(self, seconds: float) -> float:
         """Project from HA's last reading, which can be several fades old."""
@@ -212,6 +213,10 @@ class Controller:
     async def async_close(self) -> None:
         """Invalidate pending work and drain any service calls already sent."""
         self._closed = True
+        self.pending_animation = None
+        if self.lamp.detach:
+            self.lamp.detach()
+            self.lamp.detach = None
         self._cancel_timer()
         async with self._lock:
             pass
@@ -223,6 +228,7 @@ class Controller:
         transition: float | None = None,
         replay: bool = False,
         timed: bool = False,
+        animation_step: bool = False,
     ) -> None:
         """Reconcile the latest intent, discarding changes superseded while busy."""
         was_following_sun = self.following_sun
@@ -261,6 +267,15 @@ class Controller:
                 join = self.join if changed or replay else None
                 if blackout:
                     join = 0
+                elif animation_step and self.lamp.scene_key in (
+                    frame.owner,
+                    frame.color_owner,
+                ):
+                    # An SDK fade already includes its own transition duration.
+                    join = transition
+                elif animation_step:
+                    # A hidden cue must not retime a notification or manual fade.
+                    transition = None
                 elif transition is not None:
                     join = transition
                 elif context is not None and join is None and not frame.animated:

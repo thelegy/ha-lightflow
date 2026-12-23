@@ -1,6 +1,7 @@
 [dependency-groups]
 dev = [
     "homeassistant==2026.12.2",
+    "wasmtime==51.0.0",
     "pytest>=9",
     "pytest-asyncio>=1",
     "ruff==0.17.8",
