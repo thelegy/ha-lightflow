@@ -287,7 +287,7 @@ class LightflowConfigFlow(MappingSteps, ConfigFlow, domain=DOMAIN):
         if not entry:
             self._abort_if_unique_id_configured()
         errors = {}
-        curves = library(entry.data) if entry and "advanced" in entry.data else {}
+        curves = library(entry.data) if entry else {}
         if user_input is None:
             self._original_curves = curves
         sources = physical_ids(entry) if entry else {}

@@ -674,30 +674,17 @@ async def test_hub_curves_adjust_color_only(hass, add_bulb):
     assert bulb.color_temp_kelvin == 3480
 
 
-async def test_import_curves_once(hass):
-    from homeassistant.helpers.storage import Store
-
-    from custom_components.lightflow.curves import CURVES
-
+async def test_stale_hub_form_preserves_panel_edits(hass):
     entries = hass.config_entries
     form = await entries.flow.async_init(DOMAIN, context={"source": "user"})
     hub = (await entries.flow.async_configure(form["flow_id"], {}))["result"]
     await hass.async_block_till_done()
-    await entries.async_unload(hub.entry_id)
-    curve = {"name": "Evening", "segments": [[0, 0, 1, 1, 1, 1]]}
-    await Store(hass, 1, CURVES).async_save({"old": {**curve, "revision": "v1"}})
-    data = dict(hub.data)
-    del data["advanced"]
-    entries.async_update_entry(hub, data={**data, "daylight_curve": "old"})
-    await entries.async_setup(hub.entry_id)
-    assert hub.data["advanced"]["yaml"]["curves"] == {"old": curve}
-    assert hub.data["daylight_curve"] == "old"
     form = await entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_RECONFIGURE, "entry_id": hub.entry_id}
     )
-    entries.async_update_entry(hub, data={**data, "advanced": {"yaml": {"curves": {}}}})
+    curve = {"name": "Evening", "segments": [[0, 0, 1, 1, 1, 1]]}
+    advanced = {"yaml": {"curves": {"evening": curve}}}
+    entries.async_update_entry(hub, data={**hub.data, "advanced": advanced})
     result = await entries.flow.async_configure(form["flow_id"], {})
     assert result["reason"] == "curves_changed"
-    await hass.async_block_till_done()
-    await entries.async_reload(hub.entry_id)
-    assert hass.data[CURVES] == {}
+    assert hub.data["advanced"] == advanced

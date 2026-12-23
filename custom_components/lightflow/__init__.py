@@ -22,7 +22,7 @@ from .const import (
     DOMAIN,
     HUB,
 )
-from .curves import CURVES, async_load_curves, async_setup_curves, library
+from .curves import CURVES, async_setup_curves, library
 from .entity_ids import TRANSFERS, physical_ids, sync_transfers
 from .names import async_sync_raw_names
 from .services import async_setup_services
@@ -50,7 +50,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             hass.config_entries.async_update_entry(
                 entry, data={**entry.data, CONF_RAW_NAMES: names}
             )
-        await async_load_curves(hass, entry)
+        hass.data[CURVES] = library(entry.data)
         entry.async_on_unload(entry.add_update_listener(_hub_listener(entry)))
     registry = er.async_get(hass)
     members = set(physical_ids(entry).values())
@@ -194,14 +194,15 @@ def _migrate_layout(entry: ConfigEntry) -> dict[str, Any]:
 
 def _hub_listener(entry):
     """Keep active fades running when only the curve library changes."""
-    initial = entry.data
+
+    def settings(data):
+        return {k: v for k, v in data.items() if k != "advanced"}
+
+    initial = settings(entry.data)
     subentries = entry.subentries
 
     async def updated(hass, entry):
-        if entry.subentries != subentries or entry.data != {
-            **initial,
-            "advanced": entry.data["advanced"],
-        }:
+        if entry.subentries != subentries or settings(entry.data) != initial:
             await hass.config_entries.async_reload(entry.entry_id)
             return
         previous = hass.data[CURVES]

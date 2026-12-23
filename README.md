@@ -86,7 +86,7 @@ After saving your first curve, open **Hub settings → Open integration** and ch
 
 **Linear** keeps the original response. Editing a shared curve updates all its uses. Renaming it keeps its assignments. Switch the hub to another curve before deleting one it uses.
 
-**Reconfigure → Advanced configuration** opens the same library as YAML. Home Assistant stores the parsed data in the hub config entry, so formatting and comments are not preserved. Existing hubs import their previous library once. The old file is left untouched.
+**Reconfigure → Advanced configuration** opens the same library as YAML. Home Assistant stores the parsed data in the hub config entry, so formatting and comments are not preserved.
 
 ```yaml
 curves:

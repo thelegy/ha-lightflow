@@ -8,7 +8,6 @@ import probatio
 from homeassistant.components import frontend, panel_custom, websocket_api
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN, HUB
 
@@ -70,7 +69,7 @@ def advanced(curves):
 
 
 def library(data):
-    return data["advanced"]["yaml"]["curves"]
+    return data["advanced"]["yaml"]["curves"] if "advanced" in data else {}
 
 
 def validate_yaml(config):
@@ -102,20 +101,6 @@ def validate_yaml(config):
         if not valid(curve["segments"]):
             return "invalid_segments"
     return None
-
-
-async def async_load_curves(hass, entry):
-    """Import the old store once. Keep the original file for rollback."""
-    if "advanced" not in entry.data:
-        old = await Store(hass, 1, CURVES).async_load() or {}
-        curves = {
-            key: {"name": c["name"], "segments": c["segments"]}
-            for key, c in old.items()
-        }
-        hass.config_entries.async_update_entry(
-            entry, data={**entry.data, "advanced": advanced(curves)}
-        )
-    hass.data[CURVES] = library(entry.data)
 
 
 def _revision(curve):
@@ -159,7 +144,7 @@ async def async_setup_curves(hass: HomeAssistant) -> None:
     @callback
     def handle(hass, connection, msg):
         hub = hass.config_entries.async_entry_for_domain_unique_id(DOMAIN, HUB)
-        curves = dict(library(hub.data)) if hub and "advanced" in hub.data else {}
+        curves = dict(library(hub.data)) if hub else {}
         bindings = {k: hub.data.get(k, LINEAR) for k in FIELDS} if hub else {}
         key = msg.get("key")
 
@@ -167,7 +152,7 @@ async def async_setup_curves(hass: HomeAssistant) -> None:
             connection.send_error(msg["id"], "invalid_curve", reason)
 
         writing = msg.get("delete") or "segments" in msg
-        if writing and (not hub or "advanced" not in hub.data):
+        if writing and not hub:
             return error("Set up the Lightflow hub first.")
         if key is not None and (
             key not in curves or _revision(curves[key]) != msg.get("revision")
