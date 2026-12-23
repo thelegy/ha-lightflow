@@ -626,18 +626,17 @@ async def test_takeover_skips_switches_and_unregistered_lights(hass):
 
 async def test_hub_curves_adjust_color_only(hass, add_bulb):
     from homeassistant.components.light import ColorMode
-    from homeassistant.helpers.dispatcher import async_dispatcher_send
-
-    from custom_components.lightflow.curves import CURVES
 
     bulb = await add_bulb("light.desk", modes={ColorMode.COLOR_TEMP})
     flow = hass.config_entries.flow
     form = await flow.async_init(DOMAIN, context={"source": "user"})
-    hub = (await flow.async_configure(form["flow_id"], {}))["result"]
-    await hass.async_block_till_done()
     # x=t, y=t³. Missing sun yields 0.5 before applying the daylight curve.
     curve = {"name": "Evening", "segments": [[1 / 3, 0, 2 / 3, 0, 1, 1]]}
-    hass.data[CURVES]["evening"] = curve
+    result = await flow.async_configure(
+        form["flow_id"], {"advanced": {"yaml": {"curves": {"evening": curve}}}}
+    )
+    hub = result["result"]
+    await hass.async_block_till_done()
     form = await flow.async_init(
         DOMAIN, context={"source": SOURCE_RECONFIGURE, "entry_id": hub.entry_id}
     )
@@ -661,7 +660,31 @@ async def test_hub_curves_adjust_color_only(hass, add_bulb):
     await hass.async_block_till_done()
     assert bulb.brightness == 204
     assert bulb.color_temp_kelvin == round(2000 + (700 + 2300 * 0.5**3) * 0.8**3)
-    curve["segments"] = [[0, 0, 1, 1, 1, 1]]
-    async_dispatcher_send(hass, CURVES, "evening")
+    form = await flow.async_init(
+        DOMAIN, context={"source": SOURCE_RECONFIGURE, "entry_id": hub.entry_id}
+    )
+    fid = form["flow_id"]
+    invalid = await flow.async_configure(fid, {"advanced": {"yaml": {"curves": {}}}})
+    assert invalid["errors"] == {"base": "curve_in_use"}
+    edited = {"name": "Evening", "segments": [[0, 0, 1, 1, 1, 1]]}
+    await flow.async_configure(
+        fid, {"advanced": {"yaml": {"curves": {"evening": edited}}}}
+    )
     await hass.async_block_till_done()
     assert bulb.color_temp_kelvin == 3480
+
+
+async def test_stale_hub_form_preserves_panel_edits(hass):
+    entries = hass.config_entries
+    form = await entries.flow.async_init(DOMAIN, context={"source": "user"})
+    hub = (await entries.flow.async_configure(form["flow_id"], {}))["result"]
+    await hass.async_block_till_done()
+    form = await entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_RECONFIGURE, "entry_id": hub.entry_id}
+    )
+    curve = {"name": "Evening", "segments": [[0, 0, 1, 1, 1, 1]]}
+    advanced = {"yaml": {"curves": {"evening": curve}}}
+    entries.async_update_entry(hub, data={**hub.data, "advanced": advanced})
+    result = await entries.flow.async_configure(form["flow_id"], {})
+    assert result["reason"] == "curves_changed"
+    assert hub.data["advanced"] == advanced

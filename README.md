@@ -86,6 +86,18 @@ After saving your first curve, open **Hub settings → Open integration** and ch
 
 **Linear** keeps the original response. Editing a shared curve updates all its uses. Renaming it keeps its assignments. Switch the hub to another curve before deleting one it uses.
 
+**Reconfigure → Advanced configuration** opens the same library as YAML. Home Assistant stores the parsed data in the hub config entry, so formatting and comments are not preserved.
+
+```yaml
+curves:
+  evening:
+    name: Evening
+    segments:
+      - [0.25, 0.1, 0.25, 1, 1, 1]
+```
+
+Keep each ID (here, `evening`) stable when renaming a curve. Each segment lists the x and y coordinates of two handles followed by its endpoint. Start at (0, 0), keep each handle within its segment’s horizontal span and finish at (1, 1). Save and reopen the form to select newly added curves.
+
 [Curve editor](docs/curves.png) · [Hub configuration](docs/hub.png)
 
 ## Control the lamp
