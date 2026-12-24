@@ -534,7 +534,8 @@ async def test_nested_flashes_restore_the_source_while_color_continues(hass):
         (8, 0.2),
     ]
     assert all(cue.time + cue.duration == 9 for cue in cues)
-    assert all(evaluate(cue.color, 2000, 1) == 4000 for cue in cues)
+    assert evaluate(cues[0].color, 2000, 1) == 4000
+    assert all(cue.color is None for cue in cues[1:])
 
 
 async def test_sparkle_only_interrupts_chosen_lamp(hass):
@@ -578,10 +579,11 @@ async def test_mixed_fade_keeps_its_source_and_final_target(
         yield fade(0, 0.8)
     }
     animation({ id: "demo", name: "Demo", *run() {
-        yield light({
-            brightness: mix(fade(60, 30), 100, flare),
+        const background = light({
+            brightness: fade(60, 30),
             color: [hold(2), hs(120), fade(hs(240), 1)]
         })
+        yield mix(background, {brightness: 100}, flare)
     }})
     """)
     start = hass.loop.time()
@@ -614,8 +616,7 @@ async def test_mixed_fade_keeps_its_source_and_final_target(
             # The color jump and its follow-up leave the dimmer's deadline alone.
             assert not bulb.calls
             assert color.calls[-1][1]["transition"] == pytest.approx(duration)
-            if elapsed > 2:
-                assert color.calls[-1][1]["hs_color"] == (240, 100)
+            assert color.calls[-1][1]["hs_color"] == (120 if elapsed == 2 else 240, 100)
             continue
         assert len(bulb.calls) == 1
         data = bulb.calls.pop()[1]
@@ -674,14 +675,18 @@ async def test_whole_light_mix_samples_each_lamps_own_source(hass):
     )
     cues, done = decode(batch, 2, -1, 4_000_000, 2)
     assert done
-    first, second = cues
-    assert (first.member, first.duration, second.time, second.duration) == (-1, 1, 1, 1)
-    assert evaluate(first.level, 0.2, 1) == evaluate(second.level, 0.2, 0) == 0.75
-    assert evaluate(first.level, 0.6, 1) == evaluate(second.level, 0.6, 0) == 0.85
-    assert evaluate(first.color, 2000, 0) == 2400
-    assert evaluate(first.color, 6000, 0) == 4000
-    assert evaluate(second.color, 2000, 1) == 4000
-    assert evaluate(second.level, 0.2, 1) == 0.9
+    brightness, color = cues
+    assert [(cue.member, cue.time, cue.duration) for cue in cues] == [
+        (-1, 0, 2),
+        (-1, 0, 1),
+    ]
+    assert brightness.color is None and color.level is None
+    assert evaluate(brightness.level, 0.2, 0.5) == 0.75
+    assert evaluate(brightness.level, 0.6, 0.5) == 0.85
+    assert evaluate(brightness.level, 0.2, 1) == 0.9
+    assert evaluate(color.color, 2000, 0) == 2400
+    assert evaluate(color.color, 6000, 0) == 4000
+    assert evaluate(color.color, 2000, 1) == 4000
 
 
 async def test_factories_replay_on_a_shared_virtual_clock(hass):

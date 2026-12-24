@@ -202,6 +202,13 @@ function rampEnd(path) {
   return end
 }
 
+// Once all ramps on a channel end, their targets are already on the lamp.
+function endpoint(_key, node) {
+  return Array.isArray(node) && node[0] === "fade" && node[2] <= time
+    ? node[4]
+    : node
+}
+
 // A nested input keeps symbolic paths. Only the outermost operator emits cues.
 // Absolute ramp times preserve the original trajectory across sibling deadlines.
 function* combine(item, kind, out) {
@@ -217,8 +224,7 @@ function* combine(item, kind, out) {
   const children = inputs.map((input, i) =>
     walk(input, type === "mix" && i !== 2 ? kind : "number", branches[i]),
   )
-  const driven = new Set()
-  let previous
+  const previous = {}
   function update(until) {
     const values = {}
     for (const channel of ["brightness", "color"]) {
@@ -239,26 +245,52 @@ function* combine(item, kind, out) {
         // An untouched channel stays omitted. After a flash, returning to
         // the source is itself a change that the lamp needs to receive.
         if (out.paths) out.paths[channel] = source[channel]
-        else if (driven.has(channel)) values[channel] = source[channel]
+        else if (previous[channel] !== undefined)
+          values[channel] = source[channel]
       } else if (out.paths) {
         out.paths[channel] =
           until === time ? settled(type, args) : [type, ...args]
       } else {
-        driven.add(channel)
         values[channel] = [type, ...args]
       }
     }
     if (out.paths || !Object.keys(values).length) return
-    const signature = JSON.stringify(values)
-    if (signature === previous) return
-    const deadline = Math.min(rampEnd(values.brightness), rampEnd(values.color))
-    const sent = new Set()
+    // A color change must not replace an unchanged brightness track or
+    // shorten its ramp. Combine channels only when their deadlines agree.
+    const levelEnd = rampEnd(values.brightness)
+    const colorEnd = rampEnd(values.color)
     const command = {}
-    for (const [channel, path] of Object.entries(values))
+    for (const [channel, path] of Object.entries(values)) {
+      const last = previous[channel]
+      previous[channel] = path
+      const deadline = channel === "brightness" ? levelEnd : colorEnd
+      if (
+        last &&
+        JSON.stringify(path) ===
+          JSON.stringify(
+            last,
+            deadline === Infinity && rampEnd(last) === time ? endpoint : null,
+          )
+      )
+        continue
+      const sent = new Set()
       command[channel] = snapshot(path, sent)
-    out.emit(command, deadline === Infinity ? until : deadline)
-    for (const path of sent) path.length = 2
-    previous = sent.size ? JSON.stringify(values) : signature
+      for (const saved of sent) saved.length = 2
+    }
+    if (!Object.keys(command).length) return
+    if (
+      levelEnd !== Infinity &&
+      colorEnd !== Infinity &&
+      levelEnd !== colorEnd
+    ) {
+      if (command.brightness !== undefined)
+        out.emit({ brightness: command.brightness }, levelEnd)
+      if (command.color !== undefined)
+        out.emit({ color: command.color }, colorEnd)
+    } else {
+      const deadline = Math.min(levelEnd, colorEnd)
+      out.emit(command, deadline === Infinity ? until : deadline)
+    }
   }
   const start = time
   for (const until of parallel(children)) {
