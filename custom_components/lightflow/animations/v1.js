@@ -169,7 +169,7 @@ function output(member) {
   }
 }
 
-// A finished child can become the starting value of the next iteration.
+// A settled channel can become the starting value of the next iteration.
 // Send any unresolved value once, then refer to its per-lamp result by id.
 function settled(type, args) {
   if (type === "mix") {
@@ -237,6 +237,13 @@ function* combine(item, kind, out) {
         ({ paths }, i) =>
           paths[type === "mix" && i === 2 ? "brightness" : channel],
       )
+      if (out.paths) {
+        // Keep a settled value (including its per-lamp slot) across changes
+        // to the other channel, even when that change finishes the child.
+        const last = previous[channel]
+        if (last && args.every((value, i) => value === last[i])) continue
+        previous[channel] = args
+      }
       if (
         type === "mix" &&
         args[0] === source[channel] &&
@@ -248,8 +255,9 @@ function* combine(item, kind, out) {
         else if (previous[channel] !== undefined)
           values[channel] = source[channel]
       } else if (out.paths) {
+        const path = [type, ...args]
         out.paths[channel] =
-          until === time ? settled(type, args) : [type, ...args]
+          rampEnd(path) === Infinity ? settled(type, args) : path
       } else {
         values[channel] = [type, ...args]
       }

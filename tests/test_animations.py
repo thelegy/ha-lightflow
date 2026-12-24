@@ -799,20 +799,25 @@ async def test_composed_holds_preserve_native_transitions(hass):
     import {animation, light, distribute, mix, fade, hold, repeat, max, hs} from 'lightflow/v1'
     const bg = [20, fade(60, 30)]
     const idle = repeat(hold(1), 30)
+    const inner = mix(light({brightness: 10, color: [hold(2), hs(120)]}), {brightness: 30}, 0.5)
     animation({ id: "holds", name: "Holds", run: () => distribute(i => [
         mix(light({brightness: bg, color: hs(30)}), {brightness:100, color:hs(40)}, idle),
         light({brightness: max(bg, mix(0, 100, idle))}),
         light({brightness: mix(bg, 100, repeat([0.2, hold(1)], 30))}),
         light({brightness: mix(20, 100, idle)}),
+        mix(inner, {brightness: 100}, fade(1, 30)),
     ][i]) })
     """
     batch = await runtime.request(
-        "holds", source=source, animation="holds", members=4, until=30_000_000
+        "holds", source=source, animation="holds", members=5, until=30_000_000
     )
-    cues, done = decode(batch, 4, -1, 30_000_000, 1)
+    cues, done = decode(batch, 5, -1, 30_000_000, 1)
     assert done
-    assert [(cue.member, cue.time) for cue in cues] == [(i, 0) for i in range(4)]
+    assert [(cue.member, cue.time) for cue in cues[:-1]] == [(i, 0) for i in range(5)]
     assert [cue.duration for cue in cues[:3]] == [30, 30, 30]
+    # Finishing the inner mix on a color jump must leave brightness running.
+    jump = cues[-1]
+    assert (jump.member, jump.time, jump.level) == (4, 2, None)
 
 
 async def test_interrupting_a_curve_cancels_pending_pieces(
