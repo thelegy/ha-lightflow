@@ -122,7 +122,13 @@ If you control a light or switch directly in Home Assistant, Lightflow yields th
 
 ## Write your own animations
 
-Copy [ocean.ts](animations/ocean.ts) to `/config/lightflow/ocean.ts` (create the directory if needed). In **Developer tools → Actions**, run this example with your own Lightflow entity.
+1. Create a `lightflow` folder next to Home Assistant’s `configuration.yaml`. Copy [ocean.ts](animations/ocean.ts) into it, usually at `/config/lightflow/ocean.ts`.
+2. Open a Lightflow lamp with at least one dimmer that supports native transitions. In **Effect**, choose **ocean/wave** for a staggered wave across the members or **ocean/tide** to fade them together. Choose **Off** to stop.
+3. Add, edit or remove `.ts` files in that folder at any time. Lightflow checks for changes every five seconds. Each effect uses the filename without `.ts` and the registered ID, so two files can safely use the same ID. Edits take effect the next time you start playback.
+
+Discovery evaluates each changed collection in the isolated worker to read its registrations. Only install files you trust. If a collection fails to load, check the Home Assistant logs and correct the file. The first scan or playback can take a few extra seconds while the worker starts.
+
+To set a speed or release an animation by key, use **Developer tools → Actions** with your own Lightflow entity.
 
 ```yaml
 action: lightflow.animate
@@ -135,7 +141,7 @@ data:
   speed: 1
 ```
 
-Choose `tide` instead of `wave` to fade all members together. Use [the TypeScript starter project](animations/README.md) to write and type-check your own collections. Each start reads the file again. The first run starts a shared worker and can take a few seconds.
+Use [the TypeScript starter project](animations/README.md) to write and type-check your own collections. Custom animations stop on reload or restart. The bundled [breathe and spectrum animations](custom_components/lightflow/animations/presets.ts) resume in phase.
 
 To stop playback and release the scene, target the same lamp with the same key.
 

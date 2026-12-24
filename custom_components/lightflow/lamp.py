@@ -5,6 +5,7 @@ from dataclasses import replace
 from math import inf
 from typing import Any
 
+from .animations.library import Loop
 from .const import PULSE, SCENES
 from .engine import Color, ColorFade, Demand, Frame, Layout, Track, resolve
 from .output import as_xy
@@ -113,8 +114,11 @@ class Lamp:
         self._scene_base = held
         self.scene_key = key
 
-    def start_animation(self, key: str, detach: Callable[[], None]) -> None:
-        self._prepare_scene(key, self.manual_target == 0)
+    def start_animation(
+        self, key: str, detach: Callable[[], None], effect: str, *, keep_manual: bool
+    ) -> None:
+        self._prepare_scene(key, keep_manual)
+        self.scene = effect
         self.detach = detach
         self.requests[key] = Demand(key, "scene")
 
@@ -168,17 +172,13 @@ class Lamp:
                 )
         self.requests[key] = Demand(key, "scene", brightness, tint)
 
-    def _start_scene(
-        self, key: str, preset: str, start: float, *, keep_manual: bool = False
+    def start_loop(
+        self, key: str, preset: str, start: float, loop: Loop, *, keep_manual: bool
     ) -> None:
         self._prepare_scene(key, keep_manual)
         self.scene = preset
-        level = Track(start, ((0, 0.2), (30, 0.8), (60, 0.2)))
-        color = None
-        if preset == "spectrum":
-            color = Track(
-                start, ((0, (0, 90)), (20, (120, 90)), (40, (240, 90)), (60, (0, 90)))
-            )
+        level = Track(start, loop.levels)
+        color = Track(start, loop.colors) if loop.colors else None
         self.requests[key] = Demand(key, "scene", level, color)
 
     def manual(
@@ -190,9 +190,6 @@ class Lamp:
         transition: float = 0,
     ) -> float | None:
         """Apply a dashboard edit and return the duration for the next command."""
-        if effect in SCENES:
-            self._start_scene("scene", effect, now)
-            return None
         active = self.active(now)
         # A pulse must not become a permanent level when stopping a scene.
         current = resolve(now, (d for d in active if d.source != "notification")).level
@@ -248,7 +245,7 @@ class Lamp:
             return
         if key == "manual" and not (service == "request" and source == "manual"):
             raise ValueError("The manual key is reserved for manual requests")
-        if key == "scene" and not (service == "play" and preset in SCENES):
+        if key == "scene":
             raise ValueError("The scene key is reserved for looping presets")
         active = self.active(now)
         if service == "request":
@@ -285,8 +282,6 @@ class Lamp:
             self.requests[key] = Demand(
                 key, "notification", pulse, 2700, now + pulse.duration
             )
-        elif service == "play" and preset in SCENES:
-            self._start_scene(key, preset, now, keep_manual=self.manual_target == 0)
         elif service == "inhibit":
             self._release(key)
             self.inhibitors[key] = set(data["sources"]) - {"blackout"}
@@ -307,7 +302,7 @@ class Lamp:
             for d in self.requests.values()
             if d.source == "blackout" and d.until == inf
         ]
-        if self.scene_key and self.scene:
+        if self.scene_key and self.scene in SCENES:
             track = self.requests[self.scene_key].level
             assert isinstance(track, Track)
             data["scene"] = {
@@ -318,7 +313,13 @@ class Lamp:
         return data
 
     def restore(
-        self, data: dict[str, Any], now: float, wall_time: float, *, adaptive: bool
+        self,
+        data: dict[str, Any],
+        now: float,
+        wall_time: float,
+        *,
+        adaptive: bool,
+        loop: Loop | None = None,
     ) -> None:
         """Reconstruct durable requests on this process's monotonic clock."""
         self.last_level = data.get("last_level", 1.0)
@@ -334,10 +335,11 @@ class Lamp:
                     self.requests[key] = Demand(key, key, target["level"], color)
         for key in data.get("blackouts", []):
             self.requests[key] = Demand(key, "blackout", 0)
-        if scene := data.get("scene"):
-            self._start_scene(
+        if loop and (scene := data.get("scene")):
+            self.start_loop(
                 scene["key"],
                 scene["preset"],
                 now - (wall_time - scene["start"]),
+                loop,
                 keep_manual=True,
             )

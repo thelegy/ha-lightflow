@@ -4,7 +4,6 @@ import asyncio
 import logging
 from collections import deque
 from functools import partial
-from pathlib import Path
 from uuid import uuid4
 
 from homeassistant.core import Context, callback
@@ -12,35 +11,26 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
 from ..controller import Controller
 from ..engine import Layout
+from .library import Library, read_collection
 from .model import Cue, decode
-from .runtime import Runtime
 
 _LOGGER = logging.getLogger(__name__)
 _WINDOW = 5  # refill one window ahead of playback
 
 
-def _read(directory: str, collection: str) -> str:
-    path = Path(directory) / f"{collection}.ts"
-    if path.is_symlink() or not path.is_file():
-        raise ValueError(f"No animation collection {collection}.ts")
-    with path.open("rb") as file:
-        data = file.read(65537)
-    if len(data) > 65536:
-        raise ValueError("Animation collection exceeds 64 KiB")
-    return data.decode()
-
-
 class Playback:
     def __init__(
         self,
-        runtime: Runtime,
+        library: Library,
         targets: dict[Controller, tuple[Layout, str] | None],
-        key: str,
+        key: str | None,
         speed: float,
     ):
-        self.runtime = runtime
-        self.hass = runtime.hass
-        self.key = key
+        self.library = library
+        self.runtime = library.runtime
+        self.hass = library.hass
+        self.dashboard = key is None
+        self.key = key or "scene"
         self.speed = speed
         self.id = uuid4().hex
         self.targets = list(targets)
@@ -62,34 +52,41 @@ class Playback:
         if self.done:
             await self.runtime.request(self.id)
 
-    async def start(self, collection, animation):
-        if self.key in ("manual", "scene", "base"):
+    async def start(self, collection, animation, context):
+        if self.key in ("manual", "base") or (
+            self.key == "scene" and collection and not self.dashboard
+        ):
             raise ServiceValidationError("Use a non-reserved animation key")
         if not 0.1 <= self.speed <= 10:
             raise ServiceValidationError("Speed must be between 0.1 and 10")
         if not self.targets:
             raise ServiceValidationError("Select a dimmer supporting transitions")
+        effect = animation if collection is None else f"{collection}/{animation}"
+        manual = {c: c.lamp.requests.get("manual") for c in self.targets}
         for controller in self.targets:
             controller.pending_animation = self
         try:
-            source = await self.hass.async_add_executor_job(
-                _read, self.hass.config.path("lightflow"), collection
-            )
-            await self._fill(
-                2 * _WINDOW,
-                source=source,
-                animation=animation,
-                members=len(self.targets),
-            )
+            if collection is None:
+                loop = await self.library.loop(animation)
+            else:
+                source = await self.hass.async_add_executor_job(
+                    read_collection, self.library.directory / f"{collection}.ts"
+                )
+                await self._fill(
+                    2 * _WINDOW,
+                    source=source,
+                    animation=animation,
+                    members=len(self.targets),
+                )
             self.active = {c for c in self.targets if c.pending_animation is self}
             if not self.active:
-                await self._drop()
+                if collection is not None:
+                    await self._drop()
                 return
         except (ValueError, TypeError, OSError, HomeAssistantError) as err:
-            await self._drop()
-            raise ServiceValidationError(
-                f"Cannot play {collection}/{animation}: {err}"
-            ) from err
+            if collection is not None:
+                await self._drop()
+            raise ServiceValidationError(f"Cannot play {effect}: {err}") from err
         finally:
             for controller in self.targets:
                 if controller.pending_animation is self:
@@ -106,12 +103,31 @@ class Playback:
                 for c in self._targets(cue):
                     if mapping := self.mappings[c]:
                         self._seed(mapping[0], self.start_time)
-        for controller in self.active:
-            controller.lamp.start_animation(self.key, partial(self.detach, controller))
-            controller.managed = True
+        for c in self.active:
+            c.managed = True
+            if self.dashboard:
+                c.yielded.clear()
+            # Preserve manual edits made while the worker was compiling.
+            keep = not self.dashboard and (
+                c.lamp.manual_target == 0
+                or c.lamp.requests.get("manual") is not manual[c]
+            )
+            if collection is None:
+                c.lamp.start_loop(
+                    self.key, animation, self.start_time, loop, keep_manual=keep
+                )
+            else:
+                c.lamp.start_animation(
+                    self.key, partial(self.detach, c), effect, keep_manual=keep
+                )
+        if collection is None:
+            await asyncio.gather(
+                *(c.async_refresh(context, replay=True) for c in self.active)
+            )
+            return
         self.next_dispatch = self.start_time
         self._schedule_refill()
-        await self._dispatch(initial=True)
+        await self._dispatch(initial=True, context=context)
 
     def _targets(self, cue: Cue) -> set[Controller]:
         return (
@@ -182,7 +198,7 @@ class Playback:
     def _due(self):
         self.hass.async_create_task(self._dispatch(), "Play Lightflow animation")
 
-    async def _dispatch(self, initial=False):
+    async def _dispatch(self, initial=False, context=None):
         now = self.hass.loop.time()
         changed = dict.fromkeys(self.active, False) if initial else {}
         # A late timer folds missed cues into the current logical state. Never
@@ -206,11 +222,18 @@ class Playback:
                     changed.get(controller, False) or cue.duration == 0
                 )
         self.next_dispatch = now + 0.05
-        context = Context()
+        context = context or Context()
         await asyncio.gather(
             *(
-                c.async_refresh(
-                    context, animation_step=True, transition=0 if immediate else None
+                # Claim the controller before a simultaneous fade timer can
+                # dispatch this cue outside the shared Zigbee context.
+                self.hass.async_create_task(
+                    c.async_refresh(
+                        context,
+                        animation_step=True,
+                        transition=0 if immediate else None,
+                    ),
+                    eager_start=True,
                 )
                 for c, immediate in changed.items()
             )

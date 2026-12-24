@@ -70,7 +70,7 @@ class Controller:
         self,
         hass: HomeAssistant,
         config: Mapping[str, Any],
-        publish: Callable[[Frame], None],
+        publish: Callable[[Frame, Context | None], None],
     ) -> None:
         self.hass = hass
         self.send = partial(async_send, hass)
@@ -246,7 +246,7 @@ class Controller:
             frame = self.frame = resolve(
                 now, active if faders else self.lamp.steady(active)
             )
-            self.publish(frame)
+            self.publish(frame, context)
             blackout = any(d.source == "blackout" for d in active)
             ready = {
                 m

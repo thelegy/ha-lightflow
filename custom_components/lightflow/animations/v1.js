@@ -151,5 +151,10 @@ function take() {
 }
 
 Object.defineProperty(globalThis, "__lightflow", {
-  value: Object.freeze({ start, step, take }),
+  value: Object.freeze({
+    start,
+    step,
+    take,
+    ids: () => JSON.stringify([...definitions.keys()]),
+  }),
 })

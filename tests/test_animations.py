@@ -7,6 +7,7 @@ import pytest
 from homeassistant.components.light import ColorMode
 from homeassistant.exceptions import HomeAssistantError
 
+from custom_components.lightflow.animations.library import LIBRARY
 from custom_components.lightflow.animations.runtime import Runtime
 
 OCEAN = Path(__file__).parents[1] / "animations/ocean.ts"
@@ -239,19 +240,17 @@ async def test_animation_starts_from_shared_composite_level(
         }})
     }
     """)
+    await hass.data[LIBRARY].scan()
+    await hass.async_block_till_done()
+    assert "rise/rise5" in hass.states.get("light.room").attributes["effect_list"]
     now = hass.loop.time()
     monkeypatch.setattr(hass.loop, "time", lambda: now)
 
     async def rise(delay):
         await hass.services.async_call(
-            "lightflow",
-            "animate",
-            {
-                "entity_id": "light.room",
-                "key": "demo",
-                "collection": "rise",
-                "animation": f"rise{delay}",
-            },
+            "light",
+            "turn_on",
+            {"entity_id": "light.room", "effect": f"rise/rise{delay}"},
             blocking=True,
         )
         if delay:
@@ -271,3 +270,42 @@ async def test_animation_starts_from_shared_composite_level(
     # While the replacement waits, both lamps return to their base levels
     # (one on and one off), so the second fade also starts at 50%.
     await rise(5)
+
+
+async def test_effect_picker_discovers_and_refreshes_collections(
+    hass, add_bulb, add_lamp, tmp_path
+):
+    directory = tmp_path / "lightflow"
+    directory.mkdir()
+    (directory / "broken.ts").write_text("throw Error('broken')")
+    path = directory / "ocean.ts"
+    path.write_text(OCEAN.read_text())
+    bulb = await add_bulb("light.desk", brightness=128)
+    await add_lamp(bulb)
+
+    def effects():
+        return hass.states.get("light.study").attributes["effect_list"]
+
+    assert effects() == ["off", "breathe", "spectrum", "ocean/tide", "ocean/wave"]
+    await hass.services.async_call(
+        "light", "turn_off", {"entity_id": "light.study"}, blocking=True
+    )
+
+    async def select(effect):
+        await hass.services.async_call(
+            "light",
+            "turn_on",
+            {"entity_id": "light.study", "effect": effect},
+            blocking=True,
+        )
+        await hass.async_block_till_done()
+        assert hass.states.get("light.study").attributes["effect"] == effect
+
+    await select("ocean/tide")
+    assert bulb.brightness == 204
+    await select("off")
+    await select("spectrum")
+    path.unlink()
+    (directory / "new.ts").write_text(OCEAN.read_text())
+    await hass.data[LIBRARY].scan()
+    assert effects() == ["off", "breathe", "spectrum", "new/tide", "new/wave"]

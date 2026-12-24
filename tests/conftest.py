@@ -105,3 +105,10 @@ def add_lamp(hass):
         return entry.entry_id
 
     return add
+
+
+@pytest.fixture
+def breathe():
+    from custom_components.lightflow.animations.library import Loop
+
+    return Loop(((0, 0.2), (30, 0.8), (60, 0.2)))
