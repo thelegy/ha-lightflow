@@ -752,7 +752,12 @@ async def test_repeat_rejects_invalid_inputs(hass):
 async def test_nested_mix_settles_and_reuses_only_live_values(hass):
     runtime = Runtime(hass)
     source = """
-    import {animation, light, mix, fade, hold, repeat, clamp, kelvin} from 'lightflow/v1'
+    import {animation, light, mix, fade, hold, repeat, clamp, kelvin, max} from 'lightflow/v1'
+    const background = mix(hold(3), 80, 0.5)
+    const flash = [0, hold(1), 1, hold(1), 0, hold(1)]
+    animation({ id: "flash", name: "Flash", run: () => light({
+        brightness: max(mix(background, 100, flash), 10)
+    }) })
     animation({ id: "drift", name: "Drift", run: () => light({
         brightness: clamp(repeat(mix(hold(1), 80, fade(0.5, 1))), 10, 90),
         color: mix(repeat(mix(hold(1), kelvin(6000), fade(0.5, 1))), kelvin(3000), 0)
@@ -762,6 +767,17 @@ async def test_nested_mix_settles_and_reuses_only_live_values(hass):
     }) })
     """
     args = {"source": source, "members": 1}
+    batch = await runtime.request("flash", animation="flash", until=3_000_000, **args)
+    cues, _ = decode(batch, 1, -1, 3_000_000, 1)
+    saved, samples = {}, []
+    current = 0.2
+    for cue in cues:
+        source_level = 0.2 if cue.level.seed is not None else current
+        sample, saved, _ = cue.level.bind(source_level, saved)
+        current = sample(0)
+        samples.append(current)
+    assert samples == [0.5, 1, 0.5]
+
     batch = await runtime.request("weight", animation="weight", until=2_000_000, **args)
     cues, _ = decode(batch, 1, -1, 2_000_000, 1)
     assert cues[-1].duration == 28

@@ -169,16 +169,19 @@ function output(member) {
   }
 }
 
-// A settled channel can become the starting value of the next iteration.
-// Send any unresolved value once, then refer to its per-lamp result by id.
-function settled(type, args) {
+// Compact a completed expression only when the next operation uses it as
+// its starting value. A live mix still needs both inputs at weights 0 and 1.
+function settled(path) {
+  if (!Array.isArray(path)) return path
+  const [type, ...args] = path
+  if (type !== "mix" && type !== "min" && type !== "max") return path
   if (type === "mix") {
     const [a, b, weight] = args
     if (a === b || weight <= 0) return a
     if (weight >= 1) return b
     if (args.every(Number.isFinite)) return a * (1 - weight) + b * weight
   } else if (args.every(Number.isFinite)) return Math[type](...args)
-  return ["saved", ++serial, [type, ...args]]
+  return ["saved", ++serial, path]
 }
 
 // Copy the outgoing paths before dropping their saved definitions. A saved
@@ -215,8 +218,9 @@ function* combine(item, kind, out) {
   const { type, inputs } = item
   if (!inputs.length) throw new TypeError("Expected at least one input")
   const seed = ["start", ++serial]
-  const source = out.paths
-    ? { ...out.paths }
+  const initial = out.paths && { ...out.paths }
+  const source = initial
+    ? { brightness: settled(initial.brightness), color: settled(initial.color) }
     : { brightness: seed, color: seed }
   const branches = inputs.map((_, i) => ({
     paths: type === "mix" && i === 2 ? { brightness: 0 } : { ...source },
@@ -226,7 +230,7 @@ function* combine(item, kind, out) {
   )
   const previous = {}
   function update(until) {
-    const values = {}
+    const values = out.paths ?? {}
     for (const channel of ["brightness", "color"]) {
       if (
         (kind === "color" && channel === "brightness") ||
@@ -237,13 +241,6 @@ function* combine(item, kind, out) {
         ({ paths }, i) =>
           paths[type === "mix" && i === 2 ? "brightness" : channel],
       )
-      if (out.paths) {
-        // Keep a settled value (including its per-lamp slot) across changes
-        // to the other channel, even when that change finishes the child.
-        const last = previous[channel]
-        if (last && args.every((value, i) => value === last[i])) continue
-        previous[channel] = args
-      }
       if (
         type === "mix" &&
         args[0] === source[channel] &&
@@ -251,13 +248,9 @@ function* combine(item, kind, out) {
       ) {
         // An untouched channel stays omitted. After a flash, returning to
         // the source is itself a change that the lamp needs to receive.
-        if (out.paths) out.paths[channel] = source[channel]
+        if (out.paths) values[channel] = initial[channel]
         else if (previous[channel] !== undefined)
           values[channel] = source[channel]
-      } else if (out.paths) {
-        const path = [type, ...args]
-        out.paths[channel] =
-          rampEnd(path) === Infinity ? settled(type, args) : path
       } else {
         values[channel] = [type, ...args]
       }
@@ -305,7 +298,7 @@ function* combine(item, kind, out) {
     update(until)
     yield until
   }
-  // Propagate the settled expression to a containing operator. At the root
+  // Propagate the final expression to a containing operator. At the root
   // the previous ramp already reached this value unless a child just jumped.
   const jumped = branches.some((branch) => branch.jump === time)
   if (out.paths || time === start || jumped) update(time)
