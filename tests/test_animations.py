@@ -566,7 +566,7 @@ async def test_mixed_fade_keeps_its_source_and_final_target(
 ):
     bulb = await add_bulb("light.desk", brightness=51)
     color = await add_bulb("light.color", modes={ColorMode.HS}, brightness=51)
-    await add_lamp(bulb, color, circadian=False, dim_to_warm=False)
+    await add_lamp(bulb, color, circadian=False, dim_to_warm=False, fade_limit=15)
     directory = tmp_path / "lightflow"
     directory.mkdir()
     (directory / "demo.ts").write_text("""
@@ -599,24 +599,29 @@ async def test_mixed_fade_keeps_its_source_and_final_target(
         blocking=True,
     )
     for elapsed, level, duration in [
-        (0, 153, 30),
+        (0, 102, 15),
         (2, None, None),
+        (2.05, None, None),
         (5, 255, 0.2),
         (5.2, 71, 0.8),
-        (6, 153, 24),
+        (6, 122, 15),
+        (21, 153, 9),
     ]:
         await asyncio.sleep(0)
         await hass.async_block_till_done()
-        if elapsed == 2:
-            assert color.calls[-1][1]["hs_color"] == (120, 100)
-            assert color.calls[-1][1]["transition"] == 0
+        if level is None:
+            # The color jump and its follow-up leave the dimmer's deadline alone.
             assert not bulb.calls
+            assert color.calls[-1][1]["hs_color"] == (120, 100)
+            assert color.calls[-1][1]["transition"] == pytest.approx(
+                0 if elapsed == 2 else 12.95
+            )
             continue
         assert len(bulb.calls) == 1
         data = bulb.calls.pop()[1]
         assert data["brightness"] == level
         assert data["transition"] == pytest.approx(duration)
-    for elapsed in range(10, 61, 5):
+    for elapsed in range(25, 61, 5):
         await asyncio.sleep(0)
         await hass.async_block_till_done()
     assert bulb.brightness == 153

@@ -313,11 +313,28 @@ class Controller:
                 if now < self._native_wake and (timed or renewal):
                     self.following_sun = was_following_sun
                 else:
+                    # A color cue and its follow-up must not slide the native
+                    # duration limit forward on an unchanged brightness ramp.
+                    if (
+                        join is None
+                        and (timed or animation_jumps is not None)
+                        and previous
+                        and frame.level_track is not None
+                        and frame.level_track is previous.level_track
+                    ):
+                        join = min(
+                            (
+                                sent[2] - now
+                                for m in fading
+                                if (sent := self._sent.get(m)) and sent[2] > now
+                            ),
+                            default=None,
+                        )
                     targets, self._native_wake = self._native_targets(
                         now, active, frame, fading, join
                     )
                     # A mixed lamp can change color without stopping its dimmers.
-                    if color_jumps and join is None:
+                    if color_jumps and join != 0:
                         instant, deadline = self._native_targets(
                             now, active, frame, color_jumps, 0
                         )
