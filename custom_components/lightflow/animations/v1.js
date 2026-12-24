@@ -171,17 +171,20 @@ function output(member) {
 
 // Compact a completed expression only when the next operation uses it as
 // its starting value. A live mix still needs both inputs at weights 0 and 1.
-function settled(path) {
+function settled(path, save = true) {
   if (!Array.isArray(path)) return path
-  const [type, ...args] = path
+  const [type, ...inputs] = path
   if (type !== "mix" && type !== "min" && type !== "max") return path
+  // Weights start at zero and are fully numeric, even inside a color mix.
+  // Fold nested calculations before reserving a per-lamp slot.
+  const args = inputs.map((input) => settled(input, false))
   if (type === "mix") {
     const [a, b, weight] = args
     if (a === b || weight <= 0) return a
     if (weight >= 1) return b
     if (args.every(Number.isFinite)) return a * (1 - weight) + b * weight
   } else if (args.every(Number.isFinite)) return Math[type](...args)
-  return ["saved", ++serial, path]
+  return save ? ["saved", ++serial, path] : path
 }
 
 // Copy the outgoing paths before dropping their saved definitions. A saved

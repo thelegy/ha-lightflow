@@ -763,7 +763,8 @@ async def test_nested_mix_settles_and_reuses_only_live_values(hass):
         color: mix(repeat(mix(hold(1), kelvin(6000), fade(0.5, 1))), kelvin(3000), 0)
     }) })
     animation({ id: "weight", name: "Weight", run: () => light({
-        brightness: mix(fade(60, 30), 100, mix([fade(1,1), fade(0,1)], 0, 0.5))
+        brightness: mix(fade(60, 30), 100, mix([fade(1,1), fade(0,1)], 0, 0.5)),
+        color: mix(kelvin(2000), kelvin(6000), repeat(mix(mix(hold(1), 1, 0.5), 1, 0.5), 3))
     }) })
     """
     args = {"source": source, "members": 1}
@@ -780,8 +781,14 @@ async def test_nested_mix_settles_and_reuses_only_live_values(hass):
 
     batch = await runtime.request("weight", animation="weight", until=2_000_000, **args)
     cues, _ = decode(batch, 1, -1, 2_000_000, 1)
-    assert cues[-1].duration == 28
-    assert evaluate(cues[-1].level, 0.3, 0) == pytest.approx(0.32)
+    last = next(cue for cue in reversed(cues) if cue.level is not None)
+    assert last.duration == 28
+    assert evaluate(last.level, 0.3, 0) == pytest.approx(0.32)
+    assert [evaluate(c.color, 2000, 0) for c in cues if c.color is not None] == [
+        4000,
+        5333,
+        5818,
+    ]
 
     previous = -1
     args["animation"] = "drift"
