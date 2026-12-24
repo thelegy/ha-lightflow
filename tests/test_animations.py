@@ -565,11 +565,12 @@ async def test_mixed_fade_keeps_its_source_and_final_target(
     hass, add_bulb, add_lamp, tmp_path, monkeypatch
 ):
     bulb = await add_bulb("light.desk", brightness=51)
-    await add_lamp(bulb, circadian=False, dim_to_warm=False)
+    color = await add_bulb("light.color", modes={ColorMode.HS}, brightness=51)
+    await add_lamp(bulb, color, circadian=False, dim_to_warm=False)
     directory = tmp_path / "lightflow"
     directory.mkdir()
     (directory / "demo.ts").write_text("""
-    import {animation, light, mix, fade, hold} from "lightflow/v1"
+    import {animation, light, mix, fade, hold, hs} from "lightflow/v1"
     function* flare() {
         yield 0
         yield hold(5)
@@ -577,7 +578,10 @@ async def test_mixed_fade_keeps_its_source_and_final_target(
         yield fade(0, 0.8)
     }
     animation({ id: "demo", name: "Demo", *run() {
-        yield light({brightness: mix(fade(60, 30), 100, flare)})
+        yield light({
+            brightness: mix(fade(60, 30), 100, flare),
+            color: [hold(2), hs(120)]
+        })
     }})
     """)
     start = hass.loop.time()
@@ -596,12 +600,18 @@ async def test_mixed_fade_keeps_its_source_and_final_target(
     )
     for elapsed, level, duration in [
         (0, 153, 30),
+        (2, None, None),
         (5, 255, 0.2),
         (5.2, 71, 0.8),
         (6, 153, 24),
     ]:
         await asyncio.sleep(0)
         await hass.async_block_till_done()
+        if elapsed == 2:
+            assert color.calls[-1][1]["hs_color"] == (120, 100)
+            assert color.calls[-1][1]["transition"] == 0
+            assert not bulb.calls
+            continue
         assert len(bulb.calls) == 1
         data = bulb.calls.pop()[1]
         assert data["brightness"] == level
@@ -627,11 +637,16 @@ def test_command_budget_and_expression_validation():
     long = plan(10_000_000)
     assert len(long) == 8
     assert long[3] == (3.75, 0.75, 1.25)
-    # Both ramps cross and return to the floor before the first quarter.
+    # The middle ramp sets a peak before the first quarter, then loses again.
     us = 30_000_000
-    peak = ["min", ["fade", 0, us, 60, 100], ["fade", 0, us, 79, 0]]
+    peak = [
+        "min",
+        ["fade", 0, us, 60, 100],
+        ["fade", 0, us, 79, 1],
+        ["fade", 0, us, 100, 0],
+    ]
     pulse = plan(us, ["max", 60, peak])
-    assert [level for _, level, _ in pulse] == pytest.approx([0.66386555, 0.6, 0.6])
+    assert max(level for _, level, _ in pulse) == pytest.approx(0.6 + 0.4 * 19 / 118)
     for invalid in [["mix", 1, 2], ["fade", 0, 0, 0, 1], ["min"] + [1] * 130]:
         with pytest.raises(ValueError):
             decode([[[0, -1, invalid, None, 1]], [], False], 1, -1, 0, 1)

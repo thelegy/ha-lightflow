@@ -33,6 +33,27 @@ def _color(data) -> Color:
     raise ValueError("Invalid color")
 
 
+def _crossings(bound, lines):
+    """Find each change of the lowest or highest line on the unit interval."""
+    # Winners of a minimum have decreasing slopes (increasing for a maximum).
+    # Discard lines overtaken before they could win, including parallel ties.
+    envelope = []
+    for slope, start in sorted(lines, reverse=bound is min):
+        while envelope:
+            previous, value, since = envelope[-1]
+            if slope != previous:
+                at = (value - start) / (slope - previous)
+                if at > since:
+                    break
+            envelope.pop()
+        else:
+            at = 0
+        envelope.append((slope, start, at))
+    for _, _, at in envelope:
+        if 0 < at < 1:
+            yield at
+
+
 def _expression(data, tint, at, duration):
     """Compile only known operators. Ramp timestamps stay in virtual microseconds."""
     seed = None
@@ -109,17 +130,14 @@ def _expression(data, tint, at, duration):
             return result if tint else min(100, max(0, result)) / 100
 
         def crossings(lo, hi):
-            # Intersect the inputs that win at opposite ends. This is exact
-            # for two linear ramps and a candidate split for nested curves.
+            # Use straight lines between endpoints as candidates for curves.
             left, right = at + span * lo, at + span * hi
             for bound, args in bounds:
-                a = bound(args, key=lambda fn: fn(source, left))
-                b = bound(args, key=lambda fn: fn(source, right))
-                if a is not b:
-                    start = abs(a(source, left) - b(source, left))
-                    end = abs(a(source, right) - b(source, right))
-                    if start and end:
-                        yield start / (start + end)
+                lines = []
+                for arg in args:
+                    start = arg(source, left)
+                    lines.append((arg(source, right) - start, start))
+                yield from _crossings(bound, lines)
 
         return evaluate, values, crossings
 

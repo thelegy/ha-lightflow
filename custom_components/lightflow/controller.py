@@ -272,17 +272,25 @@ class Controller:
                     previous.color_owner,
                 ) != (frame.owner, frame.color_owner)
                 join = self.join if changed or replay else None
+                color_jumps = set()
                 if blackout:
                     join = 0
                 elif animation_jumps is not None:
                     # A masked jump must not interrupt the other channel's fade.
                     scene = self.lamp.scene_key
-                    if (frame.owner == scene and "brightness" in animation_jumps) or (
-                        frame.color_owner == scene and "color" in animation_jumps
-                    ):
-                        join = 0
-                    elif scene in (frame.owner, frame.color_owner):
+                    if scene in (frame.owner, frame.color_owner):
                         join = None
+                    if frame.owner == scene and "brightness" in animation_jumps:
+                        join = 0
+                    elif frame.color_owner == scene and "color" in animation_jumps:
+                        color_jumps = {
+                            m
+                            for m in fading
+                            if member_color(self.hass.states.get(m), frame.color)
+                            is not None
+                        }
+                        if color_jumps == fading:
+                            join = 0
                 elif transition is not None:
                     join = transition
                 elif context is not None and join is None and not frame.animated:
@@ -308,6 +316,13 @@ class Controller:
                     targets, self._native_wake = self._native_targets(
                         now, active, frame, fading, join
                     )
+                    # A mixed lamp can change color without stopping its dimmers.
+                    if color_jumps and join is None:
+                        instant, deadline = self._native_targets(
+                            now, active, frame, color_jumps, 0
+                        )
+                        targets.update(instant)
+                        self._native_wake = min(self._native_wake, deadline)
                 wake = self._native_wake
             if fixed := ready - faders:
                 steady, deadline = self._steady_targets(
