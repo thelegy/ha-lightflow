@@ -144,13 +144,17 @@ class Playback:
         # Immediate fades take over from the outgoing scene. For later cues,
         # wait until the cue itself to sample what the new scene is holding.
         self.starts: dict[Layout, float] = {}
+        levels, colors = set(), set()
         for cue in self.queue:
             if cue.time:
                 break
             if cue.level is not None:
-                for c in self._targets(cue):
-                    if mapping := self.mappings[c]:
-                        self._seed(mapping[0], self.start_time)
+                levels.update(self._targets(cue))
+            if cue.color is not None:
+                colors.update(self._targets(cue))
+        for c in levels:
+            if mapping := self.mappings[c]:
+                self._seed(mapping[0], self.start_time)
         for c in self.active:
             c.managed = True
             if self.dashboard:
@@ -164,12 +168,15 @@ class Playback:
                     or c.lamp.requests.get("manual") is not manual[c]
                 )
             )
+            outgoing = c.lamp.animation_frame(self.start_time, takeover=not keep)
             c.lamp.start_animation(
                 self.key,
                 partial(self.detach, c),
                 effect,
                 epoch,
                 keep_manual=keep,
+                initial_level=outgoing.level if c in levels else None,
+                initial_color=outgoing.color if c in colors else None,
             )
         self.next_dispatch = self.start_time
         self.dispatching = True
@@ -264,16 +271,20 @@ class Playback:
         self.dispatching = True
         self.hass.async_create_task(self._dispatch(), "Play Lightflow animation")
 
-    def _apply(self, controller, cue, at, mapping):
+    def _apply(self, controller, cue, at, mapping, jumps):
         lamp = controller.lamp
         initial = self.starts.get(mapping[0]) if mapping else None
+        if not cue.duration:
+            if cue.level is not None:
+                jumps.add("brightness")
+            if cue.color is not None:
+                jumps.add("color")
         if not isinstance(cue.level, Expression) and not isinstance(
             cue.color, Expression
         ):
             lamp.animate(at, cue.level, cue.color, cue.duration, mapping, initial)
-            return cue.duration == 0
+            return
 
-        immediate = False
         for tint, expr in ((False, cue.level), (True, cue.color)):
             if expr is None:
                 continue
@@ -289,7 +300,9 @@ class Playback:
             ):
                 self.sources[key] = (expr.seed, current)
             source = self.sources[key][1] if expr.seed is not None else current
-            sample, self.saved[key] = expr.bind(source, self.saved.get(key, {}))
+            sample, self.saved[key], crossings = expr.bind(
+                source, self.saved.get(key, {})
+            )
             start = sample(0)
             jump = (
                 not same_color(start, current)
@@ -305,8 +318,10 @@ class Playback:
                     mapping,
                     initial,
                 )
-                immediate = True
-            for offset, target, duration in transitions(sample, cue.duration, tint):
+                jumps.add("color" if tint else "brightness")
+            for offset, target, duration in transitions(
+                sample, cue.duration, tint, crossings
+            ):
                 level, color = (None, target) if tint else (target, None)
                 if not offset:
                     lamp.animate(at, level, color, duration, mapping, initial)
@@ -320,11 +335,10 @@ class Playback:
                             duration,
                         )
                     )
-        return immediate or cue.duration == 0
 
     async def _dispatch(self, initial=False, context=None, join=False):
         now = self.hass.loop.time()
-        changed = dict.fromkeys(self.active, False) if initial else {}
+        changed = {c: set() for c in self.active} if initial else {}
         # A late timer folds missed cues into the current logical state. Never
         # replay a burst of old commands to physical bulbs.
         while True:
@@ -348,8 +362,9 @@ class Playback:
                 mapping = self.mappings[controller]
                 if mapping and cue.level is not None:
                     self._seed(mapping[0], at)
-                immediate = self._apply(controller, cue, at, mapping)
-                changed[controller] = changed.get(controller, False) or immediate
+                self._apply(
+                    controller, cue, at, mapping, changed.setdefault(controller, set())
+                )
         self.next_dispatch = now + 0.05
         context = context or Context()
         await asyncio.gather(
@@ -360,12 +375,11 @@ class Playback:
                     c.async_refresh(
                         context,
                         replay=join,
-                        animation_step=not join,
-                        transition=0 if immediate and not join else None,
+                        animation_jumps=None if join else jumps,
                     ),
                     eager_start=True,
                 )
-                for c, immediate in changed.items()
+                for c, jumps in changed.items()
             )
         )
         self.dispatching = False

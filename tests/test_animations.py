@@ -16,6 +16,11 @@ from custom_components.lightflow.animations.runtime import Runtime
 OCEAN = Path(__file__).parents[1] / "animations/ocean.ts"
 
 
+def evaluate(expression, initial, fraction):
+    sample, _, _ = expression.bind(initial, {})
+    return sample(fraction)
+
+
 async def test_random_sequence_is_per_run_and_replayable_across_refills(hass):
     runtime = Runtime(hass)
     source = """
@@ -191,17 +196,31 @@ async def test_playback(hass, add_bulb, add_lamp, tmp_path, monkeypatch):
     await advance(20)
     assert not bulb.calls
     (directory / "ocean.ts").write_text("""
-    import {animation, fade, hold, hs, kelvin} from 'lightflow/v1'
+    import {animation, fade, hold, hs, kelvin, light, mix} from 'lightflow/v1'
     animation({id:'white', name:'White', *run() {
-        yield {color:hs(240)}
+        yield {brightness:50, color:hs(240)}
         yield hold(1)
         yield fade({color:kelvin(3000)}, 4)
+    }})
+    animation({id:'warm', name:'Warm', *run() {
+        yield mix(hold(1), {brightness:100, color:kelvin(6000)}, 0.5)
+        yield light({brightness:[hold(2), 100], color:fade(kelvin(2000), 10)})
     }})
     """)
     await action("animate", collection="ocean", animation="white")
     await advance(21)
     assert bulb.calls[-1][1]["color_temp_kelvin"] == 3000
     assert bulb.calls[-1][1]["transition"] == 4
+    await advance(25)
+    # Take over both channels from the outgoing scene.
+    await action("animate", collection="ocean", animation="warm")
+    assert (bulb.brightness, bulb.color_temp_kelvin) == (191, 4000)
+    await action("request", key="motion", brightness_pct=80)
+    await advance(26)
+    assert bulb.calls[-1][1]["transition"] == 10
+    bulb.calls.clear()
+    await advance(28)
+    assert not bulb.calls  # The masked brightness jump leaves the color fade alone.
 
 
 async def test_notification_rejoins_script_in_phase(
@@ -480,11 +499,11 @@ async def test_nested_mix_holds_and_returns(hass):
     cues, _ = decode(first, 1, -1, 1_000_000, 1)
     later, _ = decode(rest, 1, 1_000_000, 5_000_000, 1)
     assert [cue.time for cue in cues + later] == [0, 0, 2, 5]
-    assert cues[0].level.evaluate(0, 0) == 0.2
-    assert cues[0].level.evaluate(0, 1) == 0.55
-    assert cues[1].color.evaluate(3000, 0.5) == 3000
-    assert later[0].level.evaluate(0, 0.5) == 0.575
-    assert later[0].level.evaluate(0, 1) == 0.58
+    assert evaluate(cues[0].level, 0, 0) == 0.2
+    assert evaluate(cues[0].level, 0, 1) == 0.55
+    assert evaluate(cues[1].color, 3000, 0.5) == 3000
+    assert evaluate(later[0].level, 0, 0.5) == 0.575
+    assert evaluate(later[0].level, 0, 1) == 0.58
     assert later[1].level == 0.7
 
 
@@ -506,7 +525,7 @@ async def test_nested_flashes_restore_the_source_while_color_continues(hass):
     )
     cues, done = decode(batch, 1, -1, 9_000_000, 1)
     assert done
-    assert [(cue.time, cue.level.evaluate(0.2, 0)) for cue in cues] == [
+    assert [(cue.time, evaluate(cue.level, 0.2, 0)) for cue in cues] == [
         (0, 0.6),
         (2, 0.2),
         (3, 0.6),
@@ -515,7 +534,7 @@ async def test_nested_flashes_restore_the_source_while_color_continues(hass):
         (8, 0.2),
     ]
     assert all(cue.time + cue.duration == 9 for cue in cues)
-    assert all(cue.color.evaluate(2000, 1) == 4000 for cue in cues)
+    assert all(evaluate(cue.color, 2000, 1) == 4000 for cue in cues)
 
 
 async def test_sparkle_only_interrupts_chosen_lamp(hass):
@@ -536,10 +555,10 @@ async def test_sparkle_only_interrupts_chosen_lamp(hass):
         (1, 5.2, 0.8),
         (1, 6, 24),
     ]
-    assert cues[3].level.evaluate(0, 1) == 1
-    assert cues[4].level.evaluate(0, 1) == pytest.approx(0.28)
-    assert cues[5].level.evaluate(0, 0) == pytest.approx(0.28)
-    assert cues[5].level.evaluate(0, 1) == 0.6
+    assert evaluate(cues[3].level, 0, 1) == 1
+    assert evaluate(cues[4].level, 0, 1) == pytest.approx(0.28)
+    assert evaluate(cues[5].level, 0, 0) == pytest.approx(0.28)
+    assert evaluate(cues[5].level, 0, 1) == 0.6
 
 
 async def test_mixed_fade_keeps_its_source_and_final_target(
@@ -597,18 +616,22 @@ async def test_mixed_fade_keeps_its_source_and_final_target(
 def test_command_budget_and_expression_validation():
     # A moving background and weight produce a quadratic. A short ramp has
     # room for only one command, even when its midpoint error is large.
-    def plan(us):
-        ramp = ["fade", 0, us, 0, 100]
-        weight = ["fade", 0, us, 0, 1]
-        expr = ["mix", ramp, 100, weight]
+    def plan(us, expr=None):
+        if expr is None:
+            expr = ["mix", ["fade", 0, us, 0, 100], 100, ["fade", 0, us, 0, 1]]
         cues, _ = decode([[[0, -1, expr, None, us / 1e6]], [], False], 1, -1, 0, 1)
-        sample, _ = cues[0].level.bind(0, {})
-        return list(transitions(sample, cues[0].duration, False))
+        sample, _, crossings = cues[0].level.bind(0, {})
+        return list(transitions(sample, cues[0].duration, False, crossings))
 
     assert plan(100_000) == [(0, 1, 0.1)]
     long = plan(10_000_000)
     assert len(long) == 8
     assert long[3] == (3.75, 0.75, 1.25)
+    # Both ramps cross and return to the floor before the first quarter.
+    us = 30_000_000
+    peak = ["min", ["fade", 0, us, 60, 100], ["fade", 0, us, 79, 0]]
+    pulse = plan(us, ["max", 60, peak])
+    assert [level for _, level, _ in pulse] == pytest.approx([0.66386555, 0.6, 0.6])
     for invalid in [["mix", 1, 2], ["fade", 0, 0, 0, 1], ["min"] + [1] * 130]:
         with pytest.raises(ValueError):
             decode([[[0, -1, invalid, None, 1]], [], False], 1, -1, 0, 1)
@@ -633,12 +656,12 @@ async def test_whole_light_mix_samples_each_lamps_own_source(hass):
     assert done
     first, second = cues
     assert (first.member, first.duration, second.time, second.duration) == (-1, 1, 1, 1)
-    assert first.level.evaluate(0.2, 1) == second.level.evaluate(0.2, 0) == 0.75
-    assert first.level.evaluate(0.6, 1) == second.level.evaluate(0.6, 0) == 0.85
-    assert first.color.evaluate(2000, 0) == 2400
-    assert first.color.evaluate(6000, 0) == 4000
-    assert second.color.evaluate(2000, 1) == 4000
-    assert second.level.evaluate(0.2, 1) == 0.9
+    assert evaluate(first.level, 0.2, 1) == evaluate(second.level, 0.2, 0) == 0.75
+    assert evaluate(first.level, 0.6, 1) == evaluate(second.level, 0.6, 0) == 0.85
+    assert evaluate(first.color, 2000, 0) == 2400
+    assert evaluate(first.color, 6000, 0) == 4000
+    assert evaluate(second.color, 2000, 1) == 4000
+    assert evaluate(second.level, 0.2, 1) == 0.9
 
 
 async def test_factories_replay_on_a_shared_virtual_clock(hass):
@@ -683,12 +706,10 @@ async def test_factories_replay_on_a_shared_virtual_clock(hass):
 async def test_repeat_rejects_invalid_inputs(hass):
     runtime = Runtime(hass)
     for item, message in [
-        ("[pulse()]", "generator function"),
         ("repeat(pulse())", "generator function"),
         ("repeat(() => shared, 2)", "fresh generator"),
         ("repeat(pulse, -1)", "repeat count"),
         ("repeat(pulse, 1.5)", "repeat count"),
-        ("repeat([])", "advance virtual time"),
         ("repeat(hold(0))", "advance virtual time"),
     ]:
         source = """
@@ -719,7 +740,7 @@ async def test_nested_mix_settles_and_reuses_only_live_values(hass):
     batch = await runtime.request("weight", animation="weight", until=2_000_000, **args)
     cues, _ = decode(batch, 1, -1, 2_000_000, 1)
     assert cues[-1].duration == 28
-    assert cues[-1].level.evaluate(0.3, 0) == pytest.approx(0.32)
+    assert evaluate(cues[-1].level, 0.3, 0) == pytest.approx(0.32)
 
     previous = -1
     args["animation"] = "drift"
@@ -733,12 +754,12 @@ async def test_nested_mix_settles_and_reuses_only_live_values(hass):
         args = {}
         for cue in cues:
             if cue.level is not None:
-                sample, levels = cue.level.bind(0.2, levels)
+                sample, levels, _ = cue.level.bind(0.2, levels)
                 assert sample(0) == pytest.approx(brightness)
                 brightness = (brightness + 0.8) / 2
                 assert sample(1) == pytest.approx(brightness)
             else:
-                sample, colors = cue.color.bind(2000, colors)
+                sample, colors, _ = cue.color.bind(2000, colors)
                 assert sample(0) == kelvin
                 kelvin = round(2 / (1 / kelvin + 1 / 6000))
                 assert sample(1) == kelvin

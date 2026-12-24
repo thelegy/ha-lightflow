@@ -38,6 +38,7 @@ def _expression(data, tint, at, duration):
     seed = None
     remaining = 128
     saved = {}
+    bounds = []
 
     def parse(node, is_color, depth=0):
         nonlocal seed, remaining
@@ -81,6 +82,7 @@ def _expression(data, tint, at, duration):
             case ["min" | "max" as op, first, *rest] if not is_color:
                 args = [child(n) for n in [first, *rest]]
                 bound = min if op == "min" else max
+                bounds.append((bound, args))
                 return lambda source, t: bound(arg(source, t) for arg in args)
             case _:
                 value = _color(node) if is_color else _number(node, -1e12, 1e12)
@@ -106,7 +108,20 @@ def _expression(data, tint, at, duration):
             result = sample(source, at + span * fraction)
             return result if tint else min(100, max(0, result)) / 100
 
-        return evaluate, values
+        def crossings(lo, hi):
+            # Intersect the inputs that win at opposite ends. This is exact
+            # for two linear ramps and a candidate split for nested curves.
+            left, right = at + span * lo, at + span * hi
+            for bound, args in bounds:
+                a = bound(args, key=lambda fn: fn(source, left))
+                b = bound(args, key=lambda fn: fn(source, right))
+                if a is not b:
+                    start = abs(a(source, left) - b(source, left))
+                    end = abs(a(source, right) - b(source, right))
+                    if start and end:
+                        yield start / (start + end)
+
+        return evaluate, values, crossings
 
     return Expression(seed, bind)
 

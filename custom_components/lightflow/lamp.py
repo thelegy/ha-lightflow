@@ -122,12 +122,14 @@ class Lamp:
         epoch: float,
         *,
         keep_manual: bool,
+        initial_level: float | None = None,
+        initial_color: Color | None = None,
     ) -> None:
         self._prepare_scene(key, keep_manual)
         self.scene = effect
         self.scene_epoch = epoch
         self.detach = detach
-        self.requests[key] = Demand(key, "scene")
+        self.requests[key] = Demand(key, "scene", initial_level, initial_color)
 
     def animation_frame(self, at: float, *, takeover: bool = False) -> Frame:
         """Ignore temporary overrides when predicting the underlying scene."""

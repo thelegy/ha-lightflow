@@ -235,7 +235,7 @@ class Controller:
         transition: float | None = None,
         replay: bool = False,
         timed: bool = False,
-        animation_step: bool = False,
+        animation_jumps: set[str] | None = None,
     ) -> None:
         """Reconcile the latest intent, discarding changes superseded while busy."""
         was_following_sun = self.following_sun
@@ -274,15 +274,15 @@ class Controller:
                 join = self.join if changed or replay else None
                 if blackout:
                     join = 0
-                elif animation_step and self.lamp.scene_key in (
-                    frame.owner,
-                    frame.color_owner,
-                ):
-                    # An SDK fade already includes its own transition duration.
-                    join = transition
-                elif animation_step:
-                    # A hidden cue must not retime a notification or manual fade.
-                    transition = None
+                elif animation_jumps is not None:
+                    # A masked jump must not interrupt the other channel's fade.
+                    scene = self.lamp.scene_key
+                    if (frame.owner == scene and "brightness" in animation_jumps) or (
+                        frame.color_owner == scene and "color" in animation_jumps
+                    ):
+                        join = 0
+                    elif scene in (frame.owner, frame.color_owner):
+                        join = None
                 elif transition is not None:
                     join = transition
                 elif context is not None and join is None and not frame.animated:

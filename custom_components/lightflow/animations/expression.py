@@ -24,10 +24,6 @@ class Expression:
     seed: int | None
     bind: Callable
 
-    def evaluate(self, initial, fraction):
-        sample, _ = self.bind(initial, {})
-        return sample(fraction)
-
 
 def same_color(a: Color, b: Color) -> bool:
     """Ignore roundoff between the virtual clock and the lamp's monotonic clock."""
@@ -48,11 +44,22 @@ def _close(a, b, tint):
     return max(abs(x.x - y.x), abs(x.y - y.y)) <= 0.01
 
 
-def transitions(sample: Callable, duration: float, tint: bool):
+def transitions(sample: Callable, duration: float, tint: bool, crossings: Callable):
     """Approximate curved paths with up to eight native transitions per segment."""
 
     def split(lo, a, hi, b, depth):
-        if depth < 3 and (hi - lo) * duration >= 0.2:
+        seconds = (hi - lo) * duration
+        if depth < 3 and seconds >= 0.2:
+            # A narrow peak can fall entirely between the regular probes.
+            for t in crossings(lo, hi):
+                if min(t, 1 - t) * seconds < 0.1:
+                    continue
+                point = lo + (hi - lo) * t
+                value = sample(point)
+                if not _close(value, blend(a, b, t, tint), tint):
+                    yield from split(lo, a, point, value, depth + 1)
+                    yield from split(point, value, hi, b, depth + 1)
+                    return
             mid = (lo + hi) / 2
             actual = sample(mid)
             # A symmetric clamp can agree at the midpoint and miss both shoulders.
