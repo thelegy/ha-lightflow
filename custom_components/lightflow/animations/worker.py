@@ -3,6 +3,7 @@
 import json
 import sys
 from pathlib import Path
+from zlib import crc32
 
 # -I omits HA's optional dependency directory. The parent supplies its trusted path.
 if __name__ == "__main__":
@@ -19,7 +20,11 @@ NAME = b"lightflow/v1\0"
 class VM:
     """One bounded QuickJS heap per run, sharing the compiled Wasm module."""
 
-    def __init__(self, module: wasm.Module, engine: wasm.Engine):
+    def __init__(self, module: wasm.Module, engine: wasm.Engine, *, seed: str = ""):
+        # QuickJS seeds Math.random() from clock_time_get at context creation.
+        # Give it a stable, synthetic timestamp in whole milliseconds, encoded
+        # as WASI nanoseconds. No wall time or virtual playback time is exposed.
+        self.clock_ns = (crc32(seed.encode()) * 1_000_000).to_bytes(8, "little")
         self.store = wasm.Store(engine)
         self.store.set_limits(memory_size=32 << 20)
         self.store.set_fuel(500_000_000)
@@ -58,8 +63,11 @@ class VM:
                 return 0
             return self.alloc(NAME[:-1])
 
-        def zeros(*args):
-            ptr, size = (args[2], 8) if len(args) == 3 else args
+        def clock_time_get(clock_id, precision, ptr):
+            self.memory.write(self.store, self.clock_ns, ptr)
+            return 0
+
+        def random_get(ptr, size):
             if size > 4096:
                 return 52
             self.memory.write(self.store, bytes(size), ptr)
@@ -68,8 +76,8 @@ class VM:
         functions = {
             "host_module_load": load,
             "host_module_normalize": normalize,
-            "clock_time_get": zeros,
-            "random_get": zeros,
+            "clock_time_get": clock_time_get,
+            "random_get": random_get,
         }
         result = 52 if item.module.startswith("wasi") else 0
         if not item.type.results:
@@ -141,7 +149,7 @@ class VM:
                 return json.loads(
                     self.evaluate("globalThis.__lightflow.take()", string=True)
                 )
-        raise ValueError("Too many waits in one playback window")
+        raise ValueError("Too many deadlines in one playback window")
 
 
 def main():
@@ -167,7 +175,8 @@ def main():
                     code = compiler.evaluate(f"stripTypes({source})", string=True)
                 finally:
                     compiler.store.close()
-                guest = runs[key] = VM(module, engine)
+                seed = "" if request.get("discover") else request.get("seed") or key
+                guest = runs[key] = VM(module, engine, seed=seed)
                 guest.load(code)
                 if request.get("discover"):
                     ids = guest.evaluate("globalThis.__lightflow.ids()", string=True)

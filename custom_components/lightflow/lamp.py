@@ -138,6 +138,15 @@ class Lamp:
             demands.append(manual)
         return resolve(at, demands)
 
+    def animation_level(self, at: float, initial: float | None) -> float:
+        """Logical level before projection onto a member's brightness curve."""
+        level = self._composite_level
+        if isinstance(level, Track):
+            return level.sample(at)[0]
+        if level is not None:
+            return level
+        return self.animation_frame(at).level if initial is None else initial
+
     def animate(
         self,
         at: float,
@@ -157,12 +166,7 @@ class Lamp:
             # Retain the logical position even on a flat part of the member curve.
             if mapping:
                 layout, member = mapping
-                start = self._composite_level
-                if isinstance(start, Track):
-                    start, _ = start.sample(at)
-                if start is None:
-                    start = initial_level
-                assert start is not None
+                start = self.animation_level(at, initial_level)
                 self._composite_level = _fade(at, start, level, duration)
                 brightness = layout.project(member, self._composite_level)
             else:

@@ -66,6 +66,7 @@ _SCHEMAS: dict[str, VolDictType | VolSchemaType] = {
             cv.string, probatio.Match(COLLECTION)
         ),
         probatio.Required("animation"): probatio.All(_KEY, probatio.Length(max=128)),
+        probatio.Optional("seed"): probatio.All(_KEY, probatio.Length(max=128)),
         probatio.Optional("speed", default=1): probatio.All(
             probatio.Coerce(float), probatio.Range(min=0.1, max=10)
         ),
@@ -95,6 +96,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
                 context=call.context,
                 key=data["key"],
                 speed=data.get("speed", 1),
+                seed=data.get("seed"),
             )
             return
 

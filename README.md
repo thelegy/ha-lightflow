@@ -141,6 +141,8 @@ data:
   speed: 1
 ```
 
+Random animations get a fresh sequence each time. To replay one while debugging, add `seed: sparkle-test` under `data` and reuse that text on subsequent runs. You can also copy the seed from Lightflow’s debug log.
+
 Use [the TypeScript starter project](animations/README.md) to write and type-check your own collections. Lightflow plans a few seconds ahead as each animation runs. A script can loop or finish and hold its final target until released. Custom animations stop on reload or restart. The bundled [breathe and spectrum animations](custom_components/lightflow/animations/presets.ts) resume in phase.
 
 To stop playback and release the scene, target the same lamp with the same key.

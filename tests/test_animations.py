@@ -8,10 +8,33 @@ from homeassistant.components.light import ColorMode, LightEntityFeature
 from homeassistant.exceptions import HomeAssistantError
 
 from custom_components.lightflow.animations import playback
+from custom_components.lightflow.animations.expression import transitions
 from custom_components.lightflow.animations.library import LIBRARY
+from custom_components.lightflow.animations.model import decode
 from custom_components.lightflow.animations.runtime import Runtime
 
 OCEAN = Path(__file__).parents[1] / "animations/ocean.ts"
+
+
+async def test_random_sequence_is_per_run_and_replayable_across_refills(hass):
+    runtime = Runtime(hass)
+    source = """
+    import {animation, hold} from "lightflow/v1"
+    const first = Math.random()
+    animation({ id: "random", name: "Random", *run({log}) {
+        log(first, Math.random())
+        yield hold(2)
+        log(Math.random(), Math.random())
+    }})
+    """
+    args = {"source": source, "animation": "random", "members": 1}
+    _, original, _ = await runtime.request("first", until=2_000_000, **args)
+    _, other, _ = await runtime.request("second", until=2_000_000, **args)
+    assert original != other
+    _, start, _ = await runtime.request("replay", seed="first", until=0, **args)
+    _, end, _ = await runtime.request("replay", until=2_000_000)
+    assert start + end == original
+    assert len(set(" ".join(line for _, line in original).split())) == 4
 
 
 async def test_worker_isolation_and_buffer_boundaries(hass):
@@ -30,7 +53,7 @@ async def test_worker_isolation_and_buffer_boundaries(hass):
         source.replace("lightflow/v1", "node:fs"),
         source.replace("lightflow/v1", "./local.js"),
         "while (true) {}",
-        source.replace("await wait(index * 0.5)", "while(true) await wait(0)"),
+        source.replace("yield hold(index * 0.5)", "while(true) yield hold(0)"),
     ]:
         with pytest.raises(HomeAssistantError):
             await runtime.request(
@@ -103,11 +126,11 @@ async def test_bundled_animation_can_finish_after_a_long_wait(
     path = tmp_path / "presets.ts"
     monkeypatch.setattr(playback, "PRESETS", path)
     path.write_text("""
-    import {animation} from "lightflow/v1"
-    animation({ id: "breathe", name: "One shot", async run({light, wait}) {
-        await light.fade({brightness: 20})
-        await wait(125)
-        await light.fade({brightness: 90}, 5)
+    import {animation, fade, hold} from "lightflow/v1"
+    animation({ id: "breathe", name: "One shot", *run() {
+        yield {brightness: 20}
+        yield hold(125)
+        yield fade({brightness: 90}, 5)
     }})
     """)
     start = hass.loop.time()
@@ -168,11 +191,11 @@ async def test_playback(hass, add_bulb, add_lamp, tmp_path, monkeypatch):
     await advance(20)
     assert not bulb.calls
     (directory / "ocean.ts").write_text("""
-    import {animation, hs, kelvin} from 'lightflow/v1'
-    animation({id:'white', name:'White', async run({light,wait}) {
-        await light.fade({color:hs(240)})
-        await wait(1)
-        await light.fade({color:kelvin(3000)}, 4)
+    import {animation, fade, hold, hs, kelvin} from 'lightflow/v1'
+    animation({id:'white', name:'White', *run() {
+        yield {color:hs(240)}
+        yield hold(1)
+        yield fade({color:kelvin(3000)}, 4)
     }})
     """)
     await action("animate", collection="ocean", animation="white")
@@ -189,14 +212,14 @@ async def test_notification_rejoins_script_in_phase(
     directory = tmp_path / "lightflow"
     directory.mkdir()
     (directory / "custom.ts").write_text("""
-    import {animation, kelvin} from 'lightflow/v1'
-    animation({ id: 'sun', name: 'Sun', async run({light,wait}) {
-        await light.fade({color:kelvin(2000)})
-        await wait(1)
-        await Promise.all([
-            light.fade({color:kelvin(6000)}, 10),
-            light.fade({brightness:100}, 20)
-        ])
+    import {animation, fade, hold, kelvin, light} from 'lightflow/v1'
+    animation({ id: 'sun', name: 'Sun', *run() {
+        yield {color:kelvin(2000)}
+        yield hold(1)
+        yield light({
+            color: fade(kelvin(6000), 10),
+            brightness: fade(100, 20)
+        })
     }})
     """)
     start = hass.loop.time()
@@ -255,9 +278,9 @@ async def test_partial_release_during_startup(
     directory = tmp_path / "lightflow"
     directory.mkdir()
     (directory / "dance.ts").write_text("""
-    import {animation} from 'lightflow/v1'
-    animation({ id: 'wave', name: 'Wave', async run({light}) {
-        await light.members[1].fade({brightness:80}, 1)
+    import {animation, fade, hold, distribute} from 'lightflow/v1'
+    animation({ id: 'wave', name: 'Wave', *run() {
+        yield distribute(i => i === 1 ? fade({brightness:80}, 1) : hold(0))
     }})
     """)
     request = Runtime.request
@@ -324,11 +347,11 @@ async def test_animation_starts_from_shared_composite_level(
     directory = tmp_path / "lightflow"
     directory.mkdir()
     (directory / "rise.ts").write_text("""
-    import {animation} from 'lightflow/v1'
+    import {animation, fade, hold} from 'lightflow/v1'
     for (const delay of [0,5]) {
-        animation({ id: "rise"+delay, name: "Rise", async run({light, wait}) {
-            await wait(delay)
-            await light.fade({brightness:100}, 10)
+        animation({ id: "rise"+delay, name: "Rise", *run() {
+            yield hold(delay)
+            yield fade({brightness:100}, 10)
         }})
     }
     """)
@@ -425,3 +448,362 @@ async def test_effect_picker_discovers_and_refreshes_collections(
     (directory / "new.ts").write_text(OCEAN.read_text())
     await hass.data[LIBRARY].scan()
     assert effects() == ["off", "breathe", "spectrum", "new/tide", "new/wave"]
+
+
+async def test_nested_mix_holds_and_returns(hass):
+    runtime = Runtime(hass)
+    source = """
+    import {animation, light, mix, fade, hold, clamp, kelvin} from 'lightflow/v1'
+    function* short() {
+        yield 20
+        yield fade(80, 2)
+    }
+    function* long() {
+        yield 20
+        yield fade(40, 4)
+    }
+    animation({ id: "example", name: "Example", *run({now, log}) {
+        yield light({
+            brightness: clamp(mix(short, long, 0.5), 10, 58),
+            color: mix(kelvin(2000), kelvin(6000), fade(1, 2))
+        })
+        log("joined")
+        yield hold(1)
+        yield {brightness: 70}
+    }})
+    """
+    kwargs = {"source": source, "animation": "example", "members": 1}
+    first = await runtime.request("mix", until=1_000_000, **kwargs)
+    rest = await runtime.request("mix", until=5_000_000)
+    assert not first[2] and rest[2]
+    assert rest[1] == [[4, "joined"]]
+    cues, _ = decode(first, 1, -1, 1_000_000, 1)
+    later, _ = decode(rest, 1, 1_000_000, 5_000_000, 1)
+    assert [cue.time for cue in cues + later] == [0, 0, 2, 5]
+    assert cues[0].level.evaluate(0, 0) == 0.2
+    assert cues[0].level.evaluate(0, 1) == 0.55
+    assert cues[1].color.evaluate(3000, 0.5) == 3000
+    assert later[0].level.evaluate(0, 0.5) == 0.575
+    assert later[0].level.evaluate(0, 1) == 0.58
+    assert later[1].level == 0.7
+
+
+async def test_nested_flashes_restore_the_source_while_color_continues(hass):
+    runtime = Runtime(hass)
+    source = """
+    import {animation, light, mix, fade, hold, repeat, kelvin} from 'lightflow/v1'
+    const flash = mix(hold(2), 100, [1, hold(2), 0])
+    animation({ id: "flash", name: "Flash", run: () => mix(
+        light({
+            brightness: repeat([flash, hold(1)], 3),
+            color: [kelvin(2000), fade(kelvin(6000), 9)]
+        }),
+        {color: kelvin(3000)}, 0.5
+    ) })
+    """
+    batch = await runtime.request(
+        "flash", source=source, animation="flash", members=1, until=9_000_000
+    )
+    cues, done = decode(batch, 1, -1, 9_000_000, 1)
+    assert done
+    assert [(cue.time, cue.level.evaluate(0.2, 0)) for cue in cues] == [
+        (0, 0.6),
+        (2, 0.2),
+        (3, 0.6),
+        (5, 0.2),
+        (6, 0.6),
+        (8, 0.2),
+    ]
+    assert all(cue.time + cue.duration == 9 for cue in cues)
+    assert all(cue.color.evaluate(2000, 1) == 4000 for cue in cues)
+
+
+async def test_sparkle_only_interrupts_chosen_lamp(hass):
+    runtime = Runtime(hass)
+    source = OCEAN.with_name("sparkle.ts").read_text()
+    # Pick the second of three lamps and start the first flare at 5s.
+    source = source.replace("Math.random()", "0.5")
+    batch = await runtime.request(
+        "sparkle", source=source, animation="sparkle", members=3, until=10_000_000
+    )
+    cues, done = decode(batch, 3, -1, 10_000_000, 1)
+    assert not done
+    assert [(cue.member, cue.time, cue.duration) for cue in cues] == [
+        (0, 0, 30),
+        (1, 0, 30),
+        (2, 0, 30),
+        (1, 5, 0.2),
+        (1, 5.2, 0.8),
+        (1, 6, 24),
+    ]
+    assert cues[3].level.evaluate(0, 1) == 1
+    assert cues[4].level.evaluate(0, 1) == pytest.approx(0.28)
+    assert cues[5].level.evaluate(0, 0) == pytest.approx(0.28)
+    assert cues[5].level.evaluate(0, 1) == 0.6
+
+
+async def test_mixed_fade_keeps_its_source_and_final_target(
+    hass, add_bulb, add_lamp, tmp_path, monkeypatch
+):
+    bulb = await add_bulb("light.desk", brightness=51)
+    await add_lamp(bulb, circadian=False, dim_to_warm=False)
+    directory = tmp_path / "lightflow"
+    directory.mkdir()
+    (directory / "demo.ts").write_text("""
+    import {animation, light, mix, fade, hold} from "lightflow/v1"
+    function* flare() {
+        yield 0
+        yield hold(5)
+        yield fade(1, 0.2)
+        yield fade(0, 0.8)
+    }
+    animation({ id: "demo", name: "Demo", *run() {
+        yield light({brightness: mix(fade(60, 30), 100, flare)})
+    }})
+    """)
+    start = hass.loop.time()
+    elapsed = 0
+    monkeypatch.setattr(hass.loop, "time", lambda: start + elapsed)
+    await hass.services.async_call(
+        "lightflow",
+        "animate",
+        {
+            "entity_id": "light.study",
+            "key": "spark",
+            "collection": "demo",
+            "animation": "demo",
+        },
+        blocking=True,
+    )
+    for elapsed, level, duration in [
+        (0, 153, 30),
+        (5, 255, 0.2),
+        (5.2, 71, 0.8),
+        (6, 153, 24),
+    ]:
+        await asyncio.sleep(0)
+        await hass.async_block_till_done()
+        assert len(bulb.calls) == 1
+        data = bulb.calls.pop()[1]
+        assert data["brightness"] == level
+        assert data["transition"] == pytest.approx(duration)
+    for elapsed in range(10, 61, 5):
+        await asyncio.sleep(0)
+        await hass.async_block_till_done()
+    assert bulb.brightness == 153
+    assert not bulb.calls
+
+
+def test_command_budget_and_expression_validation():
+    # A moving background and weight produce a quadratic. A short ramp has
+    # room for only one command, even when its midpoint error is large.
+    def plan(us):
+        ramp = ["fade", 0, us, 0, 100]
+        weight = ["fade", 0, us, 0, 1]
+        expr = ["mix", ramp, 100, weight]
+        cues, _ = decode([[[0, -1, expr, None, us / 1e6]], [], False], 1, -1, 0, 1)
+        sample, _ = cues[0].level.bind(0, {})
+        return list(transitions(sample, cues[0].duration, False))
+
+    assert plan(100_000) == [(0, 1, 0.1)]
+    long = plan(10_000_000)
+    assert len(long) == 8
+    assert long[3] == (3.75, 0.75, 1.25)
+    for invalid in [["mix", 1, 2], ["fade", 0, 0, 0, 1], ["min"] + [1] * 130]:
+        with pytest.raises(ValueError):
+            decode([[[0, -1, invalid, None, 1]], [], False], 1, -1, 0, 1)
+
+
+async def test_whole_light_mix_samples_each_lamps_own_source(hass):
+    runtime = Runtime(hass)
+    source = """
+    import {animation, light, mix, fade, kelvin} from 'lightflow/v1'
+    animation({ id: "wash", name: "Wash", *run() {
+        yield mix(
+            light({ brightness: fade(80, 4), color: fade(kelvin(6000), 2) }),
+            { brightness: 100, color: kelvin(3000) },
+            0.5
+        )
+    }})
+    """
+    batch = await runtime.request(
+        "wash", source=source, animation="wash", members=2, until=4_000_000
+    )
+    cues, done = decode(batch, 2, -1, 4_000_000, 2)
+    assert done
+    first, second = cues
+    assert (first.member, first.duration, second.time, second.duration) == (-1, 1, 1, 1)
+    assert first.level.evaluate(0.2, 1) == second.level.evaluate(0.2, 0) == 0.75
+    assert first.level.evaluate(0.6, 1) == second.level.evaluate(0.6, 0) == 0.85
+    assert first.color.evaluate(2000, 0) == 2400
+    assert first.color.evaluate(6000, 0) == 4000
+    assert second.color.evaluate(2000, 1) == 4000
+    assert second.level.evaluate(0.2, 1) == 0.9
+
+
+async def test_factories_replay_on_a_shared_virtual_clock(hass):
+    runtime = Runtime(hass)
+    source = """
+    import {animation, distribute, hold, now, repeat} from "lightflow/v1"
+    animation({ id: "clock", name: "Clock", run({now: clock, log}) {
+        function* pulse() {
+            const start = now()
+            yield {brightness: start}
+            yield hold(0.5)
+            log(start, now(), clock())
+        }
+        const twice = repeat([pulse, hold(0.5)], 2)
+        return [
+            repeat(pulse, 0),
+            distribute(index => [hold(index * 0.25), twice]),
+            {brightness: 90},
+        ]
+    }})
+    """
+    first = await runtime.request(
+        "clock", source=source, animation="clock", members=2, elapsed=7, until=600_000
+    )
+    second = await runtime.request("clock", until=2_250_000)
+    assert not first[2] and second[2]
+    assert [row[:3] for row in first[0] + second[0]] == [
+        [0, 0, 7],
+        [250_000, 1, 7.25],
+        [1_000_000, 0, 8],
+        [1_250_000, 1, 8.25],
+        [2_250_000, -1, 90],
+    ]
+    assert first[1] + second[1] == [
+        [7.5, "7 7.5 7.5"],
+        [7.75, "7.25 7.75 7.75"],
+        [8.5, "8 8.5 8.5"],
+        [8.75, "8.25 8.75 8.75"],
+    ]
+
+
+async def test_repeat_rejects_invalid_inputs(hass):
+    runtime = Runtime(hass)
+    for item, message in [
+        ("[pulse()]", "generator function"),
+        ("repeat(pulse())", "generator function"),
+        ("repeat(() => shared, 2)", "fresh generator"),
+        ("repeat(pulse, -1)", "repeat count"),
+        ("repeat(pulse, 1.5)", "repeat count"),
+        ("repeat([])", "advance virtual time"),
+        ("repeat(hold(0))", "advance virtual time"),
+    ]:
+        source = """
+        import {animation, hold, repeat} from "lightflow/v1"
+        function* pulse() { yield hold(1) }
+        const shared = pulse()
+        animation({ id: "bad", name: "Bad", run: () => ITEM })
+        """.replace("ITEM", item)
+        with pytest.raises(HomeAssistantError, match=message):
+            await runtime.request(
+                "bad", source=source, animation="bad", members=1, until=1_000_000
+            )
+
+
+async def test_nested_mix_settles_and_reuses_only_live_values(hass):
+    runtime = Runtime(hass)
+    source = """
+    import {animation, light, mix, fade, hold, repeat, clamp, kelvin} from 'lightflow/v1'
+    animation({ id: "drift", name: "Drift", run: () => light({
+        brightness: clamp(repeat(mix(hold(1), 80, fade(0.5, 1))), 10, 90),
+        color: mix(repeat(mix(hold(1), kelvin(6000), fade(0.5, 1))), kelvin(3000), 0)
+    }) })
+    animation({ id: "weight", name: "Weight", run: () => light({
+        brightness: mix(fade(60, 30), 100, mix([fade(1,1), fade(0,1)], 0, 0.5))
+    }) })
+    """
+    args = {"source": source, "members": 1}
+    batch = await runtime.request("weight", animation="weight", until=2_000_000, **args)
+    cues, _ = decode(batch, 1, -1, 2_000_000, 1)
+    assert cues[-1].duration == 28
+    assert cues[-1].level.evaluate(0.3, 0) == pytest.approx(0.32)
+
+    previous = -1
+    args["animation"] = "drift"
+    levels, colors = {}, {}
+    brightness, kelvin = 0.2, 2000
+    for end in (10_000_000, 20_000_000, 30_000_000):
+        batch = await runtime.request("drift", until=end, **args)
+        cues, done = decode(batch, 1, previous, end, 1)
+        assert not done
+        previous = end
+        args = {}
+        for cue in cues:
+            if cue.level is not None:
+                sample, levels = cue.level.bind(0.2, levels)
+                assert sample(0) == pytest.approx(brightness)
+                brightness = (brightness + 0.8) / 2
+                assert sample(1) == pytest.approx(brightness)
+            else:
+                sample, colors = cue.color.bind(2000, colors)
+                assert sample(0) == kelvin
+                kelvin = round(2 / (1 / kelvin + 1 / 6000))
+                assert sample(1) == kelvin
+            assert len(levels) <= 2 and len(colors) <= 2
+    assert brightness == pytest.approx(0.8)
+    assert kelvin == pytest.approx(6000, abs=1)
+
+
+async def test_composed_holds_preserve_native_transitions(hass):
+    runtime = Runtime(hass)
+    source = """
+    import {animation, light, distribute, mix, fade, hold, repeat, max, hs} from 'lightflow/v1'
+    const bg = [20, fade(60, 30)]
+    const idle = repeat(hold(1), 30)
+    animation({ id: "holds", name: "Holds", run: () => distribute(i => [
+        mix(light({brightness: bg, color: hs(30)}), {brightness:100, color:hs(40)}, idle),
+        light({brightness: max(bg, mix(0, 100, idle))}),
+        light({brightness: mix(bg, 100, repeat([0.2, hold(1)], 30))}),
+        light({brightness: mix(20, 100, idle)}),
+    ][i]) })
+    """
+    batch = await runtime.request(
+        "holds", source=source, animation="holds", members=4, until=30_000_000
+    )
+    cues, done = decode(batch, 4, -1, 30_000_000, 1)
+    assert done
+    assert [(cue.member, cue.time) for cue in cues] == [(i, 0) for i in range(4)]
+    assert [cue.duration for cue in cues[:3]] == [30, 30, 30]
+
+
+async def test_interrupting_a_curve_cancels_pending_pieces(
+    hass, add_bulb, add_lamp, tmp_path, monkeypatch
+):
+    bulb = await add_bulb("light.desk", modes={ColorMode.HS}, brightness=51)
+    await add_lamp(bulb, circadian=False, dim_to_warm=False)
+    directory = tmp_path / "lightflow"
+    directory.mkdir()
+    (directory / "demo.ts").write_text("""
+    import {animation, light, mix, fade, hold, hs} from "lightflow/v1"
+    animation({ id: "demo", name: "Demo", run: () => light({
+        brightness: mix([-20, fade(140, 30)], 100, [0, hold(5), 1, hold(10), 0]),
+        color: mix([hs(0), fade(hs(240),30)], hs(120), [0,hold(5.3),fade(1,0.2),fade(0,0.8)])
+    }) })
+    """)
+    start = hass.loop.time()
+    elapsed = 0
+    monkeypatch.setattr(hass.loop, "time", lambda: start + elapsed)
+    await hass.services.async_call(
+        "lightflow",
+        "animate",
+        {
+            "entity_id": "light.study",
+            "key": "overlay",
+            "collection": "demo",
+            "animation": "demo",
+        },
+        blocking=True,
+    )
+    for elapsed in (3.75, 5, 5.3, 5.5, 6.3, 7.5, 10):
+        bulb.calls.clear()
+        await asyncio.sleep(0)
+        await hass.async_block_till_done()
+        if elapsed >= 5:
+            assert bulb.brightness == 255
+        if elapsed == 5.3:
+            assert bulb.calls[-1][1]["transition"] == pytest.approx(0.2)
+        if elapsed == 7.5:
+            assert not bulb.calls

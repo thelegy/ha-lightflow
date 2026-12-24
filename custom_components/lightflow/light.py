@@ -146,7 +146,7 @@ async def async_setup_entry(
 
 
 async def async_play_animation(
-    hass, entities, collection, animation, *, context, key=None, speed=1
+    hass, entities, collection, animation, *, context, key=None, speed=1, seed=None
 ):
     """Plan a single timeline in composite order, even for an effect picker call."""
     selection = {}
@@ -173,7 +173,7 @@ async def async_play_animation(
             wrapper.command_number += 1
     targets = {w.controller: mapping for w, mapping in selection.items()}
     playback = Playback(hass.data[LIBRARY], targets, key, speed)
-    await playback.start(collection, animation, context)
+    await playback.start(collection, animation, context, seed=seed)
 
 
 async def _select_effect(entity, effect):
