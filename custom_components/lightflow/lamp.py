@@ -5,7 +5,6 @@ from dataclasses import replace
 from math import inf
 from typing import Any
 
-from .animations.library import Loop
 from .const import PULSE, SCENES
 from .engine import Color, ColorFade, Demand, Frame, Layout, Track, resolve
 from .output import as_xy
@@ -26,7 +25,7 @@ def _fade(
 
 
 class Lamp:
-    """Ordered requests for one lamp. All times except wall_time are monotonic."""
+    """Ordered requests for one lamp. Only the persisted scene epoch uses wall time."""
 
     def __init__(self) -> None:
         self.requests: dict[str, Demand] = {}
@@ -34,6 +33,7 @@ class Lamp:
         self.last_level = 1.0
         self.scene: str | None = None
         self.scene_key: str | None = None
+        self.scene_epoch = 0.0
         self.detach: Callable[[], None] | None = None
         self._scene_base: Demand | None = None
         self._composite_level: float | Track[float] | None = None
@@ -115,10 +115,17 @@ class Lamp:
         self.scene_key = key
 
     def start_animation(
-        self, key: str, detach: Callable[[], None], effect: str, *, keep_manual: bool
+        self,
+        key: str,
+        detach: Callable[[], None],
+        effect: str,
+        epoch: float,
+        *,
+        keep_manual: bool,
     ) -> None:
         self._prepare_scene(key, keep_manual)
         self.scene = effect
+        self.scene_epoch = epoch
         self.detach = detach
         self.requests[key] = Demand(key, "scene")
 
@@ -164,6 +171,13 @@ class Lamp:
         if color is not None:
             if not duration:
                 tint = color
+            elif (
+                self.scene == "spectrum"
+                and isinstance(frame.color, tuple)
+                and isinstance(color, tuple)
+            ):
+                # Preserve the original hue-wheel path between spectrum targets.
+                tint = Track(at, ((0, frame.color), (duration, color)), loop=False)
             elif isinstance(frame.color, int) and isinstance(color, int):
                 tint = ColorFade(at, duration, frame.color, color)
             else:
@@ -171,15 +185,6 @@ class Lamp:
                     at, duration, frame.color, color, (as_xy(frame.color), as_xy(color))
                 )
         self.requests[key] = Demand(key, "scene", brightness, tint)
-
-    def start_loop(
-        self, key: str, preset: str, start: float, loop: Loop, *, keep_manual: bool
-    ) -> None:
-        self._prepare_scene(key, keep_manual)
-        self.scene = preset
-        level = Track(start, loop.levels)
-        color = Track(start, loop.colors) if loop.colors else None
-        self.requests[key] = Demand(key, "scene", level, color)
 
     def manual(
         self,
@@ -288,7 +293,7 @@ class Lamp:
         else:
             raise ValueError("Unknown action or preset")
 
-    def dump(self, now: float, wall_time: float) -> dict[str, Any]:
+    def dump(self) -> dict[str, Any]:
         """Save durable targets and a scene epoch, never transient leases."""
         if not self.requests:
             return {}
@@ -303,25 +308,15 @@ class Lamp:
             if d.source == "blackout" and d.until == inf
         ]
         if self.scene_key and self.scene in SCENES:
-            track = self.requests[self.scene_key].level
-            assert isinstance(track, Track)
             data["scene"] = {
                 "key": self.scene_key,
                 "preset": self.scene,
-                "start": wall_time - (now - track.start),
+                "start": self.scene_epoch,
             }
         return data
 
-    def restore(
-        self,
-        data: dict[str, Any],
-        now: float,
-        wall_time: float,
-        *,
-        adaptive: bool,
-        loop: Loop | None = None,
-    ) -> None:
-        """Reconstruct durable requests on this process's monotonic clock."""
+    def restore(self, data: dict[str, Any], *, adaptive: bool) -> None:
+        """Restore durable targets before the entity resumes any saved playback."""
         self.last_level = data.get("last_level", 1.0)
         for key in ("base", "manual", "steady"):
             if target := data.get(key):
@@ -335,11 +330,3 @@ class Lamp:
                     self.requests[key] = Demand(key, key, target["level"], color)
         for key in data.get("blackouts", []):
             self.requests[key] = Demand(key, "blackout", 0)
-        if loop and (scene := data.get("scene")):
-            self.start_loop(
-                scene["key"],
-                scene["preset"],
-                now - (wall_time - scene["start"]),
-                loop,
-                keep_manual=True,
-            )

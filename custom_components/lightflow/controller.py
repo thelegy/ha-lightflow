@@ -193,10 +193,17 @@ class Controller:
 
     @callback
     def _wake(self, generation: int) -> None:
+        # A simultaneous playback cue replaces the expired channel before
+        # we plan the next combined target, regardless of timer ordering.
+        self.hass.async_create_task(
+            self._async_wake(generation),
+            "Lightflow fade",
+            eager_start=self.lamp.detach is None,
+        )
+
+    async def _async_wake(self, generation: int) -> None:
         if generation == self._generation:
-            self.hass.async_create_task(
-                self.async_refresh(timed=True), "Lightflow fade"
-            )
+            await self.async_refresh(timed=True)
 
     def _schedule(self, wake: float) -> None:
         self.next_wake = wake

@@ -2,7 +2,6 @@
 
 import asyncio
 from math import isfinite
-from time import time
 from typing import Any
 
 from homeassistant.components.group.light import LightGroup
@@ -158,7 +157,12 @@ async def async_play_animation(
                 if (key is None or collection is None) and not wrapper.available:
                     continue
                 if wrapper.hass and can_fade(hass, wrapper.controller.members[0]):
-                    mapping = (entity.layout, member) if entity.mappings else None
+                    # Presets use each wrapper's own brightness, including on restore.
+                    mapping = (
+                        (entity.layout, member)
+                        if collection and entity.mappings
+                        else None
+                    )
                     selection.setdefault(wrapper, mapping)
         elif any(can_fade(hass, m) for m in entity.controller.members):
             selection.setdefault(entity, None)
@@ -208,7 +212,6 @@ class CompositeLight(LightGroup):
         await super().async_turn_off(**kwargs)
 
     async def async_turn_on(self, **kwargs):
-        # Forward built-ins as before so non-fading members still get brightness.
         effect = kwargs.get(Arg.EFFECT)
         if effect == EFFECT_OFF:
             # HA skips offline entities when forwarding Off. Freeze their
@@ -216,11 +219,28 @@ class CompositeLight(LightGroup):
             for wrapper in self.wrappers.values():
                 if wrapper.hass and not wrapper.available:
                     controller = wrapper.controller
-                    if (pending := controller.pending_animation) and pending.dashboard:
+                    if (
+                        pending := controller.pending_animation
+                    ) and pending.key == "scene":
                         controller.pending_animation = None
                     if controller.lamp.detach and controller.lamp.scene_key == "scene":
                         controller.lamp.manual(self.hass.loop.time(), effect=EFFECT_OFF)
-        if effect is not None and effect != EFFECT_OFF and effect not in SCENES:
+        elif effect is not None:
+            # One timeline for every fading member. An explicit brightness
+            # alongside a preset still controls the other members.
+            if effect in SCENES and Arg.BRIGHTNESS in kwargs:
+                fixed = {
+                    m: i
+                    for m, i in self.ids.items()
+                    if not self.wrappers[m].effect_list
+                }
+                if fixed:
+                    kwargs.pop(Arg.EFFECT)
+                    await asyncio.gather(
+                        self._async_brightness(fixed, kwargs),
+                        _select_effect(self, effect),
+                    )
+                    return
             self._ramp = None
             await _select_effect(self, effect)
             return
@@ -228,6 +248,9 @@ class CompositeLight(LightGroup):
             self._ramp = None
             await super().async_turn_on(**kwargs)
             return
+        await self._async_brightness(self.ids, kwargs)
+
+    async def _async_brightness(self, ids, kwargs):
         level = kwargs[Arg.BRIGHTNESS] / 255
         now = self.hass.loop.time()
         duration = kwargs.setdefault(Arg.TRANSITION, self.default_transition)
@@ -255,7 +278,7 @@ class CompositeLight(LightGroup):
                 m: w.command_number + 1 for m, w in self.wrappers.items()
             }
         calls = []
-        for m, entity_id in self.ids.items():
+        for m, entity_id in ids.items():
             if not entity_id:
                 continue
             if "threshold" in self.mappings.get(m, {}):
@@ -314,22 +337,12 @@ class LightflowLight(LightEntity, RestoreEntity):
             async_dispatcher_connect(self.hass, LIBRARY, self._effects_changed)
         )
         self._update_capabilities(self.hass)
+        scene = None
         if stored := await self.async_get_last_extra_data():
             data = stored.as_dict()
-            preset = data.get("scene", {}).get("preset")
-            loop = (
-                await self.hass.data[LIBRARY].restore_loop(preset)
-                if preset in SCENES
-                else None
-            )
-            controller.lamp.restore(
-                data,
-                self.hass.loop.time(),
-                time(),
-                adaptive=controller.adaptive,
-                loop=loop,
-            )
+            controller.lamp.restore(data, adaptive=controller.adaptive)
             controller.managed = True
+            scene = data.get("scene")
         if any(controller.curve_ids):
             self.async_on_remove(
                 async_dispatcher_connect(
@@ -342,6 +355,19 @@ class LightflowLight(LightEntity, RestoreEntity):
         self.async_on_remove(
             async_track_state_change_event(self.hass, watched, self._state_changed)
         )
+        if scene and scene["preset"] in SCENES:
+            library = self.hass.data[LIBRARY]
+            runs = library.restoring.get(self.platform.config_entry.entry_id)
+            group = (scene["key"], scene["preset"], scene["start"])
+            if runs is None or (run := runs.get(group)) is None:
+                run = Playback(library, {}, scene["key"], 1)
+                if runs is not None:
+                    runs[group] = run
+            run.mappings[controller] = None
+            controller.pending_animation = run
+            if runs is None:
+                await run.async_restore(group)
+            return
         await controller.async_refresh()
 
     @callback
@@ -357,9 +383,7 @@ class LightflowLight(LightEntity, RestoreEntity):
     def extra_restore_state_data(self) -> ExtraStoredData | None:
         if not self.controller.managed:
             return None
-        return RestoredExtraData(
-            self.controller.lamp.dump(self.hass.loop.time(), time())
-        )
+        return RestoredExtraData(self.controller.lamp.dump())
 
     async def _state_changed(self, event: Event[EventStateChangedData]) -> None:
         controller = self.controller

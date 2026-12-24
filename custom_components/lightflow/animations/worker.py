@@ -125,9 +125,9 @@ class VM:
         )
         self.evaluate(code, module=True)
 
-    def start(self, animation, members):
+    def start(self, animation, members, elapsed):
         self.evaluate(
-            f"globalThis.__lightflow.start({json.dumps(animation)}, {members})"
+            f"globalThis.__lightflow.start({json.dumps(animation)}, {members}, {elapsed})"
         )
 
     def advance(self, until):
@@ -173,7 +173,11 @@ def main():
                     ids = guest.evaluate("globalThis.__lightflow.ids()", string=True)
                     result = json.loads(ids)
                 else:
-                    guest.start(request["animation"], request["members"])
+                    guest.start(
+                        request["animation"],
+                        request["members"],
+                        request.get("elapsed", 0),
+                    )
             if "until" in request:
                 result = runs[key].advance(request["until"])
             reply = {"batch": result}

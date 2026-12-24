@@ -21,6 +21,8 @@ animation({
 })
 ```
 
+The two fades in `Promise.all` start together. After 30 seconds the light should be at 4000 K and halfway from 5% to 90% brightness. On a dimmer supporting both properties, Lightflow can send that combined target as one 30-second transition, then finish the brightness fade over the remaining 30 seconds.
+
 ## SDK v1
 
 - Use one file per collection, up to 64 KiB. Filename stems accept 1–80 letters A–Z or a–z, digits, hyphens and underscores. Use 1–128 printable characters for each ID with no leading or trailing spaces. Each file can register multiple unique IDs and share helpers, as in [ocean.ts](ocean.ts). Use erasable TypeScript and explicit type imports. Only `lightflow/v1` is available. The module path selects the API version. The optional definition `version` describes your own animation.

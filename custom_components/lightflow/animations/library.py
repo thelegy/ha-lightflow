@@ -1,9 +1,7 @@
-"""Discover SDK registrations in disposable guests and cache bundled loops."""
+"""Discover SDK registrations in disposable guests."""
 
-import asyncio
 import logging
 import re
-from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
 from uuid import uuid4
@@ -13,11 +11,10 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_time_interval
 
-from ..engine import HS
-from .model import decode
 from .runtime import CollectionError, Runtime
 
 LIBRARY = "lightflow_animations"
+PRESETS = Path(__file__).with_name("presets.ts")
 COLLECTION = re.compile(r"[A-Za-z0-9_-]{1,80}\Z")
 _LOGGER = logging.getLogger(__name__)
 
@@ -45,22 +42,15 @@ def _inventory(directory: Path):
     return files
 
 
-@dataclass(frozen=True)
-class Loop:
-    levels: tuple[tuple[float, float], ...]
-    colors: tuple[tuple[float, HS], ...] = ()
-
-
 class Library:
     def __init__(self, hass: HomeAssistant):
         self.hass = hass
         self.runtime = Runtime(hass)
         self.directory = Path(hass.config.path("lightflow"))
         self.effects: dict[str, tuple[str, str]] = {}
+        self.restoring = {}
         self._files = {}
         self._scanning = False
-        self._loops: dict[str, Loop] = {}
-        self._lock = asyncio.Lock()
 
     def setup(self):
         # A cold worker or a large library must not hold up the light platform.
@@ -115,44 +105,3 @@ class Library:
                 async_dispatcher_send(self.hass, LIBRARY)
         finally:
             self._scanning = False
-
-    async def restore_loop(self, preset: str) -> Loop | None:
-        """Retry a cold worker once without losing the lamp on a persistent error."""
-        for attempt in range(2):
-            try:
-                return await self.loop(preset)
-            except (HomeAssistantError, OSError, ValueError) as err:
-                if attempt:
-                    _LOGGER.warning("Cannot restore effect %s: %s", preset, err)
-        return None
-
-    async def loop(self, preset: str) -> Loop:
-        """Plan a closed cycle once, retaining native hue interpolation and restart phase."""
-        async with self._lock:
-            if preset in self._loops:
-                return self._loops[preset]
-            source = await self.hass.async_add_executor_job(
-                read_collection, Path(__file__).with_name("presets.ts")
-            )
-            run = uuid4().hex
-            until = 60_000_000
-            try:
-                batch = await self.runtime.request(
-                    run, source=source, animation=preset, members=1, until=until
-                )
-                cues, done = decode(batch, 1, -1, until, 1)
-                if not done:
-                    raise ValueError("Incomplete preset cycle")
-            finally:
-                await self.runtime.request(run)
-            self._loops[preset] = Loop(
-                tuple(
-                    (c.time + c.duration, c.level) for c in cues if c.level is not None
-                ),
-                tuple(
-                    (c.time + c.duration, c.color)
-                    for c in cues
-                    if isinstance(c.color, tuple)
-                ),
-            )
-            return self._loops[preset]

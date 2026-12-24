@@ -105,7 +105,7 @@ function fade(index) {
   }
 }
 
-function start(id, count) {
+function start(id, count, elapsed = 0) {
   const run = definitions.get(id)
   if (!run) throw new Error("Unknown animation " + id)
   const members = Array.from({ length: count }, (_, i) =>
@@ -115,7 +115,7 @@ function start(id, count) {
     fade: fade(-1),
     members: Object.freeze(members),
   })
-  const now = () => time / 1000000
+  const now = () => elapsed + time / 1000000
   const log = (...args) => {
     if (logs.length < 20) logs.push([now(), args.join(" ").slice(0, 512)])
   }

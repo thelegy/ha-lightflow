@@ -13,7 +13,7 @@ Lightflow combines lights and switches into a single Home Assistant lamp. It use
 3. Choose individual lights and switches to wrap and set the shared fade and color settings. Save to create one independently controllable Lightflow light per selection. You can also save an empty hub and add lights later under **Reconfigure**.
 4. On the Lightflow integration page, add a **Composite lamp**. Name it, select wrapped lights and save. Repeat to create more groups. The same wrapper can belong to several groups.
 
-A composite is on when any member is on. Individual controls and overlapping groups follow changes to the same wrappers. Each composite can map explicit brightness commands differently. Plain on/off commands and effects use the wrappers' own behavior. Lightflow actions sent to overlapping composites in one call reach each wrapper once.
+A composite is on when any member is on. Individual controls and overlapping groups follow changes to the same wrappers. Each composite can map explicit brightness commands differently. Custom animations follow those brightness mappings. Plain on/off commands and bundled effects use the wrappers' own behavior. Lightflow actions sent to overlapping composites in one call reach each wrapper once.
 
 Use **Reconfigure** on a composite to edit its name, members or brightness settings. Deleting a composite leaves its wrappers intact. Remove a wrapper from its composites before deselecting it on the hub.
 
@@ -141,7 +141,7 @@ data:
   speed: 1
 ```
 
-Use [the TypeScript starter project](animations/README.md) to write and type-check your own collections. Custom animations stop on reload or restart. The bundled [breathe and spectrum animations](custom_components/lightflow/animations/presets.ts) resume in phase.
+Use [the TypeScript starter project](animations/README.md) to write and type-check your own collections. Lightflow plans a few seconds ahead as each animation runs. A script can loop or finish and hold its final target until released. Custom animations stop on reload or restart. The bundled [breathe and spectrum animations](custom_components/lightflow/animations/presets.ts) resume in phase.
 
 To stop playback and release the scene, target the same lamp with the same key.
 
