@@ -580,7 +580,7 @@ async def test_mixed_fade_keeps_its_source_and_final_target(
     animation({ id: "demo", name: "Demo", *run() {
         yield light({
             brightness: mix(fade(60, 30), 100, flare),
-            color: [hold(2), hs(120)]
+            color: [hold(2), hs(120), fade(hs(240), 1)]
         })
     }})
     """)
@@ -600,8 +600,9 @@ async def test_mixed_fade_keeps_its_source_and_final_target(
     )
     for elapsed, level, duration in [
         (0, 102, 15),
-        (2, None, None),
-        (2.05, None, None),
+        (2, None, 0),
+        (2.05, None, 0.95),
+        (3, None, 12),
         (5, 255, 0.2),
         (5.2, 71, 0.8),
         (6, 122, 15),
@@ -612,10 +613,9 @@ async def test_mixed_fade_keeps_its_source_and_final_target(
         if level is None:
             # The color jump and its follow-up leave the dimmer's deadline alone.
             assert not bulb.calls
-            assert color.calls[-1][1]["hs_color"] == (120, 100)
-            assert color.calls[-1][1]["transition"] == pytest.approx(
-                0 if elapsed == 2 else 12.95
-            )
+            assert color.calls[-1][1]["transition"] == pytest.approx(duration)
+            if elapsed > 2:
+                assert color.calls[-1][1]["hs_color"] == (240, 100)
             continue
         assert len(bulb.calls) == 1
         data = bulb.calls.pop()[1]

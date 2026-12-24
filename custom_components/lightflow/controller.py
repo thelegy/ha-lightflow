@@ -313,8 +313,9 @@ class Controller:
                 if now < self._native_wake and (timed or renewal):
                     self.following_sun = was_following_sun
                 else:
-                    # A color cue and its follow-up must not slide the native
-                    # duration limit forward on an unchanged brightness ramp.
+                    # Preserve in-flight dimmer commands across color deadlines.
+                    # Color bulbs can rejoin at the original brightness deadline.
+                    continuing = {}
                     if (
                         join is None
                         and (timed or animation_jumps is not None)
@@ -322,17 +323,19 @@ class Controller:
                         and frame.level_track is not None
                         and frame.level_track is previous.level_track
                     ):
-                        join = min(
-                            (
-                                sent[2] - now
-                                for m in fading
-                                if (sent := self._sent.get(m)) and sent[2] > now
-                            ),
-                            default=None,
-                        )
+                        continuing = {
+                            m: sent[2] - now
+                            for m in fading
+                            if (sent := self._sent.get(m)) and sent[2] > now
+                        }
+                        join = min(continuing.values(), default=None)
                     targets, self._native_wake = self._native_targets(
                         now, active, frame, fading, join
                     )
+                    for member in continuing:
+                        state = self.hass.states.get(member)
+                        if member_color(state, targets[member].color) is None:
+                            del targets[member]
                     # A mixed lamp can change color without stopping its dimmers.
                     if color_jumps and join != 0:
                         instant, deadline = self._native_targets(
