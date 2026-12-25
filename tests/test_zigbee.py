@@ -99,11 +99,11 @@ async def test_composite_routing(hass, monkeypatch, mapped, tmp_path):
         directory = tmp_path / "lightflow"
         directory.mkdir()
         (directory / "dance.ts").write_text("""
-        import {animation} from 'lightflow/v1'
-        animation({id:'dance', name:'Dance', async run({light}) {
-            await light.fade({brightness:80}, 1)
-            await light.fade({brightness:20}, 1)
-            await light.members[1].fade({brightness:90}, 1)
+        import {animation, fade, hold, distribute} from 'lightflow/v1'
+        animation({id:'dance', name:'Dance', *run() {
+            yield fade({brightness:80}, 1)
+            yield fade({brightness:20}, 1)
+            yield distribute(i => i === 1 ? fade({brightness:90}, 1) : hold(0))
         }})
         """)
         with monkeypatch.context() as fixed:

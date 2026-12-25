@@ -121,6 +121,7 @@ class Frame:
     owner: str | None
     color_owner: str | None
     animated: bool
+    level_track: Track[float] | None
 
 
 def _winners(
@@ -144,7 +145,9 @@ def _frame(
     level = owner.level if owner and owner.level is not None else 0.0
     color = tint.color if tint else None
     level_end = color_end = inf
+    level_track = None
     if isinstance(level, Track):
+        level_track = level
         level, level_end = level.sample(now)
     if isinstance(color, (Track, ColorFade)):
         color, color_end = color.sample(now)
@@ -162,6 +165,7 @@ def _frame(
         owner.key if owner else None,
         tint.key if tint else None,
         isfinite(boundary),
+        level_track if isfinite(level_end) else None,
     )
 
 

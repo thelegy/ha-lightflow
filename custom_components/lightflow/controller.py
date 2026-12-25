@@ -235,7 +235,7 @@ class Controller:
         transition: float | None = None,
         replay: bool = False,
         timed: bool = False,
-        animation_step: bool = False,
+        animation_jumps: set[str] | None = None,
     ) -> None:
         """Reconcile the latest intent, discarding changes superseded while busy."""
         was_following_sun = self.following_sun
@@ -272,17 +272,25 @@ class Controller:
                     previous.color_owner,
                 ) != (frame.owner, frame.color_owner)
                 join = self.join if changed or replay else None
+                color_jumps = set()
                 if blackout:
                     join = 0
-                elif animation_step and self.lamp.scene_key in (
-                    frame.owner,
-                    frame.color_owner,
-                ):
-                    # An SDK fade already includes its own transition duration.
-                    join = transition
-                elif animation_step:
-                    # A hidden cue must not retime a notification or manual fade.
-                    transition = None
+                elif animation_jumps is not None:
+                    # A masked jump must not interrupt the other channel's fade.
+                    scene = self.lamp.scene_key
+                    if scene in (frame.owner, frame.color_owner):
+                        join = None
+                    if frame.owner == scene and "brightness" in animation_jumps:
+                        join = 0
+                    elif frame.color_owner == scene and "color" in animation_jumps:
+                        color_jumps = {
+                            m
+                            for m in fading
+                            if member_color(self.hass.states.get(m), frame.color)
+                            is not None
+                        }
+                        if color_jumps == fading:
+                            join = 0
                 elif transition is not None:
                     join = transition
                 elif context is not None and join is None and not frame.animated:
@@ -305,9 +313,36 @@ class Controller:
                 if now < self._native_wake and (timed or renewal):
                     self.following_sun = was_following_sun
                 else:
+                    # Preserve in-flight dimmer commands across color deadlines.
+                    # Color bulbs can rejoin at the original brightness deadline.
+                    continuing = {}
+                    if (
+                        join is None
+                        and (timed or animation_jumps is not None)
+                        and previous
+                        and frame.level_track is not None
+                        and frame.level_track is previous.level_track
+                    ):
+                        continuing = {
+                            m: sent[2] - now
+                            for m in fading
+                            if (sent := self._sent.get(m)) and sent[2] > now
+                        }
+                        join = min(continuing.values(), default=None)
                     targets, self._native_wake = self._native_targets(
                         now, active, frame, fading, join
                     )
+                    for member in continuing:
+                        state = self.hass.states.get(member)
+                        if member_color(state, targets[member].color) is None:
+                            del targets[member]
+                    # A mixed lamp can change color without stopping its dimmers.
+                    if color_jumps and join != 0:
+                        instant, deadline = self._native_targets(
+                            now, active, frame, color_jumps, 0
+                        )
+                        targets.update(instant)
+                        self._native_wake = min(self._native_wake, deadline)
                 wake = self._native_wake
             if fixed := ready - faders:
                 steady, deadline = self._steady_targets(

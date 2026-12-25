@@ -17,8 +17,6 @@ declare module "lightflow/v1" {
   export function xy(x: number, y: number): XYColor
   /** RGB channels 0–255. Discards intensity. Black has no hue. */
   export function rgb(red: number, green: number, blue: number): HSColor
-  export function clamp(value: number, min: number, max: number): number
-  export function lerp(from: number, to: number, t: number): number
   export function remap(
     value: number,
     inMin: number,
@@ -34,33 +32,94 @@ declare module "lightflow/v1" {
     | { brightness: number; color?: Color }
     | { brightness?: number; color: Color }
 
-  export interface Light {
-    /** Fade over virtual seconds. Defaults to an immediate change. */
-    fade(target: LightTarget, duration?: number): Promise<void>
+  export type Fade<A> = { type: "fade"; target: A; seconds: number }
+  export type Hold = { type: "hold"; seconds: number }
+  export type Mix<A> = {
+    type: "mix"
+    inputs: [Animation<A>, Animation<A>, Animation<number>]
   }
+  export type Bound = { type: "min" | "max"; inputs: Animation<number>[] }
+  export type Channels =
+    | { brightness: Animation<number>; color?: Animation<Color> }
+    | { brightness?: Animation<number>; color: Animation<Color> }
+  export type Light = { type: "light"; channels: Channels }
+  type Steps<T> = Generator<T, void, unknown>
+  /** Lists play in order. Pass a generator function so every use starts fresh. */
+  export type Animation<A> =
+    | A
+    | Fade<A>
+    | Hold
+    | Mix<A>
+    | (number extends A ? Bound : never)
+    | (LightTarget extends A ? Light : never)
+    | readonly Animation<A>[]
+    | (() => Animation<A> | Steps<Animation<A>>)
 
-  export interface LightSelection extends Light {
-    /** Stable order for this run, including a single light when played alone. */
-    readonly members: readonly Light[]
+  /** Durations use virtual seconds. */
+  export function fade(target: number, seconds: number): Fade<number>
+  export function fade(target: Color, seconds: number): Fade<Color>
+  export function fade(target: LightTarget, seconds: number): Fade<LightTarget>
+  export function hold(seconds: number): Hold
+  /** Play count times, or forever when omitted. Each infinite cycle must take time. */
+  export function repeat<
+    T extends Animation<number> | Animation<Color> | Selection,
+  >(item: T, count?: number): () => Steps<T>
+  /** Virtual seconds at the current planning step, including any restored phase. */
+  export function now(): number
+  export function mix(
+    a: Animation<number>,
+    b: Animation<number>,
+    weight: Animation<number>,
+  ): Mix<number>
+  export function mix(
+    a: Animation<Color>,
+    b: Animation<Color>,
+    weight: Animation<number>,
+  ): Mix<Color>
+  export function mix(
+    a: Animation<LightTarget>,
+    b: Animation<LightTarget>,
+    weight: Animation<number>,
+  ): Mix<LightTarget>
+  export { mix as lerp }
+  export function min(
+    first: Animation<number>,
+    ...others: Animation<number>[]
+  ): Bound
+  export function max(
+    first: Animation<number>,
+    ...others: Animation<number>[]
+  ): Bound
+  export function clamp(
+    value: Animation<number>,
+    low: Animation<number>,
+    high: Animation<number>,
+  ): Bound
+  export function light(channels: Channels): Light
+  export type Distribution = {
+    type: "distribute"
+    make(index: number): Animation<LightTarget> | Steps<Animation<LightTarget>>
   }
+  /** Start one independent animation per member in stable selection order. */
+  export function distribute(make: Distribution["make"]): Distribution
+  export type Selection =
+    | Animation<LightTarget>
+    | Distribution
+    | readonly Selection[]
+    | (() => Selection | Steps<Selection>)
 
   export interface AnimationContext {
-    readonly light: LightSelection
-    /** Suspend this branch for virtual seconds. */
-    wait(seconds: number): Promise<void>
-    /** Virtual seconds since the start of playback. */
+    readonly members: number
     now(): number
-    /** Debug output tagged with virtual time. */
     log(...values: unknown[]): void
   }
 
   export interface AnimationDefinition {
-    /** Unique within this file. Keep stable when renaming an animation. */
     id: string
     name: string
     description?: string
     version?: string
-    run(context: AnimationContext): Promise<void>
+    run(context: AnimationContext): Selection | Steps<Selection>
   }
 
   export function animation(definition: AnimationDefinition): void

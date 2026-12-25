@@ -122,12 +122,14 @@ class Lamp:
         epoch: float,
         *,
         keep_manual: bool,
+        initial_level: float | None = None,
+        initial_color: Color | None = None,
     ) -> None:
         self._prepare_scene(key, keep_manual)
         self.scene = effect
         self.scene_epoch = epoch
         self.detach = detach
-        self.requests[key] = Demand(key, "scene")
+        self.requests[key] = Demand(key, "scene", initial_level, initial_color)
 
     def animation_frame(self, at: float, *, takeover: bool = False) -> Frame:
         """Ignore temporary overrides when predicting the underlying scene."""
@@ -137,6 +139,15 @@ class Lamp:
         if takeover and (manual := self.requests.get("manual")):
             demands.append(manual)
         return resolve(at, demands)
+
+    def animation_level(self, at: float, initial: float | None) -> float:
+        """Logical level before projection onto a member's brightness curve."""
+        level = self._composite_level
+        if isinstance(level, Track):
+            return level.sample(at)[0]
+        if level is not None:
+            return level
+        return self.animation_frame(at).level if initial is None else initial
 
     def animate(
         self,
@@ -157,12 +168,7 @@ class Lamp:
             # Retain the logical position even on a flat part of the member curve.
             if mapping:
                 layout, member = mapping
-                start = self._composite_level
-                if isinstance(start, Track):
-                    start, _ = start.sample(at)
-                if start is None:
-                    start = initial_level
-                assert start is not None
+                start = self.animation_level(at, initial_level)
                 self._composite_level = _fade(at, start, level, duration)
                 brightness = layout.project(member, self._composite_level)
             else:

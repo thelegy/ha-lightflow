@@ -10,5 +10,9 @@
     "erasableSyntaxOnly": true,
     "verbatimModuleSyntax": true
   },
-  "include": ["*.ts", "../custom_components/lightflow/animations/presets.ts"]
+  "include": [
+    "*.ts",
+    "../tests/animation_types.ts",
+    "../custom_components/lightflow/animations/presets.ts"
+  ]
 }
