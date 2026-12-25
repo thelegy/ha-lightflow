@@ -21,6 +21,10 @@ def _dependency_path():
     return str(Path(spec.origin).parent.parent)
 
 
+class CollectionError(HomeAssistantError):
+    """The worker rejected the collection or its execution."""
+
+
 class Runtime:
     def __init__(self, hass: HomeAssistant):
         self.hass = hass
@@ -77,5 +81,5 @@ class Runtime:
                 await self._kill()
                 raise HomeAssistantError(f"Animation worker failed: {exc}") from exc
             if "error" in reply:
-                raise HomeAssistantError(reply["error"])
+                raise CollectionError(reply["error"])
             return reply["batch"]

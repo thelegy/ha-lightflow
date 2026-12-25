@@ -11,11 +11,9 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import service
 from homeassistant.helpers.typing import VolDictType, VolSchemaType
 
-from .animations.playback import Playback
-from .animations.runtime import Runtime
+from .animations.library import COLLECTION
 from .const import DOMAIN, PULSE, SCENES
-from .light import CompositeLight, LightflowLight
-from .output import can_fade
+from .light import CompositeLight, LightflowLight, async_play_animation
 
 
 def _validate_request(data: dict[str, Any]) -> dict[str, Any]:
@@ -65,7 +63,7 @@ _SCHEMAS: dict[str, VolDictType | VolSchemaType] = {
     "animate": {
         probatio.Required("key"): _KEY,
         probatio.Required("collection"): probatio.All(
-            cv.string, probatio.Match(r"^[A-Za-z0-9_-]{1,80}\Z")
+            cv.string, probatio.Match(COLLECTION)
         ),
         probatio.Required("animation"): probatio.All(_KEY, probatio.Length(max=128)),
         probatio.Optional("speed", default=1): probatio.All(
@@ -84,28 +82,20 @@ _SCHEMAS: dict[str, VolDictType | VolSchemaType] = {
 def async_setup_services(hass: HomeAssistant) -> None:
     """Register actions once, with HA's native entity and area targeting."""
 
-    runtime = Runtime(hass)
-
     async def async_handle_action(
         entities: list[LightflowLight | CompositeLight], call: ServiceCall
     ) -> None:
-        if call.service == "animate":
-            selection = {}
-            for entity in sorted(entities, key=lambda e: e.entity_id):
-                if isinstance(entity, CompositeLight):
-                    for member, wrapper in entity.wrappers.items():
-                        if wrapper.hass and can_fade(
-                            hass, wrapper.controller.members[0]
-                        ):
-                            mapping = (
-                                (entity.layout, member) if entity.mappings else None
-                            )
-                            selection.setdefault(wrapper.controller, mapping)
-                elif any(can_fade(hass, m) for m in entity.controller.members):
-                    selection.setdefault(entity.controller, None)
-            data = call.data
-            playback = Playback(runtime, selection, data["key"], data["speed"])
-            await playback.start(data["collection"], data["animation"])
+        data = call.data
+        if call.service == "animate" or data.get("preset") in SCENES:
+            await async_play_animation(
+                hass,
+                entities,
+                data.get("collection"),
+                data.get("animation") or data["preset"],
+                context=call.context,
+                key=data["key"],
+                speed=data.get("speed", 1),
+            )
             return
 
         now = hass.loop.time()

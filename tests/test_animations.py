@@ -4,9 +4,11 @@ import asyncio
 from pathlib import Path
 
 import pytest
-from homeassistant.components.light import ColorMode
+from homeassistant.components.light import ColorMode, LightEntityFeature
 from homeassistant.exceptions import HomeAssistantError
 
+from custom_components.lightflow.animations import playback
+from custom_components.lightflow.animations.library import LIBRARY
 from custom_components.lightflow.animations.runtime import Runtime
 
 OCEAN = Path(__file__).parents[1] / "animations/ocean.ts"
@@ -37,6 +39,90 @@ async def test_worker_isolation_and_buffer_boundaries(hass):
     rest, _, _ = await runtime.request("b", until=15000000)
     assert part + rest == whole
     assert runtime.process.returncode is None
+
+
+async def test_spectrum_combines_unequal_fades_and_restores_phase(
+    hass, add_bulb, add_lamp, monkeypatch
+):
+    bulb = await add_bulb("light.desk", modes={ColorMode.HS}, brightness=153)
+    entry = await add_lamp(bulb, circadian=False, dim_to_warm=False)
+    start = hass.loop.time()
+    elapsed = 0
+    monkeypatch.setattr(hass.loop, "time", lambda: start + elapsed)
+    monkeypatch.setattr(playback, "time", lambda: 1000000 + elapsed)
+    await hass.services.async_call(
+        "light",
+        "turn_on",
+        {"entity_id": "light.study", "effect": "spectrum"},
+        blocking=True,
+    )
+
+    # Each native transition ends at the earlier brightness or hue deadline.
+    targets = {
+        0: (54, 3, 0.5),
+        0.5: (153, 120, 19.5),
+        20: (204, 180, 10),
+        30: (153, 240, 10),
+        40: (51, 0, 20),
+        60: (153, 120, 20),
+    }
+    for elapsed in (0, 0.5, *range(5, 121, 5)):
+        await asyncio.sleep(0)
+        await hass.async_block_till_done()
+        target = targets.get(elapsed if elapsed <= 60 else elapsed - 60)
+        if target:
+            brightness, hue, duration = target
+            assert bulb.calls == [
+                (
+                    "turn_on",
+                    {
+                        "brightness": brightness,
+                        "hs_color": (hue, 90),
+                        "transition": duration,
+                    },
+                )
+            ]
+            bulb.calls.clear()
+        else:
+            assert not bulb.calls
+
+    await hass.config_entries.async_unload(entry)
+    elapsed = 36627  # More than ten hours later, 27 seconds into the cycle.
+    await hass.config_entries.async_setup(entry)
+    await hass.async_block_till_done()
+    state = hass.states.get("light.study")
+    assert state.attributes["brightness"] == 189
+    assert state.attributes["hs_color"] == (162, 90)
+
+
+async def test_bundled_animation_can_finish_after_a_long_wait(
+    hass, add_bulb, add_lamp, tmp_path, monkeypatch
+):
+    bulb = await add_bulb("light.desk", brightness=100)
+    await add_lamp(bulb, circadian=False, dim_to_warm=False)
+    path = tmp_path / "presets.ts"
+    monkeypatch.setattr(playback, "PRESETS", path)
+    path.write_text("""
+    import {animation} from "lightflow/v1"
+    animation({ id: "breathe", name: "One shot", async run({light, wait}) {
+        await light.fade({brightness: 20})
+        await wait(125)
+        await light.fade({brightness: 90}, 5)
+    }})
+    """)
+    start = hass.loop.time()
+    elapsed = 0
+    monkeypatch.setattr(hass.loop, "time", lambda: start + elapsed)
+    await hass.services.async_call(
+        "light",
+        "turn_on",
+        {"entity_id": "light.study", "effect": "breathe"},
+        blocking=True,
+    )
+    for elapsed in range(5, 201, 5):
+        await asyncio.sleep(0)
+        await hass.async_block_till_done()
+        assert bulb.brightness == (51 if elapsed < 125 else 230)
 
 
 async def test_playback(hass, add_bulb, add_lamp, tmp_path, monkeypatch):
@@ -207,11 +293,18 @@ async def test_animation_starts_from_shared_composite_level(
 ):
     first = await add_bulb("light.first", brightness=255)
     second = await add_bulb("light.second")
+    fixed = await add_bulb("light.fixed")
+    fixed._attr_supported_features = LightEntityFeature(0)
+    fixed.async_write_ha_state()
     members = [first.entity_id, second.entity_id]
     flow = hass.config_entries.flow
     form = await flow.async_init("lightflow", context={"source": "user"})
     result = await flow.async_configure(
-        form["flow_id"], {"members": members, "take_over_ids": False}
+        form["flow_id"],
+        {
+            "members": [first.entity_id, fixed.entity_id, second.entity_id],
+            "take_over_ids": False,
+        },
     )
     entry = result["result"]
     await hass.async_block_till_done()
@@ -239,19 +332,17 @@ async def test_animation_starts_from_shared_composite_level(
         }})
     }
     """)
+    await hass.data[LIBRARY].scan()
+    await hass.async_block_till_done()
+    assert "rise/rise5" in hass.states.get("light.room").attributes["effect_list"]
     now = hass.loop.time()
     monkeypatch.setattr(hass.loop, "time", lambda: now)
 
     async def rise(delay):
         await hass.services.async_call(
-            "lightflow",
-            "animate",
-            {
-                "entity_id": "light.room",
-                "key": "demo",
-                "collection": "rise",
-                "animation": f"rise{delay}",
-            },
+            "light",
+            "turn_on",
+            {"entity_id": "light.room", "effect": f"rise/rise{delay}"},
             blocking=True,
         )
         if delay:
@@ -271,3 +362,66 @@ async def test_animation_starts_from_shared_composite_level(
     # While the replacement waits, both lamps return to their base levels
     # (one on and one off), so the second fade also starts at 50%.
     await rise(5)
+
+    # Built-ins use each wrapper's own brightness before and after reload.
+    monkeypatch.setattr(playback, "time", lambda: 1000000)
+    await hass.services.async_call(
+        "lightflow",
+        "play",
+        {"entity_id": "light.room", "key": "demo", "preset": "breathe"},
+        blocking=True,
+    )
+    assert first.brightness == second.brightness == 54
+    # This member yields during setup between the two dimmers. Both must
+    # still resume from a single worker timeline.
+    await hass.services.async_call(
+        "light",
+        "turn_on",
+        {"entity_id": "light.fixed_lightflow", "brightness": 100},
+        blocking=True,
+    )
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert first.brightness == second.brightness == 54
+    first_state = hass.states.get("light.first_lightflow")
+    second_state = hass.states.get("light.second_lightflow")
+    assert first_state.context.id == second_state.context.id
+
+
+async def test_effect_picker_discovers_and_refreshes_collections(
+    hass, add_bulb, add_lamp, tmp_path
+):
+    directory = tmp_path / "lightflow"
+    directory.mkdir()
+    (directory / "broken.ts").write_text("throw Error('broken')")
+    path = directory / "ocean.ts"
+    path.write_text(OCEAN.read_text())
+    bulb = await add_bulb("light.desk", brightness=128)
+    await add_lamp(bulb)
+
+    def effects():
+        return hass.states.get("light.study").attributes["effect_list"]
+
+    assert effects() == ["off", "breathe", "spectrum", "ocean/tide", "ocean/wave"]
+    await hass.services.async_call(
+        "light", "turn_off", {"entity_id": "light.study"}, blocking=True
+    )
+
+    async def select(effect):
+        await hass.services.async_call(
+            "light",
+            "turn_on",
+            {"entity_id": "light.study", "effect": effect},
+            blocking=True,
+        )
+        await hass.async_block_till_done()
+        assert hass.states.get("light.study").attributes["effect"] == effect
+
+    await select("ocean/tide")
+    assert bulb.brightness == 204
+    await select("off")
+    await select("spectrum")
+    path.unlink()
+    (directory / "new.ts").write_text(OCEAN.read_text())
+    await hass.data[LIBRARY].scan()
+    assert effects() == ["off", "breathe", "spectrum", "new/tide", "new/wave"]

@@ -2,7 +2,6 @@
 
 import asyncio
 from math import isfinite
-from time import time
 from typing import Any
 
 from homeassistant.components.group.light import LightGroup
@@ -15,6 +14,7 @@ from homeassistant.components.light import (
 from homeassistant.components.light import LightServiceArgument as Arg
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import (
+    Context,
     Event,
     EventStateChangedData,
     HomeAssistant,
@@ -34,6 +34,8 @@ from homeassistant.helpers.restore_state import (
 )
 from homeassistant.util.color import color_temperature_to_hs, color_xy_to_hs
 
+from .animations.library import LIBRARY
+from .animations.playback import Playback
 from .const import (
     CONF_DEFAULT_TRANSITION,
     CONF_MAPPINGS,
@@ -143,6 +145,50 @@ async def async_setup_entry(
     )
 
 
+async def async_play_animation(
+    hass, entities, collection, animation, *, context, key=None, speed=1
+):
+    """Plan a single timeline in composite order, even for an effect picker call."""
+    selection = {}
+    for entity in sorted(entities, key=lambda e: e.entity_id):
+        if isinstance(entity, CompositeLight):
+            for member, wrapper in entity.wrappers.items():
+                # Only lightflow.animate keeps offline members in its timeline.
+                if (key is None or collection is None) and not wrapper.available:
+                    continue
+                if wrapper.hass and can_fade(hass, wrapper.controller.members[0]):
+                    # Presets use each wrapper's own brightness, including on restore.
+                    mapping = (
+                        (entity.layout, member)
+                        if collection and entity.mappings
+                        else None
+                    )
+                    selection.setdefault(wrapper, mapping)
+        elif any(can_fade(hass, m) for m in entity.controller.members):
+            selection.setdefault(entity, None)
+    if collection is None and not selection:
+        return
+    if key is None:
+        for wrapper in selection:
+            wrapper.command_number += 1
+    targets = {w.controller: mapping for w, mapping in selection.items()}
+    playback = Playback(hass.data[LIBRARY], targets, key, speed)
+    await playback.start(collection, animation, context)
+
+
+async def _select_effect(entity, effect):
+    if effect in SCENES:
+        collection, animation = None, effect
+    else:
+        try:
+            collection, animation = entity.hass.data[LIBRARY].effects[effect]
+        except KeyError as err:
+            raise ServiceValidationError(f"Unknown Lightflow effect: {effect}") from err
+    await async_play_animation(
+        entity.hass, [entity], collection, animation, context=entity._context
+    )
+
+
 class CompositeLight(LightGroup):
     """Use HA group state and apply this group's curves to brightness commands."""
 
@@ -166,10 +212,45 @@ class CompositeLight(LightGroup):
         await super().async_turn_off(**kwargs)
 
     async def async_turn_on(self, **kwargs):
+        effect = kwargs.get(Arg.EFFECT)
+        if effect == EFFECT_OFF:
+            # HA skips offline entities when forwarding Off. Freeze their
+            # current brightness just as we do for connected bulbs.
+            for wrapper in self.wrappers.values():
+                if wrapper.hass and not wrapper.available:
+                    controller = wrapper.controller
+                    if (
+                        pending := controller.pending_animation
+                    ) and pending.key == "scene":
+                        controller.pending_animation = None
+                    if controller.lamp.detach and controller.lamp.scene_key == "scene":
+                        controller.lamp.manual(self.hass.loop.time(), effect=EFFECT_OFF)
+        elif effect is not None:
+            # One timeline for every fading member. An explicit brightness
+            # alongside a preset still controls the other members.
+            if effect in SCENES and Arg.BRIGHTNESS in kwargs:
+                fixed = {
+                    m: i
+                    for m, i in self.ids.items()
+                    if not self.wrappers[m].effect_list
+                }
+                if fixed:
+                    kwargs.pop(Arg.EFFECT)
+                    await asyncio.gather(
+                        self._async_brightness(fixed, kwargs),
+                        _select_effect(self, effect),
+                    )
+                    return
+            self._ramp = None
+            await _select_effect(self, effect)
+            return
         if not self.mappings or Arg.BRIGHTNESS not in kwargs:
             self._ramp = None
             await super().async_turn_on(**kwargs)
             return
+        await self._async_brightness(self.ids, kwargs)
+
+    async def _async_brightness(self, ids, kwargs):
         level = kwargs[Arg.BRIGHTNESS] / 255
         now = self.hass.loop.time()
         duration = kwargs.setdefault(Arg.TRANSITION, self.default_transition)
@@ -197,7 +278,7 @@ class CompositeLight(LightGroup):
                 m: w.command_number + 1 for m, w in self.wrappers.items()
             }
         calls = []
-        for m, entity_id in self.ids.items():
+        for m, entity_id in ids.items():
             if not entity_id:
                 continue
             if "threshold" in self.mappings.get(m, {}):
@@ -242,7 +323,7 @@ class LightflowLight(LightEntity, RestoreEntity):
         self._attr_effect_list = None
         if any(can_fade(hass, m) for m in self.controller.members):
             self._attr_supported_features |= LightEntityFeature.EFFECT
-            self._attr_effect_list = [EFFECT_OFF, *SCENES]
+            self._attr_effect_list = [EFFECT_OFF, *SCENES, *hass.data[LIBRARY].effects]
         (
             self._attr_supported_color_modes,
             self._attr_min_color_temp_kelvin,
@@ -252,14 +333,16 @@ class LightflowLight(LightEntity, RestoreEntity):
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
         controller = self.controller
+        self.async_on_remove(
+            async_dispatcher_connect(self.hass, LIBRARY, self._effects_changed)
+        )
+        self._update_capabilities(self.hass)
+        scene = None
         if stored := await self.async_get_last_extra_data():
-            controller.lamp.restore(
-                stored.as_dict(),
-                self.hass.loop.time(),
-                time(),
-                adaptive=controller.adaptive,
-            )
+            data = stored.as_dict()
+            controller.lamp.restore(data, adaptive=controller.adaptive)
             controller.managed = True
+            scene = data.get("scene")
         if any(controller.curve_ids):
             self.async_on_remove(
                 async_dispatcher_connect(
@@ -272,7 +355,25 @@ class LightflowLight(LightEntity, RestoreEntity):
         self.async_on_remove(
             async_track_state_change_event(self.hass, watched, self._state_changed)
         )
+        if scene and scene["preset"] in SCENES:
+            library = self.hass.data[LIBRARY]
+            runs = library.restoring.get(self.platform.config_entry.entry_id)
+            group = (scene["key"], scene["preset"], scene["start"])
+            if runs is None or (run := runs.get(group)) is None:
+                run = Playback(library, {}, scene["key"], 1)
+                if runs is not None:
+                    runs[group] = run
+            run.mappings[controller] = None
+            controller.pending_animation = run
+            if runs is None:
+                await run.async_restore(group)
+            return
         await controller.async_refresh()
+
+    @callback
+    def _effects_changed(self):
+        self._update_capabilities(self.hass)
+        self.async_write_ha_state()
 
     async def async_will_remove_from_hass(self) -> None:
         await self.controller.async_close()
@@ -282,9 +383,7 @@ class LightflowLight(LightEntity, RestoreEntity):
     def extra_restore_state_data(self) -> ExtraStoredData | None:
         if not self.controller.managed:
             return None
-        return RestoredExtraData(
-            self.controller.lamp.dump(self.hass.loop.time(), time())
-        )
+        return RestoredExtraData(self.controller.lamp.dump())
 
     async def _state_changed(self, event: Event[EventStateChangedData]) -> None:
         controller = self.controller
@@ -313,7 +412,9 @@ class LightflowLight(LightEntity, RestoreEntity):
             controller.forget(member)
         await controller.async_refresh(replay=member != "sun.sun" and available(new))
 
-    def _publish(self, frame: Frame) -> None:
+    def _publish(self, frame: Frame, context: Context | None) -> None:
+        if context is not None:
+            self.async_set_context(context)
         controller = self.controller
         modes = self._attr_supported_color_modes or set()
         low, high = self.min_color_temp_kelvin, self.max_color_temp_kelvin
@@ -365,8 +466,9 @@ class LightflowLight(LightEntity, RestoreEntity):
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         effect = kwargs.get(Arg.EFFECT)
-        if effect is not None and effect != EFFECT_OFF and effect not in SCENES:
-            raise ServiceValidationError(f"Unknown Lightflow effect: {effect}")
+        if effect is not None and effect != EFFECT_OFF:
+            await _select_effect(self, effect)
+            return
         level = kwargs[Arg.BRIGHTNESS] / 255 if Arg.BRIGHTNESS in kwargs else None
         color = (
             tuple(hs)
@@ -375,7 +477,8 @@ class LightflowLight(LightEntity, RestoreEntity):
         )
         controller = self.controller
         self.command_number += 1
-        if effect is not None:
+        pending = controller.pending_animation
+        if effect is not None or (pending and pending.dashboard):
             controller.pending_animation = None
         if effect == EFFECT_OFF and level is None and color is None:
             # Freeze a running scene at its current brightness.
@@ -392,7 +495,6 @@ class LightflowLight(LightEntity, RestoreEntity):
         await controller.async_refresh(
             self._context,
             transition=transition,
-            replay=effect in SCENES,
         )
 
     async def async_turn_off(self, **kwargs: Any) -> None:
@@ -404,9 +506,7 @@ class LightflowLight(LightEntity, RestoreEntity):
             return
         controller = self.controller
         pending = controller.pending_animation
-        if pending and (
-            call.data["key"] == pending.key or call.data.get("preset") in SCENES
-        ):
+        if pending and call.data["key"] == pending.key:
             controller.pending_animation = None
         try:
             controller.lamp.apply(call.service, now, **call.data)
@@ -415,5 +515,4 @@ class LightflowLight(LightEntity, RestoreEntity):
         controller.managed = controller.managed or any(
             demand.source != "base" for demand in controller.lamp.active(now)
         )
-        self.async_set_context(call.context)
         await controller.async_refresh(call.context, replay=call.service == "play")

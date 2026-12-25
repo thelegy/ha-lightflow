@@ -118,14 +118,16 @@ class VM:
                 raise ValueError(self.text(self.call("qjs_get_exception")))
         raise ValueError("Too many microtasks")
 
-    def start(self, code, animation, members):
+    def load(self, code):
         self.evaluate(
             "delete globalThis.Date; delete globalThis.performance; "
             "delete globalThis.Atomics; delete globalThis.SharedArrayBuffer"
         )
         self.evaluate(code, module=True)
+
+    def start(self, animation, members, elapsed):
         self.evaluate(
-            f"globalThis.__lightflow.start({json.dumps(animation)}, {members})"
+            f"globalThis.__lightflow.start({json.dumps(animation)}, {members}, {elapsed})"
         )
 
     def advance(self, until):
@@ -155,7 +157,7 @@ def main():
         result = None
         try:
             if "source" in request:
-                if len(runs) >= 32:
+                if not request.get("discover") and len(runs) >= 32:
                     raise ValueError("Too many simultaneous animations")
                 # The type stripper never shares globals with the animation.
                 compiler = VM(module, engine)
@@ -165,8 +167,17 @@ def main():
                     code = compiler.evaluate(f"stripTypes({source})", string=True)
                 finally:
                     compiler.store.close()
-                runs[key] = VM(module, engine)
-                runs[key].start(code, request["animation"], request["members"])
+                guest = runs[key] = VM(module, engine)
+                guest.load(code)
+                if request.get("discover"):
+                    ids = guest.evaluate("globalThis.__lightflow.ids()", string=True)
+                    result = json.loads(ids)
+                else:
+                    guest.start(
+                        request["animation"],
+                        request["members"],
+                        request.get("elapsed", 0),
+                    )
             if "until" in request:
                 result = runs[key].advance(request["until"])
             reply = {"batch": result}
@@ -186,7 +197,7 @@ def main():
         ) as exc:
             reply = {"error": str(exc)[:512] or type(exc).__name__}
             result = None
-        if result is None and key in runs:
+        if (result is None or request.get("discover")) and key in runs:
             runs.pop(key).store.close()
         print(json.dumps(reply), flush=True)
 

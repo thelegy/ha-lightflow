@@ -70,7 +70,7 @@ class Controller:
         self,
         hass: HomeAssistant,
         config: Mapping[str, Any],
-        publish: Callable[[Frame], None],
+        publish: Callable[[Frame, Context | None], None],
     ) -> None:
         self.hass = hass
         self.send = partial(async_send, hass)
@@ -193,10 +193,17 @@ class Controller:
 
     @callback
     def _wake(self, generation: int) -> None:
+        # A simultaneous playback cue replaces the expired channel before
+        # we plan the next combined target, regardless of timer ordering.
+        self.hass.async_create_task(
+            self._async_wake(generation),
+            "Lightflow fade",
+            eager_start=self.lamp.detach is None,
+        )
+
+    async def _async_wake(self, generation: int) -> None:
         if generation == self._generation:
-            self.hass.async_create_task(
-                self.async_refresh(timed=True), "Lightflow fade"
-            )
+            await self.async_refresh(timed=True)
 
     def _schedule(self, wake: float) -> None:
         self.next_wake = wake
@@ -246,7 +253,7 @@ class Controller:
             frame = self.frame = resolve(
                 now, active if faders else self.lamp.steady(active)
             )
-            self.publish(frame)
+            self.publish(frame, context)
             blackout = any(d.source == "blackout" for d in active)
             ready = {
                 m

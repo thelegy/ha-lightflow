@@ -86,29 +86,28 @@ def test_independent_ramp_and_cap_leave_other_dimmers_in_sync() -> None:
     assert layout.members(0.9) == (230, 153)
 
 
-def test_restart_keeps_blackout_and_scene_phase_but_drops_leases_and_filters() -> None:
+def test_restart_keeps_blackout_and_scene_epoch_but_drops_leases_and_filters() -> None:
     lamp = Lamp()
     lamp.adopt(0.5, None)
-    lamp.apply("play", 100, "dusk", preset="breathe")
+    lamp.start_animation("dusk", lambda: None, "breathe", 100, keep_manual=False)
     lamp.apply("request", 115, "hall", brightness_pct=90)
     lamp.apply("inhibit", 116, "movie", sources=["scene"])
     lamp.apply("request", 117, "sleep", source="blackout")
-    saved = json.loads(json.dumps(lamp.dump(now=118, wall_time=5000)))
+    saved = json.loads(json.dumps(lamp.dump()))
 
-    # Nine seconds pass across the restart, and the monotonic clock starts over.
     restored = Lamp()
-    restored.restore(saved, now=2, wall_time=5009, adaptive=True)
+    restored.restore(saved, adaptive=True)
     assert resolve(2, restored.active(2)).owner == "sleep"
     restored.apply("release", 2, "sleep")
-    resumed = resolve(2, restored.active(2))
-    assert resumed.owner == "dusk"
-    assert resumed.level == pytest.approx(0.74)
+    assert saved["scene"] == {"key": "dusk", "preset": "breathe", "start": 100}
+    assert resolve(2, restored.active(2)).owner == "base"
+    assert not restored.inhibitors
 
 
 def test_script_retargets_from_inside_a_composite_plateau():
     lamp = Lamp()
     lamp.adopt(0, None)
-    lamp.start_animation("show", lambda: None)
+    lamp.start_animation("show", lambda: None, "test/show", 0, keep_manual=False)
     mapping = (Layout(["desk"], {"desk": {"start": 50}}), "desk")
     lamp.animate(0, 1, None, 10, mapping, initial_level=0)
     first = plan(0, lamp.active(0))

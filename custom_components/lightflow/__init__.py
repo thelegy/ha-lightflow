@@ -12,6 +12,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.typing import ConfigType
 
+from .animations.library import LIBRARY, Library
 from .const import (
     CONF_HIDDEN_MEMBER_IDS,
     CONF_HIDE_MEMBERS,
@@ -35,6 +36,8 @@ PLATFORMS = [Platform.LIGHT]
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Register actions once for all lamps."""
     await async_setup_curves(hass)
+    hass.data[LIBRARY] = Library(hass)
+    hass.data[LIBRARY].setup()
     async_setup_services(hass)
     return True
 
@@ -83,7 +86,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     entry.async_on_unload(
         hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, source_changed)
     )
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    # Register every wrapper before resuming shared animations. Adding a
+    # non-fading member can yield while HA is still setting up the others.
+    restoring = hass.data[LIBRARY].restoring
+    restoring[entry.entry_id] = {}
+    try:
+        await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    finally:
+        runs = restoring.pop(entry.entry_id)
+    await asyncio.gather(*(run.async_restore(group) for group, run in runs.items()))
     return True
 
 
