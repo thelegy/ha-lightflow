@@ -24,7 +24,7 @@ from .const import (
     DEFAULT_TRANSITION,
 )
 from .curves import CURVES, FIELDS
-from .output import async_send, available, capabilities, observed
+from .output import async_send, available, observe
 from .runtime import ENGINE, Engine
 
 _LOGGER = logging.getLogger(__name__)
@@ -90,17 +90,18 @@ class Controller:
         self._lock = asyncio.Lock()
         self._closed = False
 
+    def observations(self):
+        return observe(self.hass, self.members, self.mappings)
+
     def _snapshot(self, event, now):
         library = self.hass.data.get(CURVES, {})
         daylight, dimming = (
             library.get(k, {}).get("segments", []) for k in self.curve_ids
         )
+        outputs, modes, low, high = self.observations()
         lamp = {
             **self.settings,
-            "members": [
-                observed(self.hass, m, i, self.mappings.get(m, {}))
-                for i, m in enumerate(self.members)
-            ],
+            "members": outputs,
             "daylightCurve": daylight,
             "dimmingCurve": dimming,
         }
@@ -117,7 +118,6 @@ class Controller:
                     dt_util.utcnow(),
                     self.hass.loop.time(),
                 )
-        modes, low, high = capabilities(self.hass, self.members)
         job = {
             "type": "step",
             "now": now,

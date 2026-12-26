@@ -49,7 +49,7 @@ from .controller import Controller, restore_event
 from .curves import CURVES
 from .entity_ids import physical_ids
 from .names import source_name
-from .output import available, can_fade, capabilities
+from .output import available, member_kind
 from .runtime import ENGINE
 from .zigbee import ZigbeeGroups
 
@@ -155,7 +155,10 @@ async def async_play_animation(
                 # Only lightflow.animate keeps offline members in its timeline.
                 if (key is None or collection is None) and not wrapper.available:
                     continue
-                if wrapper.hass and can_fade(hass, wrapper.controller.members[0]):
+                if (
+                    wrapper.hass
+                    and member_kind(hass, wrapper.controller.members[0]) == "fade"
+                ):
                     # Presets use each wrapper's own brightness, including on restore.
                     mapping = (
                         (group, entity.mappings.get(member, {}))
@@ -163,7 +166,7 @@ async def async_play_animation(
                         else None
                     )
                     selection.setdefault(wrapper, mapping)
-        elif any(can_fade(hass, m) for m in entity.controller.members):
+        elif any(member_kind(hass, m) == "fade" for m in entity.controller.members):
             selection.setdefault(entity, None)
     if collection is None and not selection:
         return
@@ -311,14 +314,15 @@ class LightflowLight(LightEntity, RestoreEntity):
     def _update_capabilities(self, hass: HomeAssistant) -> None:
         self._attr_supported_features = LightEntityFeature.TRANSITION
         self._attr_effect_list = None
-        if any(can_fade(hass, m) for m in self.controller.members):
-            self._attr_supported_features |= LightEntityFeature.EFFECT
-            self._attr_effect_list = [EFFECT_OFF, *SCENES, *hass.data[LIBRARY].effects]
         (
+            outputs,
             self._attr_supported_color_modes,
             self._attr_min_color_temp_kelvin,
             self._attr_max_color_temp_kelvin,
-        ) = capabilities(hass, self.controller.members)
+        ) = self.controller.observations()
+        if any(m["kind"] == "fade" for m in outputs):
+            self._attr_supported_features |= LightEntityFeature.EFFECT
+            self._attr_effect_list = [EFFECT_OFF, *SCENES, *hass.data[LIBRARY].effects]
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()

@@ -16,7 +16,7 @@ from homeassistant.helpers.storage import Store
 
 from .entity_ids import physical_ids
 from .managed import managers
-from .output import Color, async_send, available, can_fade, is_binary
+from .output import Color, async_send, available, member_kind
 
 # Zigbee2MQTT discovery IDs are independent of friendly names and HA renames.
 _LOGGER = logging.getLogger(__name__)
@@ -213,7 +213,7 @@ class ZigbeeGroups:
                 routes[group] = members
         self.groups = dict(sorted(routes.items(), key=lambda item: -len(item[1])))
 
-    def _matching_groups(self, durations, fading, binary, color):
+    def _matching_groups(self, durations, kind, color):
         """Prefer the largest complete group and never send twice to a member."""
         remaining = set(durations)
         for group, members in self.groups.items():
@@ -228,11 +228,7 @@ class ZigbeeGroups:
             reported = state.attributes.get(EntityCapabilityAttribute.GROUP_ENTITIES)
             if reported is not None and set(reported) != members:
                 continue
-            if (
-                can_fade(self.hass, group) == fading
-                and is_binary(self.hass, group) == binary
-                and _accepts_color(state, color)
-            ):
+            if member_kind(self.hass, group) == kind and _accepts_color(state, color):
                 remaining -= members
                 yield group, members, min(times)
 
@@ -248,10 +244,9 @@ class ZigbeeGroups:
         if not context.parent_id or not self.groups:
             return await async_send(self.hass, member, level, color, duration, context)
         # Controllers sample the same manual fade a few microseconds apart.
-        fading = can_fade(self.hass, member)
-        binary = is_binary(self.hass, member)
+        kind = member_kind(self.hass, member)
         tint = ("xy", color["x"], color["y"]) if isinstance(color, dict) else color
-        key = (context.parent_id, level, tint, fading, binary)
+        key = (context.parent_id, level, tint, kind)
         batch = self.pending.setdefault(key, ({}, {}))
         durations, tasks = batch
         durations[member] = duration
@@ -260,7 +255,7 @@ class ZigbeeGroups:
             if self.pending.get(key) is batch:
                 del self.pending[key]
                 for group, members, fade in self._matching_groups(
-                    durations, fading, binary, color
+                    durations, kind, color
                 ):
                     task = self.hass.async_create_task(
                         async_send(self.hass, group, level, color, fade, context)

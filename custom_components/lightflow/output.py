@@ -27,11 +27,12 @@ def available(state: State | None) -> bool:
     return state is not None and state.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN)
 
 
-def _light_attrs(hass: HomeAssistant, member: str) -> Mapping[str, Any]:
+def _light_attrs(
+    hass: HomeAssistant, member: str, state: State | None
+) -> Mapping[str, Any]:
     """Prefer live capabilities and fill gaps for offline members from the registry."""
     if not member.startswith("light."):
         return {}
-    state = hass.states.get(member)
     attrs = state.attributes if state else {}
     if light.ATTR_SUPPORTED_COLOR_MODES in attrs and ATTR_SUPPORTED_FEATURES in attrs:
         return attrs
@@ -44,34 +45,25 @@ def _light_attrs(hass: HomeAssistant, member: str) -> Mapping[str, Any]:
     return attrs
 
 
-def is_binary(hass: HomeAssistant, member: str) -> bool:
-    """Switches and on/off lights have no brightness channel."""
-    attrs = _light_attrs(hass, member)
-    return not light.brightness_supported(attrs.get(light.ATTR_SUPPORTED_COLOR_MODES))
+def _kind(attrs: Mapping[str, Any]) -> str:
+    if not light.brightness_supported(attrs.get(light.ATTR_SUPPORTED_COLOR_MODES)):
+        return "binary"
+    if attrs.get(ATTR_SUPPORTED_FEATURES, 0) & light.LightEntityFeature.TRANSITION:
+        return "fade"
+    return "dimmer"
 
 
-def can_fade(hass: HomeAssistant, member: str) -> bool:
-    """Only animate dimmers that advertise native transitions."""
-    attrs = _light_attrs(hass, member)
-    return light.brightness_supported(
-        attrs.get(light.ATTR_SUPPORTED_COLOR_MODES)
-    ) and bool(
-        attrs.get(ATTR_SUPPORTED_FEATURES, 0) & light.LightEntityFeature.TRANSITION
-    )
+def member_kind(hass: HomeAssistant, member: str) -> str:
+    return _kind(_light_attrs(hass, member, hass.states.get(member)))
 
 
-def observed(hass: HomeAssistant, member: str, index: int, mapping) -> dict[str, Any]:
+def _observed(state: State | None, kind: str, index: int, mapping) -> dict[str, Any]:
     """Only send whitelisted, JSON-safe fields and a lamp-local member index."""
-    state = hass.states.get(member)
     attrs = state.attributes if state else {}
     modes = attrs.get(light.ATTR_SUPPORTED_COLOR_MODES)
     result = {
         "id": str(index),
-        "kind": "fade"
-        if can_fade(hass, member)
-        else "binary"
-        if is_binary(hass, member)
-        else "dimmer",
+        "kind": kind,
         "on": bool(state and state.state == STATE_ON),
         "available": available(state),
         "chromatic": light.color_supported(modes),
@@ -109,9 +101,10 @@ async def async_send(
     """Send only the fields supported by this member, including on turn-off."""
     domain = Platform.SWITCH if entity_id.startswith("switch.") else light.DOMAIN
     data: dict[str, Any] = {TargetKey.ENTITY_ID: entity_id}
-    if can_fade(hass, entity_id):
+    kind = member_kind(hass, entity_id)
+    if kind == "fade":
         data[Arg.TRANSITION] = transition
-    if brightness and not is_binary(hass, entity_id):
+    if brightness and kind != "binary":
         data[Arg.BRIGHTNESS] = brightness
         if isinstance(color, int):
             data[Arg.COLOR_TEMP_KELVIN] = color
@@ -125,14 +118,15 @@ async def async_send(
     )
 
 
-def capabilities(
-    hass: HomeAssistant, members: list[str]
-) -> tuple[set[ColorMode], int, int]:
-    """Offer the union of capabilities, including bulbs temporarily offline."""
+def observe(hass: HomeAssistant, members: list[str], mappings):
+    """Use registry fallbacks for the dashboard, live color support for commands."""
+    outputs = []
     modes: set[ColorMode] = set()
     lows, highs = [], []
-    for member in members:
-        attrs = _light_attrs(hass, member)
+    for i, member in enumerate(members):
+        state = hass.states.get(member)
+        attrs = _light_attrs(hass, member, state)
+        outputs.append(_observed(state, _kind(attrs), i, mappings.get(member, {})))
         supported = attrs.get(light.ATTR_SUPPORTED_COLOR_MODES)
         if light.color_supported(supported):
             modes.add(ColorMode.HS)
@@ -145,6 +139,7 @@ def capabilities(
                 attrs.get(light.ATTR_MAX_COLOR_TEMP_KELVIN, light.DEFAULT_MAX_KELVIN)
             )
     return (
+        outputs,
         modes or {ColorMode.BRIGHTNESS},
         min(lows, default=light.DEFAULT_MIN_KELVIN),
         max(highs, default=light.DEFAULT_MAX_KELVIN),
