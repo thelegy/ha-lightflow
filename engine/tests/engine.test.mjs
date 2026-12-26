@@ -1,0 +1,266 @@
+import assert from "node:assert/strict"
+import test from "node:test"
+import { compositeLevel, estimate, mapComposite, preferences, step } from "../index.ts"
+import { track } from "../timing.ts"
+
+const desk = { id: "desk", kind: "fade", on: false, kelvin: [2700, 6500], chromatic: true }
+const lamp = { members: [desk], circadian: false, defaultTransition: 0 }
+const tick = { type: "tick" }
+const scene = {
+  type: "scene",
+  effect: "breathe",
+  cues: [
+    { at: 0, level: 0.2, duration: 0 },
+    { at: 0, level: 0.8, duration: 30 },
+  ],
+}
+const on = { type: "manual", level: 1 }
+const off = { type: "manual", level: 0 }
+const blackout = { type: "request", key: "sleep", source: "blackout" }
+
+test("adoption is passive, inverts a cap and does not learn adjusted white", () => {
+  const members = [{ ...desk, on: true, brightness: 128, color: 4000, mapping: { maximum: 50 } }]
+  const observed = step(null, { ...lamp, members }, 0)
+  assert.deepEqual(observed.commands, [])
+  assert.equal(observed.state.brightness, 255)
+  assert.equal(observed.state.frame.color, 4000)
+  const restored = step(null, { members, sun: 30 }, 1, {
+    type: "restore",
+    preferences: preferences(observed.state.intent),
+    cues: [],
+  })
+  assert.equal(restored.commands[0].color, 5000)
+  assert.equal(restored.commands[0].brightness, 128)
+})
+
+test("manual off survives automated playback, dashboard selection takes over, off cancels pulses", () => {
+  const dark = step(null, lamp, 0, off).state
+  const auto = step(dark, lamp, 0, { ...scene, key: "auto" }).state
+  assert.equal(auto.frame.owner, "manual")
+  assert.equal(auto.wake, null)
+  const ignored = step(auto, lamp, 0, { type: "pulse", key: "bell" }).state
+  assert.equal(ignored.brightness, 0)
+  const waking = step(ignored, lamp, 0, { type: "pulse", key: "bell", wake: true }).state
+  assert.equal(waking.frame.owner, "bell")
+  const stopped = step(waking, lamp, 0.4, off).state
+  assert.equal(stopped.frame.owner, "manual")
+  assert.equal(stopped.wake, null)
+  const selected = step(stopped, lamp, 1, scene)
+  assert.equal(selected.state.frame.owner, "scene")
+  assert.equal(selected.commands[0].brightness, 59)
+})
+
+test("hidden scene cues progress without retriggering or retiming the pulse", () => {
+  const active = step(null, lamp, 0, scene).state
+  const pulse = step(active, lamp, 1, { type: "pulse", key: "bell" }).state
+  const hidden = step(pulse, lamp, 1.1, {
+    type: "cues",
+    key: "scene",
+    cues: [
+      { at: 1.1, level: 0.9, duration: 0 },
+      { at: 1.1, color: 3500, duration: 0 },
+    ],
+  })
+  assert.deepEqual(hidden.commands, [])
+  assert.equal(hidden.state.wake, pulse.wake)
+  assert.equal(estimate(hidden.state.intent, 1.2, "scene").level, 0.9)
+  const returned = step(hidden.state, lamp, 3, tick)
+  assert.deepEqual(returned.commands, [{ id: "desk", brightness: 230, color: 3500, duration: 0.5 }])
+  const removed = step(returned.state, lamp, 4, { type: "release", key: "scene" })
+  const stale = step(removed.state, lamp, 5, {
+    type: "cues",
+    key: "scene",
+    cues: [{ at: 5, level: 1, duration: 0 }],
+  })
+  assert.deepEqual(stale, { state: removed.state, commands: [] })
+})
+
+test("held dashboard target survives replacement and restore, transient masks and leases drop", () => {
+  const fixed = { id: "fixed", kind: "dimmer", on: false }
+  const mixed = { ...lamp, members: [desk, fixed] }
+  let state = null
+  for (const event of [
+    { type: "manual", level: 0.3, color: [30, 80] },
+    scene,
+    { ...scene, key: "next" },
+    { type: "request", key: "pir", level: 0.8 },
+    { type: "inhibit", key: "movie", sources: ["scene"] },
+    blackout,
+    { ...blackout, key: "timed", ttl: 5 },
+  ])
+    state = step(state, mixed, 0, event).state
+  const saved = JSON.parse(JSON.stringify(preferences(state.intent)))
+  assert.deepEqual(saved, {
+    base: { level: 0 },
+    held: { level: 0.3, color: [30, 80] },
+    lastLevel: 0.3,
+    blackouts: ["sleep"],
+    scene: { key: "next", effect: "breathe" },
+  })
+  const restored = step(null, mixed, 2, {
+    type: "restore",
+    preferences: saved,
+    cues: scene.cues,
+  }).state
+  assert.equal(restored.frame.owner, "sleep")
+  const released = step(restored, mixed, 3, { type: "release", key: "sleep" })
+  assert.equal(released.state.frame.owner, "next")
+  assert.equal(estimate(released.state.intent, 3, "steady").level, 0.3)
+  const cleared = step(released.state, mixed, 4, { type: "release", key: "next" })
+  assert.equal(estimate(cleared.state.intent, 4, "steady").level, 0)
+})
+
+test("a mapped group retarget uses the in-flight level, including across serialization", () => {
+  const group = [
+    { id: "first", mapping: { end: 50 } },
+    { id: "last", mapping: { start: 50 } },
+    { id: "relay", mapping: { threshold: 60 } },
+  ]
+  assert.equal(
+    compositeLevel([
+      { ...group[0], level: 1 },
+      { ...group[1], level: 0 },
+    ]),
+    0.5,
+  )
+  const first = mapComposite(group, 0, 0, 1, 10)
+  assert.equal(first.targets[2].switchAt, 6)
+  const next = mapComposite(group, 2, 1, 0.9, 7, JSON.parse(JSON.stringify(first.ramp)))
+  assert.equal(next.targets[1].level, 204 / 255)
+  assert.ok(Math.abs(next.targets[2].switchAt - 6) < 1e-8)
+  const relay = { members: [{ id: "relay", kind: "binary", on: false }] }
+  const delayed = step(null, relay, 2, { type: "manual", ...next.targets[2] })
+  assert.equal(delayed.commands.length, 0)
+  assert.equal(step(delayed.state, relay, 6.01, tick).commands[0].brightness, 255)
+  const canceled = step(delayed.state, relay, 3, { ...off, transition: 0 })
+  assert.equal(canceled.state.wake, null)
+  assert.equal(step(canceled.state, relay, 6.01, tick).commands.length, 0)
+})
+
+test("steady-only members ignore effects and wake pulses, threshold works in both directions", () => {
+  const relay = {
+    ...lamp,
+    members: [{ id: "relay", kind: "binary", on: false, mapping: { threshold: 60 } }],
+  }
+  const dark = step(null, relay, 0, scene).state
+  assert.equal(dark.intent.scene, null)
+  assert.deepEqual(step(dark, relay, 0, { type: "pulse", key: "bell", wake: true }).commands, [])
+  const rising = step(dark, relay, 0, { ...on, transition: 10 })
+  assert.equal(rising.state.wake, 6)
+  const lit = step(rising.state, relay, 6.1, tick)
+  assert.equal(lit.commands[0].brightness, 255)
+  const falling = step(lit.state, relay, 10, { ...off, transition: 10 })
+  assert.equal(falling.state.wake, 14)
+  assert.equal(step(falling.state, relay, 14, tick).commands[0].brightness, 0)
+})
+
+test("retime only pending targets, deduplicate after clamping, forget failures and stale reports", () => {
+  const edit = { ...on, color: 2300, transition: 10 }
+  const first = step(null, lamp, 0, edit)
+  assert.equal(first.commands[0].color, 2700)
+  assert.deepEqual(step(first.state, lamp, 0, { ...edit, color: 2000 }).commands, [])
+  const shortened = step(first.state, lamp, 1, { ...edit, transition: 2 })
+  assert.equal(shortened.commands[0].duration, 2)
+  const report = { type: "observe", reason: "report", id: "desk" }
+  const echo = step(shortened.state, lamp, 2, report)
+  assert.equal(echo.state.sent.length, 1)
+  const landed = step(echo.state, lamp, 3, tick)
+  assert.deepEqual(landed.commands, [])
+  const stale = step(landed.state, lamp, 4, report)
+  assert.equal(stale.state.sent.length, 0)
+  const retry = step(stale.state, lamp, 4)
+  assert.equal(retry.commands.length, 1)
+  const failed = step(retry.state, lamp, 4, { type: "failed", ids: ["desk"] })
+  assert.deepEqual(step(failed.state, lamp, 5).commands, retry.commands)
+})
+
+test("direct control yields one member until dashboard control, blackout always wins", () => {
+  const pair = { ...lamp, members: [desk, { ...desk, id: "other" }] }
+  const request = { type: "request", key: "pir", level: 0.2 }
+  const start = step(null, pair, 0, request)
+  const manual = step(start.state, pair, 1, { type: "observe", id: "other", reason: "direct" })
+  const boost = step(manual.state, pair, 2, { ...request, level: 0.9 })
+  assert.deepEqual(
+    boost.commands.map((c) => c.id),
+    ["desk"],
+  )
+  const blackoutPlan = step(boost.state, pair, 3, blackout)
+  assert.deepEqual(
+    blackoutPlan.commands.map((c) => c.brightness),
+    [0, 0],
+  )
+  const lit = step(blackoutPlan.state, pair, 4, { type: "release", key: "sleep" })
+  assert.deepEqual(
+    lit.commands.map((c) => c.id),
+    ["desk"],
+  )
+  const reset = step(lit.state, pair, 5, on)
+  assert.equal(reset.commands.length, 2)
+  const reconnected = step(reset.state, pair, 6, {
+    type: "observe",
+    id: "other",
+    reason: "availability",
+  })
+  assert.deepEqual(
+    reconnected.commands.map((c) => c.id),
+    ["other"],
+  )
+})
+
+test("solar changes respect channel limits, active deadlines and source loss", () => {
+  const rising = {
+    members: [desk],
+    sun: [
+      [0, 12],
+      [1000, 15],
+    ],
+    defaultTransition: 0,
+  }
+  const a = step(null, rising, 0, on)
+  assert.equal(a.state.wake, 0.05)
+  const b = step(a.state, rising, 0.1, tick)
+  assert.deepEqual(b.commands, [{ id: "desk", brightness: 255, color: 3862, duration: 60 }])
+  const report = step(b.state, rising, 15, { type: "sun" })
+  assert.deepEqual(report.commands, [])
+  assert.equal(report.state.wake, 60.1)
+  const lost = step(report.state, { ...rising, sun: null }, 20, { type: "sun" })
+  assert.equal(lost.commands[0].color, 3850)
+  assert.equal(lost.state.wake, null)
+  const clamped = step(null, { ...rising, members: [{ ...desk, kelvin: [4000, 6500] }] }, 0, on)
+  assert.equal(clamped.state.wake, null)
+})
+
+test("invalid boundaries, reserved keys and future cues fail without mutating state", () => {
+  assert.throws(
+    () =>
+      track(
+        0,
+        [
+          [0, 0],
+          [1, 1],
+        ],
+        true,
+      ),
+    RangeError,
+  )
+  assert.throws(
+    () =>
+      track(0, [
+        [0, 0],
+        [0, 1],
+      ]),
+    RangeError,
+  )
+  assert.throws(() => step(null, { ...lamp, fadeLimit: 0 }, 0, on), RangeError)
+  const state = step(null, lamp, 0, scene).state
+  const before = JSON.stringify(state)
+  for (const event of [
+    { type: "release", key: "base" },
+    { type: "request", key: "manual", level: 1 },
+    { type: "request", key: "x", level: 1, ttl: Infinity },
+    { type: "manual", transition: -1 },
+    { type: "cues", key: "scene", cues: [{ at: 1, level: 1, duration: 1 }] },
+  ])
+    assert.throws(() => step(state, lamp, 0, event), RangeError)
+  assert.equal(JSON.stringify(state), before)
+})
