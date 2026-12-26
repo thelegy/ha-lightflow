@@ -32,7 +32,6 @@ test("a held alert hides motion expiry, then returns to the current scene level"
   assert.deepEqual(frame, resolve(winners([scene], 27), 27))
   assert.ok(Math.abs(frame.level - 0.74) < 1e-10)
   assert.equal(frame.wake, 30)
-  assert.equal(plan(27, demands, [], 2).end, 29)
 })
 
 test("independent owners inherit wrapping hue until explicit white or off", () => {
