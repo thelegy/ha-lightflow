@@ -188,7 +188,7 @@ class Controller:
                 # snapshot once. The normal alarm handles further late ticks.
                 for attempt in range(2):
                     job, forecast = self._snapshot(event, planned)
-                    if planned != at and (context or run):
+                    if planned != at:
                         job["at"] = at
                     result = await self.engine.request(job, forecast)
                     if self._closed:

@@ -431,8 +431,8 @@ export function step(
         state.yielded = []
       state.managed ||=
         event.type === "scene" || active(intent, at).some((d) => d.source !== "base")
-      if (at < now) intent.requests = intent.requests.filter((d) => now < (d.until ?? Infinity))
   }
+  if (at < now) intent.requests = intent.requests.filter((d) => now < (d.until ?? Infinity))
   if (!state.managed && previous) observeBase(intent, lamp.members, shift.adaptive)
   return plan(before, state, now, lamp, shift, refresh, sent)
 }
