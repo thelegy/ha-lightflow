@@ -76,7 +76,7 @@ jobs:
               | report TypeScript '%f(%l,%c): error %m' || status=$?
           done
           exit "$status"
-      - name: Test engine source and packaged QuickJS bundle
+      - name: Test the TypeScript engine
         run: node --test engine/tests/*.test.mjs
       - name: Check packaged engine and animation runtime
         run: |

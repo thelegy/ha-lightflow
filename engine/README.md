@@ -53,4 +53,4 @@ node --test engine/tests/*.test.mjs
 ./test
 ```
 
-[Reference fixtures](tests/reference.json) freeze the previous Python implementation’s simulated frames, commands, deadlines, tracks and color conversions at commit `8537014`. Node replays the traces through both the portable source and the actual installed bundle on QuickJS WASM. The HA suite exercises the same bundle through Wasmtime with simulated bulbs. Estimates describe intent. Physical interpolation, cancellation and latency depend on the device.
+Node tests the portable source, including timing boundaries and selected color values from the original Python engine. The HA suite runs the installed QuickJS bundle through Wasmtime with simulated lights and switches. Physical interpolation, cancellation and latency depend on the device.
