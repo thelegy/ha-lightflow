@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import re
+from contextlib import suppress
 
 from homeassistant.components import light
 from homeassistant.const import EntityCapabilityAttribute
@@ -271,6 +272,15 @@ class ZigbeeGroups:
                     return await asyncio.shield(task)
                 except (HomeAssistantError, TimeoutError):
                     pass
+        except asyncio.CancelledError:
+            # The group may already own this output, even if cancellation
+            # arrived at sleep(0). Keep the controller locked until it settles.
+            if task := tasks.get(member):
+                drain = asyncio.gather(task, return_exceptions=True)
+                while not drain.done():
+                    with suppress(asyncio.CancelledError):
+                        await asyncio.shield(drain)
+            raise
         finally:
             durations.pop(member, None)
             if not durations and self.pending.get(key) is batch:
