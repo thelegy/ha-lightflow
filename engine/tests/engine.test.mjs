@@ -212,9 +212,9 @@ test("held dashboard target survives replacement and restore, transient masks an
 
 test("a mapped group retarget uses the in-flight level, including across serialization", () => {
   const group = [
-    { id: "first", mapping: { end: 50 } },
-    { id: "last", mapping: { start: 50 } },
-    { id: "relay", mapping: { threshold: 60 } },
+    { mapping: { end: 50 } },
+    { mapping: { start: 50 } },
+    { mapping: { threshold: 60 } },
   ]
   assert.equal(
     compositeLevel([

@@ -21,7 +21,7 @@ type Job =
     }
   | {
       type: "map"
-      members: { id: string; mapping: Mapping }[]
+      members: { mapping: Mapping }[]
       now: number
       from: number
       to: number

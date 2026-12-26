@@ -257,10 +257,7 @@ class CompositeLight(LightGroup):
             plan = await self.hass.data[ENGINE].request(
                 {
                     "type": "map",
-                    "members": [
-                        {"id": str(i), "mapping": self.mappings.get(m, {})}
-                        for i, m in enumerate(ids)
-                    ],
+                    "members": [{"mapping": self.mappings.get(m, {})} for m in ids],
                     "now": self.hass.loop.time(),
                     "from": (self.brightness or 0) / 255 if self.is_on else 0,
                     "to": kwargs[Arg.BRIGHTNESS] / 255,

@@ -114,7 +114,7 @@ export function binary(mapping: Mapping | undefined, now: number, level: Level):
 
 /** Forward a group edit. Pass the previous ramp only while every wrapper still follows it. */
 export function mapComposite(
-  members: readonly { id: string; mapping?: Mapping }[],
+  members: readonly { mapping?: Mapping }[],
   now: number,
   from: number,
   to: number,
@@ -130,13 +130,13 @@ export function mapComposite(
         [duration, to],
       ])
     : null
-  const targets = members.map(({ id, mapping }) => {
+  const targets = members.map(({ mapping }) => {
     if (mapping?.threshold !== undefined) {
       const [value] = binary(mapping, now, to)
       const crossing = motion ? deadline(binary(mapping, now, motion)[1]) : null
-      return { id, level: value / 255, switchAt: crossing }
+      return { level: value / 255, switchAt: crossing }
     }
-    return { id, level: brightness(ramp(mapping), to) / 255, switchAt: null }
+    return { level: brightness(ramp(mapping), to) / 255, switchAt: null }
   })
   return { ramp: motion, targets }
 }
