@@ -65,15 +65,20 @@ jobs:
           uv run ruff check custom_components tests | report Ruff || status=$?
           uv run ruff format --check custom_components tests | report Ruff || status=$?
           frontend/node_modules/.bin/oxlint --deny-warnings -f unix \
-            frontend animations custom_components/lightflow \
+            engine frontend animations custom_components/lightflow \
+            --ignore-pattern 'custom_components/lightflow/engine.js' \
             --ignore-pattern '**/panel.js' --ignore-pattern 'custom_components/lightflow/animations/transpile.js' \
             | report Oxlint || status=$?
-          for project in animations frontend; do
-            "$project/node_modules/.bin/tsc" --noEmit --pretty false -p "$project" \
+          for project in animations frontend engine; do
+            tools="$project"
+            if [[ "$project" == engine ]]; then tools=frontend; fi
+            "$tools/node_modules/.bin/tsc" --noEmit --pretty false -p "$project" \
               | report TypeScript '%f(%l,%c): error %m' || status=$?
           done
           exit "$status"
-      - name: Check packaged animation runtime
+      - name: Test the TypeScript engine
+        run: node --test engine/tests/*.test.mjs
+      - name: Check packaged engine and animation runtime
         run: |
           npm run runtime --prefix frontend
-          git diff --exit-code -- custom_components/lightflow/animations
+          git diff --exit-code -- custom_components/lightflow/engine.js custom_components/lightflow/animations

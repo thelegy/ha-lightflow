@@ -1,7 +1,6 @@
 """Home Assistant light entity and subscriptions for one virtual lamp."""
 
 import asyncio
-from math import isfinite
 from typing import Any
 
 from homeassistant.components.group.light import LightGroup
@@ -32,7 +31,6 @@ from homeassistant.helpers.restore_state import (
     RestoredExtraData,
     RestoreEntity,
 )
-from homeassistant.util.color import color_temperature_to_hs, color_xy_to_hs
 
 from .animations.library import LIBRARY
 from .animations.playback import Playback
@@ -47,12 +45,12 @@ from .const import (
     SCENES,
     wrapper_id,
 )
-from .controller import Controller, sun_elevation
+from .controller import Controller, restore_event
 from .curves import CURVES
-from .engine import XY, Frame, Layout, Track
 from .entity_ids import physical_ids
 from .names import source_name
 from .output import available, can_fade, capabilities
+from .runtime import ENGINE
 from .zigbee import ZigbeeGroups
 
 PARALLEL_UPDATES = 0
@@ -152,6 +150,7 @@ async def async_play_animation(
     selection = {}
     for entity in sorted(entities, key=lambda e: e.entity_id):
         if isinstance(entity, CompositeLight):
+            group = object()  # Shared seed identity without retaining the HA group.
             for member, wrapper in entity.wrappers.items():
                 # Only lightflow.animate keeps offline members in its timeline.
                 if (key is None or collection is None) and not wrapper.available:
@@ -159,7 +158,7 @@ async def async_play_animation(
                 if wrapper.hass and can_fade(hass, wrapper.controller.members[0]):
                     # Presets use each wrapper's own brightness, including on restore.
                     mapping = (
-                        (entity.layout, member)
+                        (group, entity.mappings.get(member, {}))
                         if collection and entity.mappings
                         else None
                     )
@@ -200,8 +199,8 @@ class CompositeLight(LightGroup):
         self.wrappers = members
         self.ids = ids
         self.mappings = sub.data.get(CONF_MAPPINGS, {})
-        self.layout = Layout(members, self.mappings)
-        self._ramp: Track[float] | None = None
+        self._ramp = None
+        self._mapping_lock = asyncio.Lock()
         self._ramp_commands: dict[str, int] = {}
 
     async def async_turn_off(self, **kwargs):
@@ -223,8 +222,8 @@ class CompositeLight(LightGroup):
                         pending := controller.pending_animation
                     ) and pending.key == "scene":
                         controller.pending_animation = None
-                    if controller.lamp.detach and controller.lamp.scene_key == "scene":
-                        controller.lamp.manual(self.hass.loop.time(), effect=EFFECT_OFF)
+                    if controller.playback and controller.playback.key == "scene":
+                        await wrapper.async_turn_on(effect=EFFECT_OFF)
         elif effect is not None:
             # One timeline for every fading member. An explicit brightness
             # alongside a preset still controls the other members.
@@ -251,57 +250,49 @@ class CompositeLight(LightGroup):
         await self._async_brightness(self.ids, kwargs)
 
     async def _async_brightness(self, ids, kwargs):
-        level = kwargs[Arg.BRIGHTNESS] / 255
-        now = self.hass.loop.time()
-        duration = kwargs.setdefault(Arg.TRANSITION, self.default_transition)
-        start = (self.brightness or 0) / 255 if self.is_on else 0
-        # HA reports the destination during a fade. Retarget from the current
-        # group level so the relay still waits for the threshold crossing.
-        if (
-            self._ramp
-            and now < self._ramp.start + self._ramp.duration
-            and all(
-                w.command_number == self._ramp_commands[m]
-                for m, w in self.wrappers.items()
+        start = self.hass.loop.time()
+        async with self._mapping_lock:
+            duration = kwargs.get(Arg.TRANSITION, self.default_transition)
+            numbers = {m: w.command_number for m, w in self.wrappers.items()}
+            # Reuse the logical ramp only while every wrapper still follows it.
+            plan = await self.hass.data[ENGINE].request(
+                {
+                    "type": "map",
+                    "members": [{"mapping": self.mappings.get(m, {})} for m in ids],
+                    "now": start,
+                    "from": (self.brightness or 0) / 255 if self.is_on else 0,
+                    "to": kwargs[Arg.BRIGHTNESS] / 255,
+                    "duration": duration,
+                    "previous": self._ramp if numbers == self._ramp_commands else None,
+                }
             )
-        ):
-            start, _ = self._ramp.sample(now)
-        self._ramp = (
-            Track(now, ((0, start), (duration, level)), loop=False)
-            if duration
-            else None
-        )
-        # Each forwarded command advances its wrapper once. A direct command
-        # or another group supersedes this ramp, even during dispatch.
-        if self._ramp:
-            self._ramp_commands = {
-                m: w.command_number + 1 for m, w in self.wrappers.items()
-            }
-        calls = []
-        for m, entity_id in ids.items():
-            if not entity_id:
-                continue
-            if "threshold" in self.mappings.get(m, {}):
-                brightness, _ = self.layout.binary(m, now, level)
-                if self._ramp:
-                    _, crossing = self.layout.binary(m, now, self._ramp)
-                    wrapper = self.wrappers[m]
-                    if isfinite(crossing) and wrapper.hass and wrapper.available:
-                        wrapper.async_set_context(self._context)
-                        calls.append(wrapper.async_switch_at(brightness, crossing))
-                        continue
-            else:
-                brightness = self.layout.brightness(m, level)
-            calls.append(
-                self.hass.services.async_call(
-                    "light",
-                    "turn_on",
-                    {**kwargs, "brightness": brightness, "entity_id": entity_id},
-                    blocking=True,
-                    context=self._context,
+            self._ramp = plan["ramp"]
+            self._ramp_commands = {m: n + 1 for m, n in numbers.items()}
+            # Keep wrapper fades aligned with the absolute switch deadlines.
+            kwargs[Arg.TRANSITION] = max(0, duration - (self.hass.loop.time() - start))
+            calls = []
+            for (m, entity_id), target in zip(
+                ids.items(), plan["targets"], strict=True
+            ):
+                wrapper = self.wrappers[m]
+                if not entity_id or wrapper.command_number != numbers[m]:
+                    continue
+                brightness = target["brightness"]
+                crossing = target["switchAt"]
+                if crossing is not None and wrapper.hass and wrapper.available:
+                    wrapper.async_set_context(self._context)
+                    calls.append(wrapper.async_switch_at(brightness, crossing))
+                    continue
+                calls.append(
+                    self.hass.services.async_call(
+                        "light",
+                        "turn_on",
+                        {**kwargs, "brightness": brightness, "entity_id": entity_id},
+                        blocking=True,
+                        context=self._context,
+                    )
                 )
-            )
-        await asyncio.gather(*calls)
+            await asyncio.gather(*calls)
 
 
 class LightflowLight(LightEntity, RestoreEntity):
@@ -313,7 +304,6 @@ class LightflowLight(LightEntity, RestoreEntity):
         self._attr_unique_id = unique_id
         self._attr_has_entity_name = name is None
         self._attr_name = name
-        self.default_transition = data.get(CONF_DEFAULT_TRANSITION, DEFAULT_TRANSITION)
         self.command_number = 0
         self.controller = Controller(hass, data, self._publish)
         self._update_capabilities(hass)
@@ -337,12 +327,10 @@ class LightflowLight(LightEntity, RestoreEntity):
             async_dispatcher_connect(self.hass, LIBRARY, self._effects_changed)
         )
         self._update_capabilities(self.hass)
-        scene = None
-        if stored := await self.async_get_last_extra_data():
-            data = stored.as_dict()
-            controller.lamp.restore(data, adaptive=controller.adaptive)
-            controller.managed = True
-            scene = data.get("scene")
+        stored = await self.async_get_last_extra_data()
+        data = stored.as_dict() if stored else None
+        scene = data.get("scene") if data else None
+        resume = bool(scene and scene["preset"] in SCENES)
         if any(controller.curve_ids):
             self.async_on_remove(
                 async_dispatcher_connect(
@@ -355,7 +343,16 @@ class LightflowLight(LightEntity, RestoreEntity):
         self.async_on_remove(
             async_track_state_change_event(self.hass, watched, self._state_changed)
         )
-        if scene and scene["preset"] in SCENES:
+        controller.engine.controllers.add(controller)
+        try:
+            event = (
+                restore_event(data, resume) if data is not None else {"type": "refresh"}
+            )
+            await controller.async_update(event)
+        except BaseException:
+            await controller.async_close()
+            raise
+        if resume:
             library = self.hass.data[LIBRARY]
             runs = library.restoring.get(self.platform.config_entry.entry_id)
             group = (scene["key"], scene["preset"], scene["start"])
@@ -367,8 +364,6 @@ class LightflowLight(LightEntity, RestoreEntity):
             controller.pending_animation = run
             if runs is None:
                 await run.async_restore(group)
-            return
-        await controller.async_refresh()
 
     @callback
     def _effects_changed(self):
@@ -381,138 +376,105 @@ class LightflowLight(LightEntity, RestoreEntity):
 
     @property
     def extra_restore_state_data(self) -> ExtraStoredData | None:
-        if not self.controller.managed:
-            return None
-        return RestoredExtraData(self.controller.lamp.dump())
+        data = self.controller.stored
+        return RestoredExtraData(data) if data is not None else None
 
     async def _state_changed(self, event: Event[EventStateChangedData]) -> None:
         controller = self.controller
         member = event.data["entity_id"]
         old, new = event.data["old_state"], event.data["new_state"]
         if member == "sun.sun":
-            # An active segment already targets its future solar position.
-            # Re-anchor at its deadline unless the sun source disappears or returns.
-            if not controller.managed or (
-                controller.following_sun
-                and sun_elevation(old) is not None
-                and sun_elevation(new) is not None
-            ):
-                return
-        elif available(old) != available(new):
-            controller.forget(member)
+            await controller.async_update({"type": "sun"})
+            return
+        if available(old) != available(new):
             self._update_capabilities(self.hass)
-        elif controller.managed:
-            # Honor direct HA user control without guessing from device echoes.
-            if new is None:
-                return
-            if not new.context.user_id:
-                controller.observe(new)
-                return
-            controller.yielded.add(member)
-            controller.forget(member)
-        await controller.async_refresh(replay=member != "sun.sun" and available(new))
+            reason = "availability"
+        elif new is None:
+            return
+        else:
+            reason = "direct" if new.context.user_id else "report"
+        await controller.async_update(
+            {
+                "type": "observe",
+                "reason": reason,
+                "id": str(controller.members.index(member)),
+            }
+        )
 
-    def _publish(self, frame: Frame, context: Context | None) -> None:
+    def _publish(self, display, context: Context | None) -> None:
         if context is not None:
             self.async_set_context(context)
         controller = self.controller
-        modes = self._attr_supported_color_modes or set()
-        low, high = self.min_color_temp_kelvin, self.max_color_temp_kelvin
+        state = controller.state
         self._attr_available = any(
             available(self.hass.states.get(member)) for member in controller.members
         )
-        self._attr_effect = controller.lamp.scene or EFFECT_OFF
-        # HA calculates relative brightness steps from the published level.
-        level = (
-            controller.lamp.manual_target if frame.owner == "manual" else frame.level
-        )
-        self._attr_is_on = bool(level)
-        self._attr_brightness = max(1, round(level * 255)) if level else 0
-        kelvin = (
-            frame.color
-            if isinstance(frame.color, int)
-            and (controller.adaptive or frame.color_owner)
-            else None
-        )
-        if isinstance(frame.color, XY) and ColorMode.HS in modes:
-            self._attr_color_mode = ColorMode.HS
-            self._attr_hs_color = color_xy_to_hs(frame.color.x, frame.color.y)
-        elif isinstance(frame.color, tuple) and ColorMode.HS in modes:
-            self._attr_color_mode = ColorMode.HS
-            self._attr_hs_color = frame.color
-        elif ColorMode.COLOR_TEMP in modes:
-            self._attr_color_mode = ColorMode.COLOR_TEMP
-            self._attr_color_temp_kelvin = (
-                max(low, min(high, kelvin)) if kelvin is not None else None
-            )
-        elif ColorMode.HS in modes:
-            self._attr_color_mode = ColorMode.HS
-            self._attr_hs_color = (
-                color_temperature_to_hs(kelvin) if kelvin is not None else None
-            )
-        else:
-            self._attr_color_mode = ColorMode.BRIGHTNESS
+        scene = state["intent"]["scene"]
+        self._attr_effect = scene["effect"] if scene else EFFECT_OFF
+        self._attr_brightness = state["brightness"]
+        self._attr_is_on = bool(self._attr_brightness)
+        self._attr_color_mode = ColorMode(display["mode"])
+        color = display.get("color")
+        if self._attr_color_mode == ColorMode.HS:
+            self._attr_hs_color = tuple(color) if color else None
+        elif self._attr_color_mode == ColorMode.COLOR_TEMP:
+            self._attr_color_temp_kelvin = color
         self.async_write_ha_state()
 
     async def async_switch_at(self, brightness: int, crossing: float) -> None:
         """Keep the deadline on this manual request so later commands replace it."""
-        controller = self.controller
         self.command_number += 1
-        controller.lamp.manual(self.hass.loop.time(), brightness / 255)
-        controller.switch_deadline = (controller.lamp.requests["manual"], crossing)
-        controller.managed = True
-        controller.yielded.clear()
-        await controller.async_refresh(self._context)
+        self.controller.manual_version += 1
+        await self.controller.async_update(
+            {"type": "manual", "level": brightness / 255, "switchAt": crossing},
+            self._context,
+        )
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         effect = kwargs.get(Arg.EFFECT)
         if effect is not None and effect != EFFECT_OFF:
             await _select_effect(self, effect)
             return
-        level = kwargs[Arg.BRIGHTNESS] / 255 if Arg.BRIGHTNESS in kwargs else None
-        color = (
-            tuple(hs)
-            if (hs := kwargs.get(Arg.HS_COLOR))
-            else kwargs.get(Arg.COLOR_TEMP_KELVIN)
-        )
         controller = self.controller
         self.command_number += 1
+        controller.manual_version += 1
         pending = controller.pending_animation
         if effect is not None or (pending and pending.dashboard):
             controller.pending_animation = None
-        if effect == EFFECT_OFF and level is None and color is None:
-            # Freeze a running scene at its current brightness.
-            kwargs.setdefault(Arg.TRANSITION, 0)
-        transition = controller.lamp.manual(
-            self.hass.loop.time(),
-            level,
-            color,
-            effect,
-            kwargs.get(Arg.TRANSITION, self.default_transition),
-        )
-        controller.managed = True
-        controller.yielded.clear()
-        await controller.async_refresh(
-            self._context,
-            transition=transition,
-        )
+        event = {"type": "manual", "stopScene": effect == EFFECT_OFF}
+        if Arg.BRIGHTNESS in kwargs:
+            event["level"] = kwargs[Arg.BRIGHTNESS] / 255
+        if Arg.TRANSITION in kwargs:
+            event["transition"] = kwargs[Arg.TRANSITION]
+        if (
+            color := kwargs.get(Arg.HS_COLOR) or kwargs.get(Arg.COLOR_TEMP_KELVIN)
+        ) is not None:
+            event["color"] = color
+        await controller.async_update(event, self._context)
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         await self.async_turn_on(**kwargs, brightness=0)
 
     async def async_action(self, call: ServiceCall, now: float) -> None:
-        """Handle a keyed request, inhibitor, effect or release from an automation."""
+        """Translate the validated HA action into a single engine event."""
         if call.service == "play" and not self._attr_effect_list:
             return
         controller = self.controller
-        pending = controller.pending_animation
-        if pending and call.data["key"] == pending.key:
+        data = call.data
+        key = data["key"]
+        if (pending := controller.pending_animation) and key == pending.key:
             controller.pending_animation = None
-        try:
-            controller.lamp.apply(call.service, now, **call.data)
-        except ValueError as err:
-            raise ServiceValidationError(str(err)) from err
-        controller.managed = controller.managed or any(
-            demand.source != "base" for demand in controller.lamp.active(now)
-        )
-        await controller.async_refresh(call.context, replay=call.service == "play")
+        if key == "manual":
+            controller.manual_version += 1
+        event = {
+            "type": "pulse" if call.service == "play" else call.service,
+            "key": key,
+        }
+        for field in ("source", "ttl", "sources", "wake"):
+            if field in data:
+                event[field] = data[field]
+        if "brightness_pct" in data:
+            event["level"] = data["brightness_pct"] / 100
+        if "color_temp_kelvin" in data:
+            event["color"] = data["color_temp_kelvin"]
+        await controller.async_update(event, call.context, now=now)

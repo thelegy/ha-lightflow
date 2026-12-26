@@ -1,7 +1,7 @@
-"""Adapt logical targets to each physical light before comparing or sending them."""
+"""Read HA capabilities and observations, and dispatch planned hardware commands."""
 
 from collections.abc import Mapping
-from colorsys import hsv_to_rgb, rgb_to_hsv
+from math import isfinite
 from typing import Any
 
 from homeassistant.components import light
@@ -11,6 +11,7 @@ from homeassistant.const import (
     ATTR_SUPPORTED_FEATURES,
     SERVICE_TURN_OFF,
     SERVICE_TURN_ON,
+    STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     Platform,
@@ -18,53 +19,8 @@ from homeassistant.const import (
 )
 from homeassistant.core import Context, HomeAssistant, State
 from homeassistant.helpers import entity_registry as er
-from homeassistant.util.color import (
-    color_hs_to_xy,
-    color_RGB_to_xy,
-    color_temperature_to_rgb,
-    color_xy_to_hs,
-)
 
-from .engine import DEFAULT_WHITE, XY, Color
-
-_REFERENCE_RGB = color_temperature_to_rgb(DEFAULT_WHITE)
-
-
-def as_xy(color: Color) -> XY:
-    if isinstance(color, XY):
-        return color
-    if isinstance(color, int):
-        return XY(*color_RGB_to_xy(*color_temperature_to_rgb(color)))
-    return XY(*color_hs_to_xy(*color))
-
-
-def adjust_color(color: Color, daylight: float, level: float) -> Color:
-    """Apply white balance once to the composite target, before bulb limits."""
-    white = 2700 + 2300 * daylight
-    if isinstance(color, int):
-        if color <= 2000:
-            return color
-        # A reciprocal-temperature offset keeps different base whites distinct.
-        shifted = 1 / (1 / color + (1 / white - 1 / DEFAULT_WHITE))
-        return round(2000 + max(0, shifted - 2000) * level)
-
-    original = color
-    if isinstance(color, XY):
-        color = color_xy_to_hs(color.x, color.y)
-    hue, saturation = color
-    warmth = (1 - level) * (1 - saturation / 100) ** 2
-    white -= (white - 2000) * warmth
-    if white == DEFAULT_WHITE:
-        return original
-    rgb = hsv_to_rgb(hue / 360, saturation / 100, 1)
-    # Relative RGB gains adjust the tint. Brightness belongs to the layout.
-    gains = color_temperature_to_rgb(white)
-    balanced = [
-        channel * gain / reference
-        for channel, gain, reference in zip(rgb, gains, _REFERENCE_RGB, strict=True)
-    ]
-    h, s, _ = rgb_to_hsv(*balanced)
-    return round(h * 360, 3), round(s * 100, 3)
+type Color = int | tuple[float, float] | dict[str, float]
 
 
 def available(state: State | None) -> bool:
@@ -104,17 +60,42 @@ def can_fade(hass: HomeAssistant, member: str) -> bool:
     )
 
 
-def member_color(state: State | None, color: Color | None) -> Color | None:
-    """HA converts Kelvin and HS to native color modes, including RGB and XY."""
-    if state is None or state.domain != light.DOMAIN or color is None:
-        return None
-    attrs = state.attributes
+def observed(hass: HomeAssistant, member: str, index: int, mapping) -> dict[str, Any]:
+    """Only send whitelisted, JSON-safe fields and a lamp-local member index."""
+    state = hass.states.get(member)
+    attrs = state.attributes if state else {}
     modes = attrs.get(light.ATTR_SUPPORTED_COLOR_MODES)
-    if isinstance(color, int) and light.color_temp_supported(modes):
-        low = attrs.get(light.ATTR_MIN_COLOR_TEMP_KELVIN, light.DEFAULT_MIN_KELVIN)
-        high = attrs.get(light.ATTR_MAX_COLOR_TEMP_KELVIN, light.DEFAULT_MAX_KELVIN)
-        return max(low, min(high, color))
-    return color if light.color_supported(modes) else None
+    result = {
+        "id": str(index),
+        "kind": "fade"
+        if can_fade(hass, member)
+        else "binary"
+        if is_binary(hass, member)
+        else "dimmer",
+        "on": bool(state and state.state == STATE_ON),
+        "available": available(state),
+        "chromatic": light.color_supported(modes),
+        "mapping": mapping,
+    }
+    if light.color_temp_supported(modes):
+        result["kelvin"] = [
+            attrs.get(light.ATTR_MIN_COLOR_TEMP_KELVIN, light.DEFAULT_MIN_KELVIN),
+            attrs.get(light.ATTR_MAX_COLOR_TEMP_KELVIN, light.DEFAULT_MAX_KELVIN),
+        ]
+    value = attrs.get("brightness")
+    if type(value) in (float, int) and 0 <= value <= 255:
+        result["brightness"] = value
+    white = attrs.get("color_temp_kelvin")
+    hs = attrs.get("hs_color")
+    if type(white) in (float, int) and white > 0 and isfinite(white):
+        result["color"] = int(white)
+    elif (
+        isinstance(hs, (list, tuple))
+        and len(hs) == 2
+        and all(type(n) in (int, float) and isfinite(n) for n in hs)
+    ):
+        result["color"] = hs
+    return result
 
 
 async def async_send(
@@ -134,8 +115,8 @@ async def async_send(
         data[Arg.BRIGHTNESS] = brightness
         if isinstance(color, int):
             data[Arg.COLOR_TEMP_KELVIN] = color
-        elif isinstance(color, XY):
-            data[Arg.XY_COLOR] = (color.x, color.y)
+        elif isinstance(color, dict):
+            data[Arg.XY_COLOR] = (color["x"], color["y"])
         elif color is not None:
             data[Arg.HS_COLOR] = color
     service = SERVICE_TURN_ON if brightness else SERVICE_TURN_OFF
