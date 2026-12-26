@@ -14,6 +14,7 @@ type Job =
       lamp: Lamp
       now: number
       event: Event
+      at?: number
       failed?: string[]
       kelvin?: [number, number]
       chromatic: boolean
@@ -88,11 +89,12 @@ function run(job: Job) {
 
   const { lamp, now, event, failed } = job
   let before = job.state
-  if (failed?.length) before = step(before, lamp, now, { type: "failed", ids: failed }).state
+  if (failed?.length)
+    before = step(before, lamp, job.at ?? now, { type: "failed", ids: failed }).state
   // Endpoint times depend on the winning tracks, never on the sun's angle.
   // Ask for exactly those samples before committing this pure computation.
   const forecast = typeof lamp.sun === "number" ? new Set<number>() : undefined
-  const { state, commands } = step(before, lamp, now, event, forecast)
+  const { state, commands } = step(before, lamp, now, event, { forecast, at: job.at })
   if (forecast?.size) return { forecast: [...forecast].sort((a, b) => a - b) }
   return {
     state,

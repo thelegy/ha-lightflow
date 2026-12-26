@@ -128,10 +128,10 @@ class Controller:
             await self.async_update({"type": "curves"})
 
     @callback
-    def _wake(self, deadline):
+    def _wake(self):
         # A simultaneous playback cue claims the lock before a fade timer.
         self.hass.async_create_task(
-            self.async_update({"type": "tick"}, deadline=deadline),
+            self.async_update({"type": "tick"}, alarm=self._timer),
             "Lightflow fade",
             eager_start=self.playback is None,
         )
@@ -141,7 +141,7 @@ class Controller:
             self._timer.cancel()
             self._timer = None
         if wake is not None and not self._closed:
-            self._timer = self.hass.loop.call_at(wake, self._wake, wake)
+            self._timer = self.hass.loop.call_at(wake, self._wake)
 
     async def async_close(self) -> None:
         """Stop subscriptions and alarms, and drain writes already in flight."""
@@ -155,14 +155,18 @@ class Controller:
             await self.engine.remove(self)
 
     async def async_update(
-        self, event, context=None, *, now=None, run=None, deadline=None
+        self, event, context=None, *, now=None, run=None, alarm=None
     ):
         """Apply each edit once. A failed or cancelled plan leaves the old alarm intact."""
+        at = self.hass.loop.time() if now is None else now
+        delayed = self._lock.locked()
         async with self._lock:
             if self._closed:
                 return
-            if deadline is not None and (
-                not self._timer or self._timer.when() != deadline
+            if alarm is not None and (
+                self._timer is not alarm
+                or self.playback
+                and self in self.playback.seeding
             ):
                 return
             starting = event["type"] == "scene"
@@ -170,15 +174,18 @@ class Controller:
                 self.pending_animation if starting else self.playback
             ):
                 return
-            if now is None:
-                now = self.hass.loop.time()
+            job, forecast = self._snapshot(
+                event, self.hass.loop.time() if delayed else at
+            )
+            if delayed and (context or run):
+                job["at"] = at
             try:
-                result = await self.engine.request(*self._snapshot(event, now))
-            except HomeAssistantError:
-                if deadline is not None:
+                result = await self.engine.request(job, forecast)
+            except (asyncio.CancelledError, HomeAssistantError):
+                if alarm is not None:
                     self._schedule(self.hass.loop.time() + 1)
                 raise
-            if self._closed:
+            if self._closed or (starting and "display" not in result):
                 return
             self.state = state = result["state"]
             self.stored = result.get("stored")
@@ -195,9 +202,15 @@ class Controller:
                 self.publish(display, context)
             if commands := result["commands"]:
                 outgoing = Context(parent_id=context.id if context else None)
-                await asyncio.gather(
-                    *(self._send(command, outgoing) for command in commands)
-                )
+                try:
+                    await asyncio.gather(
+                        *(self._send(command, outgoing) for command in commands)
+                    )
+                except asyncio.CancelledError:
+                    # Dispatch may have ended before acknowledgement. Never
+                    # suppress a later retry on an uncertain command.
+                    self.faults.update(command["id"] for command in commands)
+                    raise
 
     async def _send(self, command, context):
         index = command["id"]
@@ -209,12 +222,9 @@ class Controller:
             await self.send(
                 member, command["brightness"], color, command["duration"], context
             )
-        except (HomeAssistantError, TimeoutError) as err:
+        except Exception as err:  # noqa: BLE001 - isolate platform failures by member
             if index not in self.faults:
                 _LOGGER.warning("Unable to control %s: %s", member, err)
             self.faults.add(index)
-        except BaseException:
-            self.faults.add(index)
-            raise
         else:
             self.faults.discard(index)

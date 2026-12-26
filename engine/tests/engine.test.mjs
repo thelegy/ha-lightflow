@@ -264,3 +264,36 @@ test("invalid boundaries, reserved keys and future cues fail without mutating st
     assert.throws(() => step(state, lamp, 0, event), RangeError)
   assert.equal(JSON.stringify(state), before)
 })
+
+test("resumed scenes wait for offline capabilities and never wake a fixed member", () => {
+  const unknown = {
+    ...lamp,
+    members: [{ id: "desk", kind: "binary", available: false, on: false }],
+  }
+  const preferences = { lastLevel: 1, base: { level: 0 }, blackouts: [] }
+  const waiting = step(null, unknown, 0, { type: "restore", preferences, defer: true, cues: [] })
+  const restored = step(waiting.state, unknown, 0, { ...scene, key: "evening", resume: true })
+  assert.equal(restored.state.intent.scene.key, "evening")
+  assert.equal(restored.state.wake, null)
+  assert.deepEqual(restored.commands, [])
+  const back = step(restored.state, lamp, 10, {
+    type: "observe",
+    id: "desk",
+    reason: "availability",
+  })
+  assert.equal(back.state.frame.owner, "evening")
+  assert.equal(back.commands[0].brightness, 105)
+})
+
+test("queued manual fades keep their phase, expired queued leases cannot light a room", () => {
+  const dark = step(null, lamp, 0).state
+  const stale = step(dark, lamp, 10, { type: "request", key: "pir", level: 1, ttl: 3 }, { at: 5 })
+  assert.equal(stale.state.brightness, 0)
+  assert.equal(stale.state.wake, null)
+  assert.ok(stale.commands.every((c) => c.brightness === 0))
+  const manual = step(stale.state, lamp, 15, { ...on, transition: 10 }, { at: 12 })
+  assert.equal(manual.state.frame.level, 0.3)
+  assert.equal(manual.commands[0].duration, 7)
+  assert.equal(manual.state.wake, 22)
+  assert.throws(() => step(dark, lamp, 0, on, { at: 1 }), RangeError)
+})

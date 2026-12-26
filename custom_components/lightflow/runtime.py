@@ -84,17 +84,38 @@ class Engine:
     def _invoke(self, jobs):
         from .quickjs_vm import Bundle
 
+        data = json.dumps(jobs, allow_nan=False, separators=(",", ":")).encode()
+        if len(data) > 4 << 20:
+            raise ValueError("Oversized engine input")
         if self._vm is None:
             self._vm = Bundle()
-        data = json.dumps(jobs, allow_nan=False, separators=(",", ":")).encode()
         try:
-            return json.loads(self._vm.invoke(data))
+            replies = json.loads(self._vm.invoke(data))
+            if len(replies) != len(jobs):
+                raise ValueError("Incomplete engine response")
+            return replies
         except Exception:
             self._vm.store.close()
             self._vm = None
             raise
 
     def _run(self, batch):
+        """Bound each Wasm call even for a full window of cues on many bulbs."""
+        replies = []
+        group = []
+        cues = 0
+        for job, sun in batch:
+            count = len(job.get("event", {}).get("cues", ()))
+            if group and (len(group) == 32 or cues + count > 512):
+                replies.extend(self._plan(group))
+                group = []
+                cues = 0
+            group.append((job, sun))
+            cues += count
+        replies.extend(self._plan(group))
+        return replies
+
+    def _plan(self, batch):
         """Compile, serialize, plan and calculate solar positions off the loop."""
         replies = self._invoke([job for job, _ in batch])
         pending = []

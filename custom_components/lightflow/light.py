@@ -150,6 +150,7 @@ async def async_play_animation(
     selection = {}
     for entity in sorted(entities, key=lambda e: e.entity_id):
         if isinstance(entity, CompositeLight):
+            group = object()  # Shared seed identity without retaining the HA group.
             for member, wrapper in entity.wrappers.items():
                 # Only lightflow.animate keeps offline members in its timeline.
                 if (key is None or collection is None) and not wrapper.available:
@@ -157,7 +158,7 @@ async def async_play_animation(
                 if wrapper.hass and can_fade(hass, wrapper.controller.members[0]):
                     # Presets use each wrapper's own brightness, including on restore.
                     mapping = (
-                        (entity, entity.mappings.get(member, {}))
+                        (group, entity.mappings.get(member, {}))
                         if collection and entity.mappings
                         else None
                     )
@@ -330,15 +331,6 @@ class LightflowLight(LightEntity, RestoreEntity):
         data = stored.as_dict() if stored else None
         scene = data.get("scene") if data else None
         resume = bool(scene and scene["preset"] in SCENES)
-        controller.engine.controllers.add(controller)
-        try:
-            event = (
-                restore_event(data, resume) if data is not None else {"type": "refresh"}
-            )
-            await controller.async_update(event)
-        except BaseException:
-            await controller.async_close()
-            raise
         if any(controller.curve_ids):
             self.async_on_remove(
                 async_dispatcher_connect(
@@ -351,6 +343,15 @@ class LightflowLight(LightEntity, RestoreEntity):
         self.async_on_remove(
             async_track_state_change_event(self.hass, watched, self._state_changed)
         )
+        controller.engine.controllers.add(controller)
+        try:
+            event = (
+                restore_event(data, resume) if data is not None else {"type": "refresh"}
+            )
+            await controller.async_update(event)
+        except BaseException:
+            await controller.async_close()
+            raise
         if resume:
             library = self.hass.data[LIBRARY]
             runs = library.restoring.get(self.platform.config_entry.entry_id)

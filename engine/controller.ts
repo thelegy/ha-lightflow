@@ -267,6 +267,7 @@ function plan(
     const renewal =
       refresh.explicit &&
       previous.followingSun &&
+      fading.every((m) => sent.has(m.id)) &&
       !changed &&
       !refresh.replay &&
       transition === undefined &&
@@ -306,9 +307,10 @@ export function step(
   lamp: Lamp,
   now: number,
   event: Event = { type: "refresh" },
-  forecast?: Set<number>,
+  { forecast, at = now }: { forecast?: Set<number>; at?: number } = {},
 ): Plan {
-  if (!Number.isFinite(now)) throw new RangeError("Expected finite monotonic seconds")
+  if (!Number.isFinite(now) || !Number.isFinite(at) || at > now)
+    throw new RangeError("Expected finite, ordered monotonic seconds")
   if (lamp.fadeLimit !== undefined && (!Number.isFinite(lamp.fadeLimit) || lamp.fadeLimit <= 0)) {
     throw new RangeError("Expected positive finite transition limit")
   }
@@ -320,7 +322,12 @@ export function step(
   const before = !previous || saved ? initial(lamp, now, shift, saved) : previous
   const unchanged = { state: before, commands: [] }
   if (event.type === "restore" && event.defer) return unchanged
-  const requests = before.intent.requests.filter((d) => now < (d.until ?? Infinity))
+  if (event.type === "failed") {
+    const sent = before.sent.filter((item) => !event.ids.includes(item.id))
+    return { state: { ...before, sent }, commands: [] }
+  }
+  // A queued edit keeps its original start and TTL. Resolve output at dispatch time.
+  const requests = before.intent.requests.filter((d) => at < (d.until ?? Infinity))
   // Copy the registry before editing it. Tracks and previous snapshots are shared read-only.
   const intent = { ...before.intent, requests }
   const state = { ...before, intent, sunAvailable: shift.sunAvailable }
@@ -328,9 +335,6 @@ export function step(
   let refresh: Refresh = {}
 
   switch (event.type) {
-    case "failed":
-      state.sent = before.sent.filter((item) => !event.ids.includes(item.id))
-      return { state, commands: [] }
     case "observe": {
       const member = lamp.members.find((m) => m.id === event.id)
       if (!member) throw new RangeError("Unknown member")
@@ -385,14 +389,19 @@ export function step(
       }
       break
     default:
-      if ((event.type === "pulse" || event.type === "scene") && !lamp.members.some(native))
+      // At restart no live or registry capabilities may be available yet.
+      if (
+        (event.type === "pulse" || (event.type === "scene" && !event.resume)) &&
+        !lamp.members.some(native)
+      )
         return unchanged
       if (event.type === "cues" && event.key !== intent.scene?.key) return unchanged
-      refresh = apply(intent, now, event, lamp.defaultTransition ?? 1)
+      refresh = apply(intent, at, event, lamp.defaultTransition ?? 1)
       if (event.type === "manual" || (event.type === "scene" && event.key === undefined))
         state.yielded = []
       state.managed ||=
-        event.type === "scene" || active(intent, now).some((d) => d.source !== "base")
+        event.type === "scene" || active(intent, at).some((d) => d.source !== "base")
+      if (at < now) intent.requests = intent.requests.filter((d) => now < (d.until ?? Infinity))
   }
   if (!state.managed && previous) observeBase(intent, lamp.members, shift.adaptive)
   return plan(before, state, now, lamp, shift, refresh, sent)

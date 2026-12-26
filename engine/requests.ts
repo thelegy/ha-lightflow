@@ -54,6 +54,7 @@ export type Edit =
       key?: string
       effect: string
       keepManual?: boolean
+      resume?: boolean
       mapping?: Mapping
     } & Batch)
   | ({ type: "cues"; key: string } & Batch)
@@ -333,7 +334,8 @@ export function apply(intent: Intent, now: number, edit: Edit, defaultTransition
     const join = edit.type === "scene" && preset(edit.effect)
     if (edit.type === "scene") {
       if (edit.key === "scene" && !join) throw new RangeError("Reserved scene key")
-      const keep = edit.keepManual || (edit.key !== undefined && manualTarget(intent) === 0)
+      const keep =
+        edit.resume || edit.keepManual || (edit.key !== undefined && manualTarget(intent) === 0)
       const mapping = join ? undefined : edit.mapping
       startScene(intent, { key, effect: edit.effect, mapping }, keep)
     }

@@ -39,6 +39,7 @@ class Playback:
         self.until = -1
         self.done = False
         self.timer = self.refill = None
+        self.seeding = set()
 
     async def _fill(self, seconds, **fields):
         until = round(seconds * self.speed * 1e6)
@@ -57,12 +58,13 @@ class Playback:
         self.mappings = {c: None for c in self.mappings if c.pending_animation is self}
         if not self.mappings:
             return
+        waiting = list(self.mappings)
         try:
             await self.start(None, animation, None, epoch=epoch)
         except HomeAssistantError as err:
             _LOGGER.warning("Cannot restore effect %s: %s", animation, err)
             await asyncio.gather(
-                *(c.async_update({"type": "refresh"}) for c in self.mappings)
+                *(c.async_update({"type": "refresh"}) for c in waiting)
             )
 
     async def start(self, collection, animation, context, *, epoch=None):
@@ -121,11 +123,14 @@ class Playback:
             await self._stop()
             raise ServiceValidationError(f"Cannot play {effect}: {err}") from err
         finally:
-            for controller in self.targets:
+            for controller in self.targets.copy():
+                if controller is None:
+                    continue
                 if controller.pending_animation is self:
                     controller.pending_animation = None
-                if controller in self.active and controller.playback is not self:
+                if controller.playback is not self:
                     self.detach(controller)
+            self.manual.clear()
 
     async def _stop(self):
         # A newer run may already own the same key. Check identity under
@@ -159,7 +164,14 @@ class Playback:
 
     def detach(self, controller):
         """A release or replacement can remove just one wrapper from a run."""
-        self.active.discard(controller)
+        # Keep the original member indices, even after a partial unload.
+        self.targets[self.targets.index(controller)] = None
+        self.mappings.pop(controller)
+        if controller.pending_animation is self:
+            controller.pending_animation = None
+        if controller not in self.active:
+            return
+        self.active.remove(controller)
         if self.active:
             return
         if self.timer:
@@ -186,7 +198,7 @@ class Playback:
         try:
             await self._fill(self.until / 1e6 / self.speed + _WINDOW)
         except (ValueError, TypeError, HomeAssistantError) as err:
-            _LOGGER.error("Stopping animation %s: %s", self.key, err)
+            _LOGGER.error("Stopping Lightflow animation: %s", err)
             await self._stop()
             return
         self._schedule_refill()
@@ -201,7 +213,14 @@ class Playback:
 
     @callback
     def _due(self):
-        self.hass.async_create_task(self._dispatch(), "Play Lightflow animation")
+        self.hass.async_create_task(self._advance(), "Play Lightflow animation")
+
+    async def _advance(self):
+        try:
+            await self._dispatch()
+        except HomeAssistantError as err:
+            _LOGGER.error("Cannot dispatch Lightflow animation: %s", err)
+            await self._stop()
 
     async def _dispatch(self, effect=None, context=None):
         now = self.hass.loop.time()
@@ -228,19 +247,28 @@ class Playback:
                     seeds.setdefault(mapping[0], at)
         self.next_dispatch = now + 0.05
         if seeds:
-            await asyncio.gather(
-                *(self._seed(group, at) for group, at in seeds.items())
-            )
+            # A delayed first brightness cue can coincide with a color
+            # boundary. It will replace that alarm after the shared estimate.
+            self.seeding = set(changed)
+            try:
+                await asyncio.gather(
+                    *(self._seed(group, at) for group, at in seeds.items())
+                )
+            finally:
+                self.seeding.clear()
         context = context or Context()
         updates = []
         for c, cues in changed.items():
+            if c not in self.active:
+                continue
             event = {"type": "cues", "key": self.key, "cues": cues}
             mapping = self.mappings[c]
             if effect:
                 event.update(
                     type="scene",
                     effect=effect,
-                    keepManual=self.restoring or self.manual[c] != c.manual_version,
+                    resume=self.restoring,
+                    keepManual=self.manual[c] != c.manual_version,
                 )
                 if self.dashboard:
                     del event["key"]
