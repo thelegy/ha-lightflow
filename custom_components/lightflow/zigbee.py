@@ -4,7 +4,9 @@ import asyncio
 import json
 import logging
 import re
+from contextlib import suppress
 
+from homeassistant.components import light
 from homeassistant.const import EntityCapabilityAttribute
 from homeassistant.core import Context, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
@@ -12,10 +14,9 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.singleton import singleton
 from homeassistant.helpers.storage import Store
 
-from .engine import Color
 from .entity_ids import physical_ids
 from .managed import managers
-from .output import async_send, available, can_fade, is_binary, member_color
+from .output import Color, async_send, available, member_kind
 
 # Zigbee2MQTT discovery IDs are independent of friendly names and HA renames.
 _LOGGER = logging.getLogger(__name__)
@@ -37,6 +38,19 @@ def is_zigbee_group(entity):
         and (match := _LIGHT.fullmatch(entity.unique_id))
         and match[1].isdigit()
     )
+
+
+def _accepts_color(state, color):
+    """Only route commands the group light can transport unchanged."""
+    if color is None:
+        return True
+    attrs = state.attributes
+    modes = attrs.get(light.ATTR_SUPPORTED_COLOR_MODES)
+    if isinstance(color, int) and light.color_temp_supported(modes):
+        low = attrs.get(light.ATTR_MIN_COLOR_TEMP_KELVIN, light.DEFAULT_MIN_KELVIN)
+        high = attrs.get(light.ATTR_MAX_COLOR_TEMP_KELVIN, light.DEFAULT_MAX_KELVIN)
+        return low <= color <= high
+    return light.color_supported(modes)
 
 
 class ZigbeeGroups:
@@ -199,7 +213,7 @@ class ZigbeeGroups:
                 routes[group] = members
         self.groups = dict(sorted(routes.items(), key=lambda item: -len(item[1])))
 
-    def _matching_groups(self, durations, fading, binary, color):
+    def _matching_groups(self, durations, kind, color):
         """Prefer the largest complete group and never send twice to a member."""
         remaining = set(durations)
         for group, members in self.groups.items():
@@ -214,11 +228,7 @@ class ZigbeeGroups:
             reported = state.attributes.get(EntityCapabilityAttribute.GROUP_ENTITIES)
             if reported is not None and set(reported) != members:
                 continue
-            if (
-                can_fade(self.hass, group) == fading
-                and is_binary(self.hass, group) == binary
-                and member_color(state, color) == color
-            ):
+            if member_kind(self.hass, group) == kind and _accepts_color(state, color):
                 remaining -= members
                 yield group, members, min(times)
 
@@ -234,9 +244,9 @@ class ZigbeeGroups:
         if not context.parent_id or not self.groups:
             return await async_send(self.hass, member, level, color, duration, context)
         # Controllers sample the same manual fade a few microseconds apart.
-        fading = can_fade(self.hass, member)
-        binary = is_binary(self.hass, member)
-        key = (context.parent_id, level, color, fading, binary)
+        kind = member_kind(self.hass, member)
+        tint = ("xy", color["x"], color["y"]) if isinstance(color, dict) else color
+        key = (context.parent_id, level, tint, kind)
         batch = self.pending.setdefault(key, ({}, {}))
         durations, tasks = batch
         durations[member] = duration
@@ -245,7 +255,7 @@ class ZigbeeGroups:
             if self.pending.get(key) is batch:
                 del self.pending[key]
                 for group, members, fade in self._matching_groups(
-                    durations, fading, binary, color
+                    durations, kind, color
                 ):
                     task = self.hass.async_create_task(
                         async_send(self.hass, group, level, color, fade, context)
@@ -257,6 +267,15 @@ class ZigbeeGroups:
                     return await asyncio.shield(task)
                 except (HomeAssistantError, TimeoutError):
                     pass
+        except asyncio.CancelledError:
+            # The group may already own this output, even if cancellation
+            # arrived at sleep(0). Keep the controller locked until it settles.
+            if task := tasks.get(member):
+                drain = asyncio.gather(task, return_exceptions=True)
+                while not drain.done():
+                    with suppress(asyncio.CancelledError):
+                        await asyncio.shield(drain)
+            raise
         finally:
             durations.pop(member, None)
             if not durations and self.pending.get(key) is batch:

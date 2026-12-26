@@ -7,6 +7,8 @@ from homeassistant.components import switch
 from homeassistant.components.light import ColorMode, LightEntityFeature
 from homeassistant.setup import async_setup_component
 
+from custom_components.lightflow.runtime import ENGINE
+
 
 class Relay(switch.SwitchEntity):
     _attr_should_poll = False
@@ -157,7 +159,7 @@ async def test_color_edit_preserves_capped_output_at_adoption(hass, add_bulb, ad
     assert (bulb.brightness, bulb.color_temp_kelvin) == (128, 4000)
 
 
-async def test_composite_switch_crossing(hass, add_bulb, advance_to):
+async def test_composite_switch_crossing(hass, add_bulb, advance_to, monkeypatch):
     assert await async_setup_component(hass, "switch", {})
     relay = Relay()
     await hass.data[switch.DATA_COMPONENT].async_add_entities([relay])
@@ -188,7 +190,20 @@ async def test_composite_switch_crossing(hass, add_bulb, advance_to):
     )
     await sub.async_configure(form["flow_id"], {"name": "Other", "members": members})
     await hass.async_block_till_done()
-    await command(hass, "light.turn_on", brightness=255)
+    engine = hass.data[ENGINE]
+    request = engine.request
+
+    async def delayed(job, forecast=None):
+        result = await request(job, forecast)
+        if job["type"] == "map":
+            await advance_to(1)
+        return result
+
+    # A slow group plan must leave the dimmer and relay on the same timeline.
+    with monkeypatch.context() as patch:
+        patch.setattr(engine, "request", delayed)
+        await command(hass, "light.turn_on", brightness=255)
+    assert dimmer.calls[-1][1]["transition"] == 9
     await advance_to(5.9)
     assert not relay.is_on
     await advance_to(6.1)

@@ -40,7 +40,7 @@ from .const import (
 )
 from .curves import FIELDS, LINEAR, advanced, library, validate_yaml
 from .entity_ids import TAKE_OVER, TRANSFERS, physical_ids, plan_transfers
-from .output import available, is_binary
+from .output import available, member_kind
 from .zigbee import is_zigbee_group
 
 _DIMMER = {"start": 0, "end": 100, "maximum": 100}
@@ -127,7 +127,7 @@ class MappingSteps:
     def _mapping(self, member: str) -> dict[str, Any]:
         if member in self._mappings:
             return self._mappings[member]
-        return _BINARY if is_binary(self.hass, member) else _DIMMER
+        return _BINARY if member_kind(self.hass, member) == "binary" else _DIMMER
 
     async def async_step_mappings(
         self, user_input: dict[str, Any] | None = None

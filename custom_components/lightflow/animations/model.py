@@ -4,7 +4,7 @@ import logging
 from dataclasses import dataclass
 from math import isfinite
 
-from ..engine import XY, Color
+from ..output import Color
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -26,7 +26,7 @@ def _color(data) -> Color:
         case {"type": "kelvin", "kelvin": k}:
             return round(_number(k, 1000, 10000))
         case {"type": "xy", "x": x, "y": y}:
-            point = XY(_number(x, 0, 1), _number(y, 0, 1))
+            point = {"x": _number(x, 0, 1), "y": _number(y, 0, 1)}
             if y > 0 and x + y <= 1:
                 return point
     raise ValueError("Invalid color")

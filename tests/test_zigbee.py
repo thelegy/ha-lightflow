@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 from homeassistant import components
+from homeassistant.core import Context
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
@@ -15,6 +16,39 @@ from custom_components.lightflow import zigbee
 TOPIC = "floor/zigbee2mqtt"
 A = "0x0000000000000001"
 B = "0x0000000000000002"
+
+
+async def test_cancelled_group_sender_waits_for_shared_write(
+    hass, add_bulb, monkeypatch
+):
+    a = await add_bulb("light.a")
+    b = await add_bulb("light.b")
+    group = await add_bulb("light.group")
+    members = {a.entity_id, b.entity_id}
+    router = zigbee.ZigbeeGroups(hass, members)
+    router.groups[group.entity_id] = members
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def blocked(hass, entity_id, *args):
+        assert entity_id == group.entity_id
+        started.set()
+        await release.wait()
+
+    monkeypatch.setattr(zigbee, "async_send", blocked)
+    context = Context(parent_id=Context().id)
+    first, second = [
+        asyncio.create_task(router.async_send(m, 100, None, 1, context))
+        for m in members
+    ]
+    async with asyncio.timeout(3):
+        await started.wait()
+        first.cancel()
+        await asyncio.sleep(0)
+        release.set()
+        assert not first.done()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+        await second
 
 
 @pytest.mark.parametrize("mapped", [False, True])
@@ -107,7 +141,7 @@ async def test_composite_routing(hass, monkeypatch, mapped, tmp_path):
         }})
         """)
         with monkeypatch.context() as fixed:
-            now = hass.loop.time()
+            now = round(hass.loop.time())
             fixed.setattr(hass.loop, "time", lambda: now)
             await hass.services.async_call(
                 "lightflow",
@@ -139,8 +173,11 @@ async def test_composite_routing(hass, monkeypatch, mapped, tmp_path):
         # Both mapped outputs converge on off.
         assert await command(0) == [group]
         return
+    # Measure group durations independently of executor latency.
+    now = round(hass.loop.time())
+    monkeypatch.setattr(hass.loop, "time", lambda: now)
     assert await command(180) == [group]
-    assert send.call_args.args[2:5] == (180, None, pytest.approx(2, abs=0.001))
+    assert send.call_args.args[2:5] == (180, None, 2)
     assert await command(0) == [group]
 
     # A direct wrapper command must never spill over to its siblings.
@@ -156,12 +193,9 @@ async def test_composite_routing(hass, monkeypatch, mapped, tmp_path):
     send.side_effect = [HomeAssistantError("offline"), None, None]
     # Identical levels with different fade deadlines intentionally retime.
     # Exercise the same deadline regardless of how long the retries take.
-    with monkeypatch.context() as fixed:
-        now = hass.loop.time()
-        fixed.setattr(hass.loop, "time", lambda: now)
-        assert await command(110) == sorted([group, *members])
-        send.side_effect = None
-        assert await command(110) == []
+    assert await command(110) == sorted([group, *members])
+    send.side_effect = None
+    assert await command(110) == []
     await connection(False)
     assert not registry.async_get(group).hidden
     assert await command(140) == members
