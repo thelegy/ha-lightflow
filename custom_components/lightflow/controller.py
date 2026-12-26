@@ -32,11 +32,19 @@ _LOGGER = logging.getLogger(__name__)
 
 def _forecast(observer, reported, angle, utc, now, times):
     """Run on the executor for the exact endpoints requested by the planner."""
-    anchor = elevation(observer, reported)
-    return [
-        [at, angle + (elevation(observer, utc + timedelta(seconds=at - now)) - anchor)]
-        for at in times
-    ]
+    try:
+        anchor = elevation(observer, reported)
+        samples = []
+        for at in times:
+            predicted = elevation(observer, utc + timedelta(seconds=at - now))
+            value = angle + (predicted - anchor)
+            if not isfinite(value):
+                raise ValueError("Non-finite solar forecast")
+            samples.append([at, value])
+        return samples
+    except Exception as err:  # noqa: BLE001 - optional predictions share a batch
+        _LOGGER.debug("Using observed sun elevation (%s)", type(err).__name__)
+        return [[now, angle]]
 
 
 def restore_event(data, defer):

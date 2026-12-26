@@ -237,6 +237,46 @@ async def test_nonlinear_forecast_only_queries_actual_fade_endpoints(
     assert samples == [0, 7.25, 307.25]
 
 
+@pytest.mark.parametrize("failure", ["error", "nonfinite"])
+async def test_failed_forecast_keeps_last_reading_and_sibling_command(
+    hass, add_bulb, add_lamp, monkeypatch, failure
+):
+    from custom_components.lightflow import controller
+
+    hass.states.async_set("sun.sun", "above_horizon", {"elevation": 3})
+    sunny = await add_bulb("light.sunny", modes={ColorMode.COLOR_TEMP})
+    plain = await add_bulb("light.plain")
+    await add_lamp(sunny, dim_to_warm=False)
+    await add_lamp(plain, name="Static", circadian=False, dim_to_warm=False)
+    reference = hass.states.get("sun.sun").last_updated
+    now = round(hass.loop.time())
+    monkeypatch.setattr(hass.loop, "time", lambda: now)
+    monkeypatch.setattr(controller.dt_util, "utcnow", lambda: reference)
+
+    def unavailable(observer, at):
+        if failure == "error":
+            raise ValueError("unavailable")
+        return float("nan")
+
+    monkeypatch.setattr(controller, "elevation", unavailable)
+    await asyncio.gather(
+        call(hass, brightness=255, transition=3),
+        call(hass, target="light.static", brightness=123, transition=3),
+    )
+    await hass.async_block_till_done()
+    assert sunny.color_temp_kelvin == 3275
+    assert plain.brightness == 123
+    assert len(plain.calls) == len(sunny.calls) == 1
+
+    def recovered(observer, at):
+        return 3 + (at - reference).total_seconds()
+
+    monkeypatch.setattr(controller, "elevation", recovered)
+    await call(hass, brightness=240, transition=9)
+    await hass.async_block_till_done()
+    assert sunny.color_temp_kelvin == 3850
+
+
 async def test_same_key_replacement_ignores_late_cues_and_worker_failure(
     hass, add_bulb, add_lamp, tmp_path, monkeypatch
 ):
