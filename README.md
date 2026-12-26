@@ -21,6 +21,8 @@ Use **Reconfigure** on a composite to edit its name, members or brightness setti
 
 **Switching from a manual installation?** Keep your lamp entries. Marketplace replaces `custom_components/lightflow` when you install, so save any local edits first. Restart Home Assistant after switching and use Marketplace for future updates.
 
+The installation includes the TypeScript lamp engine and QuickJS runtime. Home Assistant loads the engine on the first lamp setup. This can add a few seconds on slower hosts. No Node.js installation or build step is needed.
+
 ### Entity IDs
 
 **Give wrappers the original light entity IDs** is on by default for new and empty hubs. If your hub already has wrappers when you upgrade, the setting starts off. Open **Reconfigure** on the hub to change it for all registered lights. Switches and lights without registry entries keep their IDs.

@@ -25,16 +25,21 @@ One state per wrapper or legacy multi-output lamp. Pass a complete, validated sn
 - `estimate` samples known intent in active, steady, scene or takeover mode. For mapped scripts, seed `initialLevel` with `compositeLevel` across wrappers, using takeover estimates at immediate replacement or scene estimates at a delayed first cue. For dashboard groups, forward `mapComposite` targets as manual edits with the group duration. Reuse its ramp only while every wrapper still follows that command.
 - Supply `sun` as elevation in degrees or ordered forecasts in the same clock. Samples interpolate linearly and hold at the ends. Missing sun uses half daylight. Send `sun` on reports and `curves` when selected Bézier segments change.
 
-## Port boundary
+## Home Assistant host
 
-| TypeScript | Python behavior |
+[host.ts](host.ts) is the private entry point of the [packaged bundle](../custom_components/lightflow/engine.js). The portable exports in [index.ts](index.ts) have no platform or animation SDK imports.
+
+| Engine source | Responsibility |
 | --- | --- |
-| [timing](timing.ts), [layout](layout.ts) | `engine.py` tracks, arbitration, segments, calibration and `light.py` group ramps |
-| [requests](requests.ts) | `lamp.py` and due cue folding from `animations/playback.py` |
-| [color](color.ts), [output](output.ts) | `curves.evaluate`, `output.py` and the color estimates used from HA |
-| [controller](controller.ts) | `controller.py` decisions, member history and `light.py` dashboard intent |
+| [requests](requests.ts) | Requests, masks, manual edits, held targets, due cues and durable preferences |
+| [timing](timing.ts), [layout](layout.ts) | Arbitration, tracks, native segments, calibration, group ramps and switch crossings |
+| [color](color.ts), [output](output.ts) | Color interpolation, daylight, dimming, response curves and device adaptation |
+| [controller](controller.ts) | Adoption, observations, command history, deadlines and logical brightness |
+| [host](host.ts) | Batched steps, group edits, shared animation seeds, published color mode and restore data |
 
-This trusted core has no platform imports. Keep author programs in separate guests and pass only decoded data. HA still runs Python. The host owns validation, capabilities and observations, solar prediction, selection, queueing, timers, service calls, Zigbee and storage. Save `preferences(state.intent)` for managed lamps alongside the scene epoch. The host converts wall time to resumed cues for `restore`. The existing restore schema needs an adapter.
+[The HA controller](../custom_components/lightflow/controller.py) sends whitelisted observations and settings. A queued step can supply an earlier edit time with `at` so delays count towards leases and fades. With a solar reading the host first collects the times sampled by the step using the optional `forecast` set. Those times depend on the requested tracks and hardware limits. HA calculates the exact elevations off the event loop and supplies them as ordered samples for the committed step. A missing reading needs one pass.
+
+The host keeps the serialized snapshot in memory, sends unsuccessful member positions back before the next plan and schedules the returned alarm. A deferred restore initializes durable intent while the animation worker resumes a shared preset. Python owns the wall-time epoch, selection and cancellation of runs, future cue timers, HA dispatch and Zigbee routing. See the [runtime architecture](../ARCHITECTURE.md) for VM lifetimes and restoration.
 
 ## Checks
 
@@ -43,7 +48,9 @@ From the repository root with Node 24 and uv, run `npm ci --prefix frontend` onc
 ```sh
 frontend/node_modules/.bin/tsc -p engine
 frontend/node_modules/.bin/oxlint --deny-warnings engine
+npm run runtime --prefix frontend
 node --test engine/tests/*.test.mjs
+./test
 ```
 
-The [Python reference](tests/reference.py) produces fresh simulated controller traces. Tests compare frames, commands and deadlines in Node and an in-memory bundle on the packaged QuickJS WASM. Integration still needs end-to-end checks for HA state and color-mode publication, clock alignment, shared playback and cancellation, restore, failed or concurrent writes, and forecast accuracy. Estimates describe intent. Physical interpolation and latency remain device-dependent.
+[Reference fixtures](tests/reference.json) freeze the previous Python implementation’s simulated frames, commands, deadlines, tracks and color conversions at commit `8537014`. Node replays the traces through both the portable source and the actual installed bundle on QuickJS WASM. The HA suite exercises the same bundle through Wasmtime with simulated bulbs. Estimates describe intent. Physical interpolation, cancellation and latency depend on the device.
