@@ -10,12 +10,16 @@ from homeassistant.exceptions import HomeAssistantError
 from custom_components.lightflow.animations import playback
 from custom_components.lightflow.animations.library import LIBRARY
 from custom_components.lightflow.animations.runtime import Runtime
+from custom_components.lightflow.runtime import ENGINE
 
 OCEAN = Path(__file__).parents[1] / "animations/ocean.ts"
 
 
-async def test_worker_isolation_and_buffer_boundaries(hass):
-    runtime = Runtime(hass)
+async def test_worker_isolation_and_buffer_boundaries(hass, add_bulb, add_lamp):
+    bulb = await add_bulb("light.desk")
+    await add_lamp(bulb)
+    runtime = hass.data[LIBRARY].runtime
+    vm = hass.data[ENGINE]._vm
     source = OCEAN.read_text()
     args = {"source": source, "animation": "wave", "members": 3}
     whole, _, _ = await runtime.request("a", until=15000000, **args)
@@ -31,6 +35,10 @@ async def test_worker_isolation_and_buffer_boundaries(hass):
         source.replace("lightflow/v1", "./local.js"),
         "while (true) {}",
         source.replace("await wait(index * 0.5)", "while(true) await wait(0)"),
+        "const x: =" + source,
+        "throw Error('error');" + source,
+        "new ArrayBuffer(100000000);" + source,
+        "globalThis.lightflow.processBatch('[]');" + source,
     ]:
         with pytest.raises(HomeAssistantError):
             await runtime.request(
@@ -39,6 +47,18 @@ async def test_worker_isolation_and_buffer_boundaries(hass):
     rest, _, _ = await runtime.request("b", until=15000000)
     assert part + rest == whole
     assert runtime.process.returncode is None
+
+    # Even a busy animation queue must leave the same lamp VM usable.
+    async with runtime.lock, asyncio.timeout(3):
+        await hass.services.async_call(
+            "light",
+            "turn_on",
+            {"entity_id": "light.study", "brightness": 120},
+            blocking=True,
+        )
+    assert bulb.brightness == 120 and hass.data[ENGINE]._vm is vm
+    await hass.async_stop()
+    assert runtime.process is None and hass.data[ENGINE]._vm is None
 
 
 async def test_spectrum_combines_unequal_fades_and_restores_phase(
