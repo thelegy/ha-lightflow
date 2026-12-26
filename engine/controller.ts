@@ -425,6 +425,8 @@ export function step(
         return unchanged
       if (event.type === "cues" && event.key !== intent.scene?.key) return unchanged
       refresh = apply(intent, at, event, lamp.defaultTransition ?? 1)
+      if (event.type === "manual" && refresh.transition !== undefined)
+        refresh.transition = Math.max(0, refresh.transition - (now - at))
       if (event.type === "manual" || (event.type === "scene" && event.key === undefined))
         state.yielded = []
       state.managed ||=

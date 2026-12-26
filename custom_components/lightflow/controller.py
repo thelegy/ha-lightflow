@@ -182,19 +182,30 @@ class Controller:
                 self.pending_animation if starting else self.playback
             ):
                 return
-            job, forecast = self._snapshot(
-                event, self.hass.loop.time() if delayed else at
-            )
-            if delayed and (context or run):
-                job["at"] = at
+            planned = self.hass.loop.time() if delayed else at
             try:
-                result = await self.engine.request(job, forecast)
+                # If evaluation crossed a deadline, replay from the uncommitted
+                # snapshot once. The normal alarm handles further late ticks.
+                for attempt in range(2):
+                    job, forecast = self._snapshot(event, planned)
+                    if planned != at and (context or run):
+                        job["at"] = at
+                    result = await self.engine.request(job, forecast)
+                    if self._closed:
+                        return
+                    if starting and (
+                        self.pending_animation is not run or "display" not in result
+                    ):
+                        return
+                    now = self.hass.loop.time()
+                    wake = result["state"]["wake"]
+                    if attempt or "display" not in result or wake is None or wake > now:
+                        break
+                    planned = now
             except (asyncio.CancelledError, HomeAssistantError):
                 if alarm is not None:
                     self._schedule(self.hass.loop.time() + 1)
                 raise
-            if self._closed or (starting and "display" not in result):
-                return
             self.state = state = result["state"]
             self.stored = result.get("stored")
             scene = state["intent"]["scene"]
@@ -212,7 +223,7 @@ class Controller:
                 outgoing = Context(parent_id=context.id if context else None)
                 try:
                     await asyncio.gather(
-                        *(self._send(command, outgoing) for command in commands)
+                        *(self._send(cmd, outgoing, planned) for cmd in commands)
                     )
                 except asyncio.CancelledError:
                     # Dispatch may have ended before acknowledgement. Never
@@ -220,16 +231,16 @@ class Controller:
                     self.faults.update(command["id"] for command in commands)
                     raise
 
-    async def _send(self, command, context):
+    async def _send(self, command, context, planned):
         index = command["id"]
         member = self.members[int(index)]
         color = command["color"]
         if isinstance(color, list):
             color = tuple(color)
         try:
-            await self.send(
-                member, command["brightness"], color, command["duration"], context
-            )
+            elapsed = self.hass.loop.time() - planned
+            duration = max(0, command["duration"] - elapsed)
+            await self.send(member, command["brightness"], color, duration, context)
         except Exception as err:  # noqa: BLE001 - isolate platform failures by member
             if index not in self.faults:
                 _LOGGER.warning("Unable to control %s: %s", member, err)

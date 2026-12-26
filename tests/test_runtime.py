@@ -164,6 +164,56 @@ async def test_queued_requests_keep_their_start_time_and_unload_drains_writes(
     assert calls == [102, 150]
 
 
+async def test_manual_edit_cancels_dashboard_effect_during_first_plan(
+    hass, add_bulb, add_lamp, monkeypatch
+):
+    bulb = await add_bulb("light.desk")
+    c = hass.config_entries.async_get_entry(await add_lamp(bulb)).runtime_data
+    request = c.engine.request
+
+    async def interrupt(job, forecast):
+        result = await request(job, forecast)
+        if job["event"]["type"] == "scene":
+            hass.async_create_task(call(hass, brightness=120, transition=0))
+            await asyncio.sleep(0)
+            assert c.pending_animation is None
+        return result
+
+    monkeypatch.setattr(c.engine, "request", interrupt)
+    await call(hass, effect="breathe")
+    await hass.async_block_till_done()
+    assert bulb.calls == [("turn_on", {"brightness": 120, "transition": 0})]
+    assert c.playback is None
+
+
+async def test_planning_latency_counts_toward_leases_and_fades(
+    hass, add_bulb, add_lamp, monkeypatch
+):
+    bulb = await add_bulb("light.desk")
+    await add_lamp(bulb)
+    now = round(hass.loop.time())
+    monkeypatch.setattr(hass.loop, "time", lambda: now)
+    await call(hass, "lightflow.request", key="pir", ttl=30, brightness_pct=40)
+    await hass.async_block_till_done()
+    engine = hass.data[ENGINE]
+    request = engine.request
+
+    async def slow(job, forecast):
+        nonlocal now
+        result = await request(job, forecast)
+        if job["event"]["type"] in ("request", "manual"):
+            now += 1
+        return result
+
+    monkeypatch.setattr(engine, "request", slow)
+    await call(hass, "lightflow.request", key="short", ttl=0.5, brightness_pct=100)
+    assert len(bulb.calls) == 1 and bulb.brightness == 102
+    await call(hass, brightness=170, transition=4)
+    assert bulb.calls[-1][1]["transition"] == 3
+    await call(hass, brightness=150, transition=0.5)
+    assert bulb.calls[-1] == ("turn_on", {"brightness": 150, "transition": 0})
+
+
 async def test_animation_worker_cannot_block_or_poison_planning(
     hass, add_bulb, add_lamp, tmp_path
 ):
