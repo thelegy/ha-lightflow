@@ -41,6 +41,7 @@ export interface State {
   adopted: boolean
   yielded: readonly string[]
   nativeWake: number | null
+  independentDimming?: boolean
   followingSun: boolean
   steadyTarget?: SteadyTarget
   intent: Intent
@@ -119,13 +120,15 @@ function nativeTargets(
   join: number | undefined,
   shift: Adjustments,
   send: Send,
+  continuing?: ReadonlyMap<string, Sent>,
 ) {
   const ramps = members.map((m) => ramp(m.mapping))
+  const knots = ramps.flatMap(boundaries)
   const immediate = frame.animated && join === 0
   // Leave one command interval after a hard join before starting a fade.
   const fade = immediate
     ? { ...frame, end: Math.min(now + 0.05, frame.wake ?? Infinity) }
-    : segment(now, owners, frame, ramps.flatMap(boundaries), Math.min(join || limit, limit))
+    : segment(now, owners, frame, knots, Math.min(join || limit, limit))
   let duration = immediate
     ? 0
     : frame.animated
@@ -152,9 +155,24 @@ function nativeTargets(
     }
     if (followingSun) wake = Math.min(wake, now + Math.max(duration, 0.05))
   }
-  members.forEach((m, i) =>
-    send(m, values[i]!, color, duration, frame.animated || join !== undefined),
-  )
+  // A plain dimmer can continue its current ramp across a color-only edit
+  // and its alarms. At a simultaneous time cap, plan the next brightness
+  // segment independently of the color transition.
+  const levelOnly = { level: owners.level, color: undefined }
+  const ramping = continuing ? resolve(levelOnly, now) : undefined
+  members.forEach((m, i) => {
+    if (ramping?.animated && !m.chromatic && !m.kelvin) {
+      const end = continuing?.get(m.id)?.end ?? now
+      if (end > now) {
+        wake = Math.min(wake, end)
+      } else {
+        const curve = ramps[i]!
+        const part = segment(now, levelOnly, ramping, knots, limit)
+        send(m, brightness(curve, part.level), null, part.end - now, true)
+        wake = Math.min(wake, part.end)
+      }
+    } else send(m, values[i]!, color, duration, frame.animated || join !== undefined)
+  })
   return { nativeWake: deadline(wake), followingSun }
 }
 
@@ -279,6 +297,15 @@ function plan(
     if (now < nativeWake && (refresh.timed || renewal)) {
       state.followingSun = previous.followingSun
     } else {
+      // Color-only cues can schedule several alarms before the next level
+      // update. Other edits resume normal planning for the whole group.
+      state.independentDimming = Boolean(
+        (refresh.colorOnly || (refresh.timed && previous.independentDimming)) &&
+        last.owner === frame.owner &&
+        owners.color?.source === "scene" &&
+        typeof owners.level?.level === "object" &&
+        fading.some((m) => !m.chromatic && !m.kelvin),
+      )
       const next = nativeTargets(
         now,
         lamp.fadeLimit ?? 60,
@@ -288,6 +315,7 @@ function plan(
         join,
         shift,
         send,
+        state.independentDimming ? sent : undefined,
       )
       state.nativeWake = next.nativeWake
       state.followingSun = next.followingSun

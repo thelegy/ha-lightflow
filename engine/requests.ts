@@ -302,6 +302,7 @@ export interface Refresh {
   transition?: number
   replay?: boolean
   animationStep?: boolean
+  colorOnly?: boolean
   explicit?: boolean
   timed?: boolean
 }
@@ -344,6 +345,7 @@ export function apply(intent: Intent, now: number, edit: Edit, defaultTransition
       explicit: true,
       replay: join,
       animationStep: !join,
+      colorOnly: edit.type === "cues" && edit.cues.every((c) => c.level === undefined),
       transition: !join && edit.cues.some((c) => !c.duration) ? 0 : undefined,
     }
   }

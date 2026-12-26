@@ -277,6 +277,37 @@ async def test_failed_forecast_keeps_last_reading_and_sibling_command(
     assert sunny.color_temp_kelvin == 3850
 
 
+async def test_worker_color_jump_keeps_a_plain_dimmer_fading(
+    hass, add_bulb, add_lamp, tmp_path, monkeypatch
+):
+    plain = await add_bulb("light.plain", brightness=51)
+    color = await add_bulb("light.color", brightness=51, modes={ColorMode.HS})
+    await add_lamp(plain, color, circadian=False, dim_to_warm=False)
+    folder = tmp_path / "lightflow"
+    folder.mkdir()
+    (folder / "test.ts").write_text("""
+    import {animation, hs} from "lightflow/v1"
+    animation({id:"rise", name:"Rise", async run({light, wait}) {
+        await Promise.all([
+            light.fade({brightness:80}, 15),
+            wait(5).then(() => light.fade({color:hs(120)}))
+        ])
+    }})
+    """)
+    now = round(hass.loop.time())
+    elapsed = 0
+    monkeypatch.setattr(hass.loop, "time", lambda: now + elapsed)
+    await call(
+        hass, "lightflow.animate", key="show", collection="test", animation="rise"
+    )
+    for elapsed in (0, 5, 5.05, 15):
+        await asyncio.sleep(0)
+        await hass.async_block_till_done()
+    assert color.hs_color == (120, 100)
+    assert color.brightness == 204
+    assert plain.calls == [("turn_on", {"brightness": 204, "transition": 15})]
+
+
 async def test_same_key_replacement_ignores_late_cues_and_worker_failure(
     hass, add_bulb, add_lamp, tmp_path, monkeypatch
 ):

@@ -18,6 +18,106 @@ const on = { type: "manual", level: 1 }
 const off = { type: "manual", level: 0 }
 const blackout = { type: "request", key: "sleep", source: "blackout" }
 
+test("a color-only cue leaves an in-flight dimmer alone through the next alarm", () => {
+  const dimmer = { id: "dim", kind: "fade", on: true, brightness: 51 }
+  const color = { ...desk, on: true, brightness: 51, color: [0, 100] }
+  for (const duration of [0, 2]) {
+    for (const members of [[dimmer], [dimmer, color]]) {
+      const rig = { ...lamp, members }
+      const start = step(null, rig, 0, {
+        type: "scene",
+        effect: "test",
+        key: "show",
+        cues: [{ at: 0, level: 0.8, duration: 15 }],
+      })
+      assert.deepEqual(start.commands[0], { id: "dim", brightness: 204, color: null, duration: 15 })
+      const change = step(JSON.parse(JSON.stringify(start.state)), rig, 5, {
+        type: "cues",
+        key: "show",
+        cues: [{ at: 5, color: [120, 100], duration }],
+      })
+      const next = step(change.state, rig, change.state.wake, tick)
+      assert.deepEqual(
+        change.commands.map((c) => c.id),
+        members.slice(1).map((m) => m.id),
+      )
+      assert.deepEqual(
+        next.commands.map((c) => c.id),
+        members.slice(1).map((m) => m.id),
+      )
+      assert.equal(next.state.wake, 15)
+      assert.deepEqual(next.state.frame.color, [120, 100])
+      const stop = step(next.state, rig, 8, {
+        type: "cues",
+        key: "show",
+        cues: [{ at: 8, level: 0.1, duration: 0 }],
+      })
+      assert.deepEqual(stop.commands[0], { id: "dim", brightness: 26, color: null, duration: 0 })
+    }
+  }
+})
+
+test("a short color alarm cannot move a dimmer's hardware deadline", () => {
+  const rig = {
+    ...lamp,
+    members: [{ id: "dim", kind: "fade", on: true, brightness: 51 }],
+    fadeLimit: 10,
+  }
+  const start = step(null, rig, 0, {
+    type: "scene",
+    key: "show",
+    effect: "test",
+    cues: [{ at: 0, level: 0.8, duration: 15 }],
+  })
+  assert.equal(start.commands[0].duration, 10)
+  const change = step(start.state, rig, 5, {
+    type: "cues",
+    key: "show",
+    cues: [{ at: 5, color: 4000, duration: 2 }],
+  })
+  assert.deepEqual(change.commands, [])
+  const early = step(change.state, rig, change.state.wake, tick)
+  assert.deepEqual(early.commands, [])
+  assert.equal(early.state.wake, 10)
+  // A cue can be due on the exact same turn as a device deadline.
+  for (const duration of [0, 1, 6]) {
+    const continued = step(early.state, rig, 10, {
+      type: "cues",
+      key: "show",
+      cues: [{ at: 10, color: 2400, duration }],
+    })
+    assert.deepEqual(continued.commands, [{ id: "dim", brightness: 204, color: null, duration: 5 }])
+  }
+})
+
+test("joint cues still share calibration crossings and their original deadlines", () => {
+  const plain = { id: "dim", kind: "fade", on: true, brightness: 51 }
+  const rgb = {
+    ...plain,
+    id: "rgb",
+    chromatic: true,
+    color: [0, 80],
+    mapping: { points: [[40, 35]] },
+  }
+  const rig = { ...lamp, members: [plain, rgb] }
+  const joined = step(null, rig, 0, {
+    type: "scene",
+    effect: "spectrum",
+    key: "show",
+    cues: [
+      { at: 0, level: 0.8, duration: 15 },
+      { at: 0, color: [120, 80], duration: 9 },
+    ],
+  })
+  assert.equal(joined.state.wake, 0.5)
+  const crossing = step(joined.state, rig, 0.5, tick)
+  assert.equal(crossing.commands[0].brightness, 102)
+  assert.equal(crossing.commands[0].duration, crossing.commands[1].duration)
+  const turn = step(crossing.state, rig, crossing.state.wake, tick)
+  assert.equal(turn.state.wake, 9)
+  assert.equal(turn.commands[0].duration, turn.commands[1].duration)
+})
+
 test("adoption is passive, inverts a cap and does not learn adjusted white", () => {
   const members = [{ ...desk, on: true, brightness: 128, color: 4000, mapping: { maximum: 50 } }]
   const observed = step(null, { ...lamp, members }, 0)
