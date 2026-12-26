@@ -1,6 +1,5 @@
 """Explain the current plan without exposing names, entity IDs or custom keys."""
 
-from math import isfinite
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
@@ -25,34 +24,38 @@ async def async_get_config_entry_diagnostics(
 
 
 def _describe(hass: HomeAssistant, controller: Controller):
-    lamp = controller.lamp
+    state = controller.state
+    if not state:
+        return {"managed": False}
+    intent, frame = state["intent"], state["frame"]
     now = hass.loop.time()
-    frame = controller.frame
 
-    def remaining(deadline: float) -> float | None:
-        return round(max(0, deadline - now), 2) if isfinite(deadline) else None
+    def remaining(deadline):
+        return round(max(0, deadline - now), 2) if deadline is not None else None
 
     return {
-        "managed": controller.managed,
-        "scene": lamp.scene,
-        "inhibited_sources": sorted(set().union(*lamp.inhibitors.values())),
-        "next_wake_seconds": remaining(controller.next_wake),
+        "managed": state["managed"],
+        "scene": intent["scene"]["effect"] if intent["scene"] else None,
+        "inhibited_sources": sorted(
+            {source for mask in intent["inhibitors"] for source in mask["sources"]}
+        ),
+        "next_wake_seconds": remaining(state["wake"]),
         "requests": [
             {
-                "source": demand.source,
-                "owns_level": bool(frame and frame.owner == key),
-                "owns_color": bool(frame and frame.color_owner == key),
-                "expires_in_seconds": remaining(demand.until),
+                "source": demand["source"],
+                "owns_level": frame["owner"] == demand["key"],
+                "owns_color": frame["colorOwner"] == demand["key"],
+                "expires_in_seconds": remaining(demand.get("until")),
             }
-            for key, demand in lamp.requests.items()
-            if now < demand.until
+            for demand in intent["requests"]
+            if "until" not in demand or now < demand["until"]
         ],
         "members": [
             {
                 "available": available(hass.states.get(member)),
-                "yielded": member in controller.yielded,
-                "command_failed": member in controller.faults,
+                "yielded": str(i) in state["yielded"],
+                "command_failed": str(i) in controller.faults,
             }
-            for member in controller.members
+            for i, member in enumerate(controller.members)
         ],
     }

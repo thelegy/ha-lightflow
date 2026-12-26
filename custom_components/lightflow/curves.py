@@ -16,35 +16,6 @@ FIELDS = ("daylight_curve", "dimming_curve")
 LINEAR = "linear"
 
 
-def evaluate(segments: list[list[float]], value: float) -> float:
-    """Invert x(t) on the containing segment, then sample y at that t."""
-
-    def cubic(a, b, c, d, t):
-        u = 1 - t
-        return u**3 * a + 3 * u * u * t * b + 3 * u * t * t * c + t**3 * d
-
-    if not segments or value <= 0 or value >= 1:
-        return value
-    x = y = 0
-    for ax, ay, bx, by, end, height in segments:
-        if value == end:
-            return height
-        if value < end:
-            lo, hi = 0.0, 1.0
-            for _ in range(32):
-                t = (lo + hi) / 2
-                pos = cubic(x, ax, bx, end, t)
-                if pos == value:
-                    break
-                if pos < value:
-                    lo = t
-                else:
-                    hi = t
-            return cubic(y, ay, by, height, t)
-        x, y = end, height
-    return value
-
-
 def valid(segments):
     """Both handles must stay inside their segment's horizontal span."""
     start = 0
