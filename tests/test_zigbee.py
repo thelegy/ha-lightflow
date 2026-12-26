@@ -141,7 +141,7 @@ async def test_composite_routing(hass, monkeypatch, mapped, tmp_path):
         }})
         """)
         with monkeypatch.context() as fixed:
-            now = hass.loop.time()
+            now = round(hass.loop.time())
             fixed.setattr(hass.loop, "time", lambda: now)
             await hass.services.async_call(
                 "lightflow",
@@ -174,7 +174,7 @@ async def test_composite_routing(hass, monkeypatch, mapped, tmp_path):
         assert await command(0) == [group]
         return
     # Measure group durations independently of executor latency.
-    now = hass.loop.time()
+    now = round(hass.loop.time())
     monkeypatch.setattr(hass.loop, "time", lambda: now)
     assert await command(180) == [group]
     assert send.call_args.args[2:5] == (180, None, 2)

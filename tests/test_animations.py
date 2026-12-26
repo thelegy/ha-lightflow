@@ -46,7 +46,7 @@ async def test_spectrum_combines_unequal_fades_and_restores_phase(
 ):
     bulb = await add_bulb("light.desk", modes={ColorMode.HS}, brightness=153)
     entry = await add_lamp(bulb, circadian=False, dim_to_warm=False)
-    start = hass.loop.time()
+    start = round(hass.loop.time())
     elapsed = 0
     monkeypatch.setattr(hass.loop, "time", lambda: start + elapsed)
     monkeypatch.setattr(playback, "time", lambda: 1000000 + elapsed)
@@ -110,7 +110,7 @@ async def test_bundled_animation_can_finish_after_a_long_wait(
         await light.fade({brightness: 90}, 5)
     }})
     """)
-    start = hass.loop.time()
+    start = round(hass.loop.time())
     elapsed = 0
     monkeypatch.setattr(hass.loop, "time", lambda: start + elapsed)
     await hass.services.async_call(
@@ -134,7 +134,7 @@ async def test_playback(hass, add_bulb, add_lamp, tmp_path, monkeypatch):
     directory.mkdir()
     (directory / "ocean.ts").write_text(OCEAN.read_text())
     elapsed = 0
-    start = hass.loop.time()
+    start = round(hass.loop.time())
     monkeypatch.setattr(hass.loop, "time", lambda: start + elapsed)
 
     async def advance(seconds):
@@ -199,7 +199,7 @@ async def test_notification_rejoins_script_in_phase(
         ])
     }})
     """)
-    start = hass.loop.time()
+    start = round(hass.loop.time())
     elapsed = 0
     monkeypatch.setattr(hass.loop, "time", lambda: start + elapsed)
 
@@ -335,7 +335,7 @@ async def test_animation_starts_from_shared_composite_level(
     await hass.data[LIBRARY].scan()
     await hass.async_block_till_done()
     assert "rise/rise5" in hass.states.get("light.room").attributes["effect_list"]
-    now = hass.loop.time()
+    now = round(hass.loop.time())
     monkeypatch.setattr(hass.loop, "time", lambda: now)
 
     async def rise(delay):
