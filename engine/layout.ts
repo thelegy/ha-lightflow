@@ -1,5 +1,5 @@
 import { clamp, deadline, round } from "./math.ts"
-import { sample, track, type Level, type Track } from "./timing.ts"
+import { rampTrack, sample, type Level, type Track } from "./timing.ts"
 
 type Knot = readonly [input: number, output: number]
 
@@ -91,10 +91,7 @@ export function project(mapping: Mapping, level: Level): Level {
     if (offset > 0 && offset < duration) points.push([offset, mapped(knot)])
   }
   points.push([duration, mapped(last)])
-  return track(
-    level.start,
-    points.sort(([a], [b]) => a - b),
-  )
+  return { start: level.start, points: points.sort(([a], [b]) => a - b) }
 }
 
 export function binary(mapping: Mapping | undefined, now: number, level: Level): [number, number] {
@@ -113,30 +110,26 @@ export function binary(mapping: Mapping | undefined, now: number, level: Level):
 }
 
 /** Forward a group edit. Pass the previous ramp only while every wrapper still follows it. */
-export function mapComposite(
-  members: readonly { mapping?: Mapping }[],
-  now: number,
-  from: number,
-  to: number,
-  duration: number,
-  previous?: Track<number> | null,
-) {
+export interface GroupEdit {
+  mappings: readonly Mapping[]
+  now: number
+  from: number
+  to: number
+  duration: number
+  previous?: Track | null
+}
+
+export function mapComposite({ mappings, now, from, to, duration, previous }: GroupEdit) {
   if (previous && now < previous.start + previous.points.at(-1)![0]) {
     from = sample(previous, now)[0]
   }
-  const motion = duration
-    ? track<number>(now, [
-        [0, from],
-        [duration, to],
-      ])
-    : null
-  const targets = members.map(({ mapping }) => {
-    if (mapping?.threshold !== undefined) {
-      const [value] = binary(mapping, now, to)
-      const crossing = motion ? deadline(binary(mapping, now, motion)[1]) : null
-      return { level: value / 255, switchAt: crossing }
-    }
-    return { level: brightness(ramp(mapping), to) / 255, switchAt: null }
+  const motion = duration ? rampTrack(now, from, to, duration) : null
+  const targets = mappings.map((mapping) => {
+    if (mapping.threshold === undefined)
+      return { brightness: brightness(ramp(mapping), to), switchAt: null }
+    const [value] = binary(mapping, now, to)
+    const switchAt = motion ? deadline(binary(mapping, now, motion)[1]) : null
+    return { brightness: value, switchAt }
   })
   return { ramp: motion, targets }
 }

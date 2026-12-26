@@ -1,4 +1,4 @@
-import { asXY, DEFAULT_WHITE, sameColor, type Color, type HS } from "./color.ts"
+import { asXY, DEFAULT_WHITE, type Color } from "./color.ts"
 import { deadline, mod, round } from "./math.ts"
 
 const priority = {
@@ -10,38 +10,24 @@ const priority = {
   blackout: 100,
 }
 export type Source = keyof typeof priority
-type Point<T> = readonly [offset: number, value: T]
-export interface Track<T extends number | HS> {
+export interface Track {
   readonly start: number
-  readonly points: readonly Point<T>[]
-  readonly loop: boolean
+  readonly points: readonly (readonly [offset: number, level: number])[]
 }
+export type Level = number | Track
 
-export function track<T extends number | HS>(
-  start: number,
-  points: readonly Point<T>[],
-  loop = false,
-): Track<T> {
-  if (
-    !Number.isFinite(start) ||
-    points.length < 2 ||
-    points[0]![0] !== 0 ||
-    points.some(([time], i) => !Number.isFinite(time) || (i > 0 && time <= points[i - 1]![0])) ||
-    (loop && !sameColor(points[0]![1], points.at(-1)![1]))
-  )
-    throw new RangeError("Expected increasing times from zero and a closed loop if repeating")
-  return { start, points, loop }
+export function rampTrack(start: number, from: number, to: number, duration: number): Track {
+  return {
+    start,
+    points: [
+      [0, from],
+      [duration, to],
+    ],
+  }
 }
-
-export type Level = number | Track<number>
 
 export function fade(start: number, from: number, to: number, duration: number): Level {
-  return duration > 0 && from !== to
-    ? track<number>(start, [
-        [0, from],
-        [duration, to],
-      ])
-    : to
+  return duration > 0 && from !== to ? rampTrack(start, from, to, duration) : to
 }
 
 export function destination(level: Level): number {
@@ -53,61 +39,50 @@ interface ColorFade {
   readonly duration: number
   readonly initial: Color
   readonly target: Color
+  readonly hue: boolean
 }
 
 export interface Demand {
   readonly key: string
   readonly source: Source
   readonly level?: Level
-  readonly color?: Color | Track<HS> | ColorFade
+  /** A manual fade can start from a different level on non-animated outputs. */
+  readonly steadyLevel?: Level
+  readonly switchAt?: number
+  readonly color?: Color | ColorFade
   readonly until?: number
 }
 
-export interface Frame {
-  readonly level: number
-  readonly color: Color
-  readonly owner: string | null
-  readonly colorOwner: string | null
-  readonly wake: number | null
-  readonly animated: boolean
-}
+export type Frame = ReturnType<typeof resolve>
 
-function interpolate(a: number | HS, b: number | HS, ratio: number): number | HS {
-  if (typeof a === "number" && typeof b === "number") return a + (b - a) * ratio
-  if (typeof a === "number" || typeof b === "number") throw new TypeError("Mixed track")
-  const arc = mod(b[0] - a[0] + 180, 360) - 180
-  return [mod(a[0] + arc * ratio, 360), a[1] + (b[1] - a[1]) * ratio]
-}
-
-export function sample<T extends number | HS>(track: Track<T>, now: number): [T, number] {
-  const { start, points, loop } = track
-  const [duration, last] = points.at(-1)!
-  let phase = now - start
-  if (loop) {
-    phase = mod(phase, duration)
-    // Fractional offsets can round back to this same monotonic clock tick.
-    if (now + (duration - phase) <= now) phase = 0
-  }
+export function sample(level: Level, now: number): [number, number] {
+  if (typeof level === "number") return [level, Infinity]
+  const { start, points } = level
+  const phase = now - start
   for (let i = 1; i < points.length; i++) {
     const [end, b] = points[i]!
     const boundary = now + (end - phase)
     if (boundary > now) {
       const [t, a] = points[i - 1]!
-      return [interpolate(a, b, Math.max(0, phase - t) / (end - t)) as T, boundary]
+      const ratio = Math.max(0, phase - t) / (end - t)
+      return [a + (b - a) * ratio, boundary]
     }
   }
-  return [last, Infinity]
+  return [destination(level), Infinity]
 }
 
 function tint(color: NonNullable<Demand["color"]>, now: number): [Color, number] {
   if (typeof color === "number" || !("start" in color)) return [color, Infinity]
-  if ("points" in color) return sample(color, now)
   const { start, duration, initial, target } = color
   const end = start + duration
   if (now >= end) return [target, Infinity]
   const t = Math.max(0, (now - start) / duration)
   if (typeof initial === "number" && typeof target === "number") {
     return [round(1 / ((1 - t) / initial + t / target)), end]
+  }
+  if (color.hue && Array.isArray(initial) && Array.isArray(target)) {
+    const arc = mod(target[0] - initial[0] + 180, 360) - 180
+    return [[mod(initial[0] + arc * t, 360), initial[1] + (target[1] - initial[1]) * t], end]
   }
   const a = asXY(initial),
     b = asXY(target)
@@ -127,12 +102,10 @@ export function winners(demands: readonly Demand[], now: number) {
   return { level, color }
 }
 
-type Winners = ReturnType<typeof winners>
+export type Winners = ReturnType<typeof winners>
 
-export function resolve({ level: owner, color: tintOwner }: Winners, now: number): Frame {
-  const brightness = owner?.level ?? 0
-  const [level, levelEnd] =
-    typeof brightness === "number" ? [brightness, Infinity] : sample(brightness, now)
+export function resolve({ level: owner, color: tintOwner }: Winners, now: number) {
+  const [level, levelEnd] = sample(owner?.level ?? 0, now)
   const [color, colorEnd] = tint(tintOwner?.color ?? DEFAULT_WHITE, now)
   // An inherited hue track cannot wake a lamp held at zero.
   const boundary = level === 0 && levelEnd === Infinity ? Infinity : Math.min(levelEnd, colorEnd)
@@ -143,7 +116,7 @@ export function resolve({ level: owner, color: tintOwner }: Winners, now: number
     colorOwner: tintOwner?.key ?? null,
     wake: deadline(Math.min(boundary, owner?.until ?? Infinity, tintOwner?.until ?? Infinity)),
     animated: Number.isFinite(boundary),
-  }
+  } as const
 }
 
 export function segment(

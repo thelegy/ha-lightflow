@@ -2,38 +2,29 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { estimate, preferences, step } from "../index.ts"
 import { boundaries, brightness, ramp } from "../layout.ts"
-import { resolve, segment, track, winners } from "../timing.ts"
+import { resolve, segment, winners } from "../timing.ts"
 
 const scene = {
   key: "dusk",
   source: "scene",
-  level: track(
-    0,
-    [
+  level: {
+    start: 0,
+    points: [
       [0, 0.2],
       [30, 0.8],
       [60, 0.2],
     ],
-    true,
-  ),
+  },
 }
 const motion = { key: "hall", source: "motion", level: 0.9 }
-const hue = track(
-  0,
-  [
-    [0, [350, 50]],
-    [10, [10, 100]],
-    [20, [350, 50]],
-  ],
-  true,
-)
+const hue = { start: 0, duration: 10, initial: [350, 50], target: [10, 100], hue: true }
 
 function plan(at, demands, knots = [], limit = 60) {
   const owners = winners(demands, at)
   return segment(at, owners, resolve(owners, at), knots, limit)
 }
 
-test("a held alert hides motion expiry, then returns to the current loop phase", () => {
+test("a held alert hides motion expiry, then returns to the current scene level", () => {
   const bell = { key: "bell", source: "notification", level: 1, color: 4500, until: 27 }
   const demands = [scene, { ...motion, until: 25 }, bell]
   assert.deepEqual(plan(24, demands, [], 1), { end: 27, color: 4500, level: 1 })
@@ -41,7 +32,7 @@ test("a held alert hides motion expiry, then returns to the current loop phase",
   assert.deepEqual(frame, resolve(winners([scene], 27), 27))
   assert.ok(Math.abs(frame.level - 0.74) < 1e-10)
   assert.equal(frame.wake, 30)
-  assert.equal(plan(147, demands, [], 2).end, 149)
+  assert.equal(plan(27, demands, [], 2).end, 29)
 })
 
 test("independent owners inherit wrapping hue until explicit white or off", () => {
@@ -52,16 +43,19 @@ test("independent owners inherit wrapping hue until explicit white or off", () =
   assert.deepEqual([frame.level, frame.color, frame.wake], [0.4, 3200, null])
   assert.equal(resolve(winners([white], 7), 7).level, 0)
   const off = { ...motion, key: "quiet", level: 0 }
-  const dark = resolve(winners([{ ...scene, color: hue }, motion, off], 20), 20)
+  const dark = resolve(winners([{ ...scene, color: hue }, motion, off], 5), 5)
   assert.deepEqual([dark.level, dark.owner, dark.animated, dark.wake], [0, "quiet", false, null])
 })
 
 test("a finite pulse targets its last point at the instant of expiry", () => {
-  const level = track(1000, [
-    [0, 0.5],
-    [0.4, 1],
-    [0.8, 0.5],
-  ])
+  const level = {
+    start: 1000,
+    points: [
+      [0, 0.5],
+      [0.4, 1],
+      [0.8, 0.5],
+    ],
+  }
   const demands = [scene, { key: "bell", source: "notification", level, until: 1000.8 }]
   const end = plan(plan(1000, demands).end, demands)
   assert.deepEqual([end.end, end.level], [1000.8, 0.5])
@@ -120,7 +114,13 @@ test("held target survives motion, replacement and restored manual off until rel
   assert.deepEqual([held.level, held.color], [0.3, [30, 80]])
   state = step(state, lamp, 8, { type: "manual", level: 0 }).state
   const saved = JSON.parse(JSON.stringify(preferences(state.intent)))
-  state = step(null, lamp, 0, { type: "restore", preferences: saved, cues: [] }).state
+  state = step(null, lamp, 0, { type: "restore", preferences: saved, defer: true }).state
+  state = step(state, lamp, 0, {
+    ...breathe,
+    key: saved.scene.key,
+    effect: saved.scene.preset,
+    resume: true,
+  }).state
   assert.equal(estimate(state.intent, 0, "steady").level, 0)
   state = step(state, lamp, 1, { type: "manual" }).state
   assert.deepEqual(estimate(state.intent, 1, "steady"), held)

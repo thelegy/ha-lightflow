@@ -51,7 +51,7 @@ Only dimmers advertising native transitions play scenes and notifications. For o
 
 ## Timing
 
-A looping track samples `(now - start) % duration`. Between keyframes, brightness is linear and hue travels the shorter arc around the color wheel. Finite tracks hold their final value until the request expires or is replaced.
+Animation programs supply the loop phase through timed cues. The engine interpolates brightness linearly between keyframes and holds the last value until the next cue, replacement or expiry. Spectrum follows the shorter arc around the hue wheel.
 
 [controller.ts](engine/controller.ts) returns an absolute monotonic deadline or null for idle. The HA host reconciles a single alarm per lamp. It wakes for relevant keyframes, request deadlines, member ramp boundaries, switch thresholds and duration caps. The planner samples the outgoing owners at each fade endpoint. A held request retains its base color and level up to its expiry. The next callback resolves the new winners.
 
@@ -69,7 +69,7 @@ Commands run concurrently across bulbs. A per-lamp lock orders snapshot changes 
 
 Switches and on/off lights turn on at or above their threshold. A zero threshold means any positive brightness. During a manual fade, a switch changes state when the steady brightness crosses its threshold. If a pulse or scene is in progress, that fade starts from the level the switch was following before the animation.
 
-[host.ts](engine/host.ts) returns the dashboard color and durable preferences before [color.ts](engine/color.ts) adjustments. The host stores these preferences in HA’s existing restore-state format, adding the original wall-clock epoch for resumable presets. On restore, a pending preset defers hardware output until its initial cues arrive. Only the baseline, last level, dashboard target, held steady target, untimed blackouts and bundled scene survive a restart. With either adjustment enabled, a missing color defaults to 5000 K. Solar elevation maps linearly from −6° to +30° into daylight `D` between 0 and 1, using 0.5 when unavailable. The reference white is `W = 2700 + 2300 × D` kelvin. Disabling daylight sets `D = 1` and removes the sun subscription. Daylight changes never turn on an idle lamp.
+[host.ts](engine/host.ts) returns the dashboard color and durable preferences before [color.ts](engine/color.ts) adjustments. The engine uses HA’s existing restore-state format directly. The host adds the original wall-clock epoch for resumable presets. On restore, a pending preset defers hardware output until its initial cues arrive. Only the baseline, last level, dashboard target, held steady target, untimed blackouts and bundled scene survive a restart. With either adjustment enabled, a missing color defaults to 5000 K. Solar elevation maps linearly from −6° to +30° into daylight `D` between 0 and 1, using 0.5 when unavailable. The reference white is `W = 2700 + 2300 × D` kelvin. Disabling daylight sets `D = 1` and removes the sun subscription. Daylight changes never turn on an idle lamp.
 
 For base temperature `K`, the daylight adjustment uses `1 / (1/K + 1/W − 1/5000)`. Dimming then moves this result toward 2000 K by the fraction `1 − B`, where `B` is the composite brightness at the planned fade endpoint. Warming stops at 2000 K and leaves already warmer requests alone. For the default 5000 K base this preserves the original curve `2000 + B × (700 + 2300 × D)`.
 

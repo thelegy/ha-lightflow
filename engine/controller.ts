@@ -18,20 +18,18 @@ import {
   rememberColor,
   restore,
   steady,
-  type Cue,
+  type Change,
   type Edit,
   type Intent,
   type Preferences,
-  type Refresh,
 } from "./requests.ts"
-import { destination, resolve, segment, winners, type Frame } from "./timing.ts"
+import { destination, resolve, segment, winners, type Frame, type Winners } from "./timing.ts"
 
 export type Event =
   | Edit
   | { type: "refresh" | "tick" | "sun" | "curves" }
   | { type: "observe"; id: string; reason: "report" | "direct" | "availability" }
-  | { type: "failed"; ids: readonly string[] }
-  | { type: "restore"; preferences: Preferences; cues: readonly Cue[]; defer?: boolean }
+  | { type: "restore"; preferences: Preferences; defer?: boolean }
 
 type Sent = Omit<Command, "duration"> & { readonly end: number }
 type SteadyTarget = { level: number; base: Color | null; adjusted: Color | null }
@@ -51,6 +49,12 @@ export interface State {
   sunAvailable: boolean
   sent: readonly Sent[]
   wake: number | null
+}
+
+export interface StepOptions {
+  forecast?: Set<number>
+  at?: number
+  failed?: readonly string[]
 }
 
 export interface Plan {
@@ -103,25 +107,44 @@ function publish(intent: Intent, frame: Frame) {
   return level ? Math.max(1, round(255 * level)) : 0
 }
 
-type Send = (
-  member: Member,
-  value: number,
-  color: Color | null,
-  duration?: number,
-  retime?: boolean,
-) => void
+// All targets for a step share the same command history, color shift and clock.
+function outputs(state: State, now: number, shift: Adjustments, sent: Map<string, Sent>) {
+  const commands: Command[] = []
+  function send(
+    member: Member,
+    brightness: number,
+    target: Color | null,
+    duration = 0,
+    retime = false,
+  ) {
+    const { id } = member
+    const end = now + duration
+    const color = brightness ? memberColor(member, target) : null
+    const old = sent.get(id)
+    if (
+      old &&
+      old.brightness === brightness &&
+      sameColor(old.color, color) &&
+      (!retime || old.end <= now || Math.abs(old.end - end) < 0.001)
+    )
+      return
+    commands.push({ id, brightness, color, duration })
+    sent.set(id, { id, brightness, color, end })
+  }
+
+  return { state, now, shift, sent, commands, send }
+}
+
+type Outputs = ReturnType<typeof outputs>
 
 function nativeTargets(
-  now: number,
-  limit: number,
-  owners: ReturnType<typeof winners>,
-  frame: Frame,
+  { state, now, shift, sent, send }: Outputs,
+  owners: Winners,
   members: Member[],
-  join: number | undefined,
-  shift: Adjustments,
-  send: Send,
-  continuing?: ReadonlyMap<string, Sent>,
+  limit: number,
+  join?: number,
 ) {
+  const { frame } = state
   const ramps = members.map((m) => ramp(m.mapping))
   const knots = ramps.flatMap(boundaries)
   const immediate = frame.animated && join === 0
@@ -159,10 +182,10 @@ function nativeTargets(
   // and its alarms. At a simultaneous time cap, plan the next brightness
   // segment independently of the color transition.
   const levelOnly = { level: owners.level, color: undefined }
-  const ramping = continuing ? resolve(levelOnly, now) : undefined
+  const ramping = state.independentDimming ? resolve(levelOnly, now) : undefined
   members.forEach((m, i) => {
     if (ramping?.animated && !m.chromatic && !m.kelvin) {
-      const end = continuing?.get(m.id)?.end ?? now
+      const end = sent.get(m.id)?.end ?? now
       if (end > now) {
         wake = Math.min(wake, end)
       } else {
@@ -173,25 +196,19 @@ function nativeTargets(
       }
     } else send(m, values[i]!, color, duration, frame.animated || join !== undefined)
   })
-  return { nativeWake: deadline(wake), followingSun }
+  state.nativeWake = deadline(wake)
+  state.followingSun = followingSun
 }
 
 function steadyTargets(
-  now: number,
-  state: State,
-  owners: ReturnType<typeof winners>,
+  { state, now, shift, sent, send }: Outputs,
+  owners: Winners,
   members: Member[],
-  shift: Adjustments,
-  sent: Map<string, Sent>,
-  send: Send,
 ): number {
   const frame = resolve(owners, now)
   let wake = frame.wake ?? Infinity
-  const { switchAt } = state.intent
-  if (switchAt != null) {
-    if (now >= switchAt) delete state.intent.switchAt
-    else if (frame.owner === "manual") return Math.min(wake, switchAt)
-  }
+  const switchAt = owners.level?.switchAt
+  if (switchAt !== undefined && now < switchAt) return Math.min(wake, switchAt)
   if (state.adopted && frame.owner === "base" && (!frame.colorOwner || frame.colorOwner === "base"))
     return wake
   state.adopted = false
@@ -218,38 +235,8 @@ function steadyTargets(
   return wake
 }
 
-function plan(
-  previous: State,
-  state: State,
-  now: number,
-  lamp: Lamp,
-  shift: Adjustments,
-  refresh: Refresh,
-  sent: Map<string, Sent>,
-): Plan {
-  const commands: Command[] = []
-  function send(
-    member: Member,
-    brightness: number,
-    target: Color | null,
-    duration = 0,
-    retime = false,
-  ) {
-    const { id } = member
-    const end = now + duration
-    const color = brightness ? memberColor(member, target) : null
-    const old = sent.get(id)
-    if (
-      old &&
-      old.brightness === brightness &&
-      sameColor(old.color, color) &&
-      (!retime || old.end <= now || Math.abs(old.end - end) < 0.001)
-    )
-      return
-    commands.push({ id, brightness, color, duration })
-    sent.set(id, { id, brightness, color, end })
-  }
-
+function plan(previous: State, output: Outputs, lamp: Lamp, change: Change): Plan {
+  const { state, now, sent } = output
   const { intent } = state
   const demands = active(intent, now)
   const fixedOwners = winners(steady(intent, demands), now)
@@ -267,66 +254,55 @@ function plan(
   let wake = Infinity
   if (fading.length) {
     const last = previous.frame
-    const changed = last.owner !== frame.owner || last.colorOwner !== frame.colorOwner
-    let join = changed || refresh.replay ? (lamp.joinTime ?? 0.5) : undefined
-    let { transition } = refresh
-    if (blackout) join = 0
-    else if (refresh.animationStep) {
-      const key = intent.scene?.key
-      // Only a visible cue can supply its own transition.
-      if (key === frame.owner || key === frame.colorOwner) join = transition
-      else transition = undefined
-    } else if (transition !== undefined) join = transition
-    else if (refresh.explicit && join === undefined && !frame.animated) join = 0
+    const rejoin =
+      change.type === "join" || last.owner !== frame.owner || last.colorOwner !== frame.colorOwner
+    const cues = "cues" in change ? change.cues : undefined
+    const key = intent.scene?.key
+    // Only the visible scene can supply a transition.
+    const visible = cues && (key === frame.owner || key === frame.colorOwner)
+    let join = change.type === "edit" ? change.transition : undefined
+    if (visible && cues.some((cue) => !cue.duration)) join = 0
 
     // A switch crossing or a renewal behind a solar fade must leave the
     // running native segment alone, including its original endpoint.
     const nativeWake = previous.nativeWake ?? Infinity
     const renewal =
-      refresh.explicit &&
+      (change.type === "edit" || cues !== undefined) &&
       previous.followingSun &&
       fading.every((m) => sent.has(m.id)) &&
-      !changed &&
-      !refresh.replay &&
-      transition === undefined &&
+      !rejoin &&
+      join === undefined &&
       !frame.animated &&
       !last.animated &&
       last.level === frame.level &&
       sameColor(last.color, frame.color) &&
       nativeWake <= (frame.wake ?? Infinity)
-    if (now < nativeWake && (refresh.timed || renewal)) {
+    if (now < nativeWake && (change.type === "tick" || renewal)) {
       state.followingSun = previous.followingSun
     } else {
       // Color-only cues can schedule several alarms before the next level
       // update. Other edits resume normal planning for the whole group.
+      const colorOnly = change.type === "cues" && change.cues.every((c) => c.level === undefined)
       state.independentDimming = Boolean(
-        (refresh.colorOnly || (refresh.timed && previous.independentDimming)) &&
+        (colorOnly || (change.type === "tick" && previous.independentDimming)) &&
         last.owner === frame.owner &&
         owners.color?.source === "scene" &&
         typeof owners.level?.level === "object" &&
         fading.some((m) => !m.chromatic && !m.kelvin),
       )
-      const next = nativeTargets(
-        now,
-        lamp.fadeLimit ?? 60,
-        owners,
-        frame,
-        fading,
-        join,
-        shift,
-        send,
-        state.independentDimming ? sent : undefined,
-      )
-      state.nativeWake = next.nativeWake
-      state.followingSun = next.followingSun
+      if (blackout) join = 0
+      else if (!visible && join === undefined) {
+        if (rejoin) join = lamp.joinTime ?? 0.5
+        else if (change.type === "edit" && !frame.animated) join = 0
+      }
+      nativeTargets(output, owners, fading, lamp.fadeLimit ?? 60, join)
     }
     wake = state.nativeWake ?? Infinity
   }
-  if (fixed.length)
-    wake = Math.min(wake, steadyTargets(now, state, fixedOwners, fixed, shift, sent, send))
+  if (fixed.length) wake = Math.min(wake, steadyTargets(output, fixedOwners, fixed))
   state.wake = deadline(wake)
   state.sent = [...sent.values()]
-  return { state, commands }
+  return { state, commands: output.commands }
 }
 
 /** Reconcile one lamp against a complete host snapshot. No reads of ambient time. */
@@ -335,7 +311,7 @@ export function step(
   lamp: Lamp,
   now: number,
   event: Event = { type: "refresh" },
-  { forecast, at = now }: { forecast?: Set<number>; at?: number } = {},
+  { forecast, at = now, failed }: StepOptions = {},
 ): Plan {
   if (!Number.isFinite(now) || !Number.isFinite(at) || at > now)
     throw new RangeError("Expected finite, ordered monotonic seconds")
@@ -347,20 +323,19 @@ export function step(
   }
   const shift = adjustments(lamp, now, forecast)
   const saved = event.type === "restore" ? event.preferences : undefined
+  if (failed?.length && previous) {
+    previous = { ...previous, sent: previous.sent.filter(({ id }) => !failed.includes(id)) }
+  }
   const before = !previous || saved ? initial(lamp, now, shift, saved) : previous
   const unchanged = { state: before, commands: [] }
   if (event.type === "restore" && event.defer) return unchanged
-  if (event.type === "failed") {
-    const sent = before.sent.filter((item) => !event.ids.includes(item.id))
-    return { state: { ...before, sent }, commands: [] }
-  }
   // A queued edit keeps its original start and TTL. Resolve output at dispatch time.
   const requests = before.intent.requests.filter((d) => at < (d.until ?? Infinity))
   // Copy the registry before editing it. Tracks and previous snapshots are shared read-only.
   const intent = { ...before.intent, requests }
   const state = { ...before, intent, sunAvailable: shift.sunAvailable }
   const sent = new Map(before.sent.map((item) => [item.id, item]))
-  let refresh: Refresh = {}
+  let change: Change = { type: "refresh" }
 
   switch (event.type) {
     case "observe": {
@@ -385,7 +360,7 @@ export function step(
         state.yielded = [...state.yielded, member.id]
       }
       sent.delete(member.id)
-      refresh.replay = available(member)
+      if (available(member)) change = { type: "join" }
       break
     }
     case "sun":
@@ -400,21 +375,13 @@ export function step(
       delete state.steadyTarget
       break
     case "tick":
-      refresh.timed = true
+      change = { type: "tick" }
       break
     case "refresh":
       break
     case "restore":
       // A restored lamp has no previous published frame. Join even a steady target.
-      refresh.replay = true
-      if (event.preferences.scene) {
-        refresh = apply(
-          intent,
-          now,
-          { type: "scene", ...event.preferences.scene, keepManual: true, cues: event.cues },
-          0,
-        )
-      }
+      change = { type: "join" }
       break
     default:
       // At restart no live or registry capabilities may be available yet.
@@ -424,9 +391,9 @@ export function step(
       )
         return unchanged
       if (event.type === "cues" && event.key !== intent.scene?.key) return unchanged
-      refresh = apply(intent, at, event, lamp.defaultTransition ?? 1)
-      if (event.type === "manual" && refresh.transition !== undefined)
-        refresh.transition = Math.max(0, refresh.transition - (now - at))
+      change = apply(intent, at, event, lamp.defaultTransition ?? 1)
+      if (change.type === "edit" && change.transition !== undefined)
+        change.transition = Math.max(0, change.transition - (now - at))
       if (event.type === "manual" || (event.type === "scene" && event.key === undefined))
         state.yielded = []
       state.managed ||=
@@ -434,5 +401,5 @@ export function step(
   }
   if (at < now) intent.requests = intent.requests.filter((d) => now < (d.until ?? Infinity))
   if (!state.managed && previous) observeBase(intent, lamp.members, shift.adaptive)
-  return plan(before, state, now, lamp, shift, refresh, sent)
+  return plan(before, outputs(state, now, shift, sent), lamp, change)
 }

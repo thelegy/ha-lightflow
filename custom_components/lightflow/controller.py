@@ -47,20 +47,6 @@ def _forecast(observer, reported, angle, utc, now, times):
         return [[now, angle]]
 
 
-def restore_event(data, defer):
-    """Read the existing restore-state schema. Playback owns the scene epoch."""
-    saved = {
-        "lastLevel": data.get("last_level", 1),
-        "blackouts": data.get("blackouts", []),
-    }
-    for old, new in (("base", "base"), ("manual", "manual"), ("steady", "held")):
-        if target := data.get(old):
-            saved[new] = {
-                k: target[k] for k in ("level", "color") if target.get(k) is not None
-            }
-    return {"type": "restore", "preferences": saved, "cues": [], "defer": defer}
-
-
 class Controller:
     """One immutable engine snapshot and one ordered writer per virtual light."""
 

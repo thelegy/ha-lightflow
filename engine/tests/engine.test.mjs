@@ -120,8 +120,8 @@ test("deduplicate clamped targets until a new deadline or a conflicting report a
 
 test("a restored scene waits for offline capabilities and rejoins in phase", () => {
   const offline = { members: [{ id: "desk", kind: "binary", available: false, on: false }] }
-  const preferences = { lastLevel: 1, base: { level: 0 }, blackouts: [] }
-  const waiting = step(null, offline, 0, { type: "restore", preferences, defer: true, cues: [] })
+  const preferences = { last_level: 1, base: { level: 0 }, blackouts: [] }
+  const waiting = step(null, offline, 0, { type: "restore", preferences, defer: true })
   const restored = step(waiting.state, offline, 0, { ...scene, resume: true })
   assert.equal(restored.state.wake, null)
   assert.deepEqual(restored.commands, [])

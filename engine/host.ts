@@ -1,11 +1,10 @@
 /** JSON boundary of the packaged engine. Only the host sees HA IDs and wall time. */
-import { asHS, type Color } from "./color.ts"
+import { asHS } from "./color.ts"
 import { step, type Event, type State } from "./controller.ts"
-import { compositeLevel, mapComposite, type Mapping } from "./layout.ts"
-import { clamp, round } from "./math.ts"
+import { compositeLevel, mapComposite, type GroupEdit, type Mapping } from "./layout.ts"
+import { clamp } from "./math.ts"
 import type { Lamp } from "./output.ts"
 import { estimate, preferences, type Intent } from "./requests.ts"
-import type { Track } from "./timing.ts"
 
 type Job =
   | {
@@ -19,15 +18,7 @@ type Job =
       kelvin?: [number, number]
       chromatic: boolean
     }
-  | {
-      type: "map"
-      members: { mapping: Mapping }[]
-      now: number
-      from: number
-      to: number
-      duration: number
-      previous: Track<number> | null
-    }
+  | ({ type: "map" } & GroupEdit)
   | {
       type: "seed"
       members: { intent: Intent; mapping: Mapping }[]
@@ -45,36 +36,8 @@ function dashboard(state: State, { lamp, kelvin, chromatic }: Extract<Job, { typ
   return { mode: "brightness" }
 }
 
-function stored(intent: Intent) {
-  function target(value?: { level?: number; color?: Color }) {
-    return value && { level: value.level ?? null, color: value.color ?? null }
-  }
-  const { lastLevel, base, manual, held, blackouts, scene } = preferences(intent)
-  return {
-    last_level: lastLevel,
-    base: target(base),
-    manual: target(manual),
-    steady: target(held),
-    blackouts,
-    scene: scene && { key: scene.key, preset: scene.effect },
-  }
-}
-
 function run(job: Job) {
-  if (job.type === "map") {
-    const { ramp, targets } = mapComposite(
-      job.members,
-      job.now,
-      job.from,
-      job.to,
-      job.duration,
-      job.previous,
-    )
-    return {
-      ramp,
-      targets: targets.map(({ level, switchAt }) => ({ brightness: round(level * 255), switchAt })),
-    }
-  }
+  if (job.type === "map") return mapComposite(job)
   if (job.type === "seed") {
     const mode = job.takeover ? "takeover" : "scene"
     return {
@@ -87,20 +50,17 @@ function run(job: Job) {
     }
   }
 
-  const { lamp, now, event, failed } = job
-  let before = job.state
-  if (failed?.length)
-    before = step(before, lamp, job.at ?? now, { type: "failed", ids: failed }).state
+  const { lamp, now, event, state: before, at, failed } = job
   // Endpoint times depend on the winning tracks, never on the sun's angle.
   // Ask for exactly those samples before committing this pure computation.
   const forecast = typeof lamp.sun === "number" ? new Set<number>() : undefined
-  const { state, commands } = step(before, lamp, now, event, { forecast, at: job.at })
+  const { state, commands } = step(before, lamp, now, event, { forecast, at, failed })
   if (forecast?.size) return { forecast: [...forecast].sort((a, b) => a - b) }
   return {
     state,
     commands,
     display: state.frame === before?.frame ? undefined : dashboard(state, job),
-    stored: state.managed ? stored(state.intent) : undefined,
+    stored: state.managed ? preferences(state.intent) : undefined,
   }
 }
 

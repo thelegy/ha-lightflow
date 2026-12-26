@@ -45,7 +45,7 @@ from .const import (
     SCENES,
     wrapper_id,
 )
-from .controller import Controller, restore_event
+from .controller import Controller
 from .curves import CURVES
 from .entity_ids import physical_ids
 from .names import source_name
@@ -261,7 +261,7 @@ class CompositeLight(LightGroup):
             plan = await self.hass.data[ENGINE].request(
                 {
                     "type": "map",
-                    "members": [{"mapping": self.mappings.get(m, {})} for m in ids],
+                    "mappings": [self.mappings.get(m, {}) for m in ids],
                     "now": start,
                     "from": (self.brightness or 0) / 255 if self.is_on else 0,
                     "to": kwargs[Arg.BRIGHTNESS] / 255,
@@ -349,9 +349,14 @@ class LightflowLight(LightEntity, RestoreEntity):
         )
         controller.engine.controllers.add(controller)
         try:
-            event = (
-                restore_event(data, resume) if data is not None else {"type": "refresh"}
-            )
+            event = {"type": "refresh"}
+            if data is not None:
+                # The scene epoch belongs to playback and never enters the engine.
+                saved = {k: data[k] for k in ("last_level", "blackouts") if k in data}
+                for key in ("base", "manual", "steady"):
+                    if target := data.get(key):
+                        saved[key] = {k: target.get(k) for k in ("level", "color")}
+                event = {"type": "restore", "preferences": saved, "defer": resume}
             await controller.async_update(event)
         except BaseException:
             await controller.async_close()
