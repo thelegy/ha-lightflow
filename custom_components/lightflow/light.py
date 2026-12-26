@@ -250,15 +250,16 @@ class CompositeLight(LightGroup):
         await self._async_brightness(self.ids, kwargs)
 
     async def _async_brightness(self, ids, kwargs):
+        start = self.hass.loop.time()
         async with self._mapping_lock:
-            duration = kwargs.setdefault(Arg.TRANSITION, self.default_transition)
+            duration = kwargs.get(Arg.TRANSITION, self.default_transition)
             numbers = {m: w.command_number for m, w in self.wrappers.items()}
             # Reuse the logical ramp only while every wrapper still follows it.
             plan = await self.hass.data[ENGINE].request(
                 {
                     "type": "map",
                     "members": [{"mapping": self.mappings.get(m, {})} for m in ids],
-                    "now": self.hass.loop.time(),
+                    "now": start,
                     "from": (self.brightness or 0) / 255 if self.is_on else 0,
                     "to": kwargs[Arg.BRIGHTNESS] / 255,
                     "duration": duration,
@@ -267,6 +268,8 @@ class CompositeLight(LightGroup):
             )
             self._ramp = plan["ramp"]
             self._ramp_commands = {m: n + 1 for m, n in numbers.items()}
+            # Keep wrapper fades aligned with the absolute switch deadlines.
+            kwargs[Arg.TRANSITION] = max(0, duration - (self.hass.loop.time() - start))
             calls = []
             for (m, entity_id), target in zip(
                 ids.items(), plan["targets"], strict=True
