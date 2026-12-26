@@ -55,10 +55,11 @@ function elevation(sun: Lamp["sun"], at: number): number | undefined {
   return a
 }
 
-export function adjustments(lamp: Lamp, now: number) {
+export function adjustments(lamp: Lamp, now: number, forecast?: Set<number>) {
   const { sun, circadian = true, dimToWarm = circadian } = lamp
   const adaptive = circadian || dimToWarm
   function colorAt(base: Color, level: number, duration: number): Color {
+    if (circadian) forecast?.add(now + duration)
     const angle = elevation(sun, now + duration)
     const daylight = angle === undefined ? 0.5 : clamp((angle + 6) / 36)
     return adjustColor(

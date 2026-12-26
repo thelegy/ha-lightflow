@@ -144,6 +144,12 @@ function xyToHS(point: XY): HS {
   return hs(channel(r), channel(g), channel(b))
 }
 
+export function asHS(color: Color): HS {
+  if (typeof color !== "number") return "x" in color ? xyToHS(color) : color
+  const [r, g, b] = whiteRGB(color)
+  return hs(r / 255, g / 255, b / 255)
+}
+
 export function adjustColor(color: Color, daylight: number, level: number): Color {
   let white = 2700 + 2300 * daylight
   if (typeof color === "number") {

@@ -31,7 +31,7 @@ export type Event =
   | { type: "refresh" | "tick" | "sun" | "curves" }
   | { type: "observe"; id: string; reason: "report" | "direct" | "availability" }
   | { type: "failed"; ids: readonly string[] }
-  | { type: "restore"; preferences: Preferences; cues: readonly Cue[] }
+  | { type: "restore"; preferences: Preferences; cues: readonly Cue[]; defer?: boolean }
 
 type Sent = Omit<Command, "duration"> & { readonly end: number }
 type SteadyTarget = { level: number; base: Color | null; adjusted: Color | null }
@@ -306,6 +306,7 @@ export function step(
   lamp: Lamp,
   now: number,
   event: Event = { type: "refresh" },
+  forecast?: Set<number>,
 ): Plan {
   if (!Number.isFinite(now)) throw new RangeError("Expected finite monotonic seconds")
   if (lamp.fadeLimit !== undefined && (!Number.isFinite(lamp.fadeLimit) || lamp.fadeLimit <= 0)) {
@@ -314,10 +315,11 @@ export function step(
   if (lamp.joinTime !== undefined && (!Number.isFinite(lamp.joinTime) || lamp.joinTime < 0)) {
     throw new RangeError("Invalid return time")
   }
-  const shift = adjustments(lamp, now)
+  const shift = adjustments(lamp, now, forecast)
   const saved = event.type === "restore" ? event.preferences : undefined
   const before = !previous || saved ? initial(lamp, now, shift, saved) : previous
   const unchanged = { state: before, commands: [] }
+  if (event.type === "restore" && event.defer) return unchanged
   const requests = before.intent.requests.filter((d) => now < (d.until ?? Infinity))
   // Copy the registry before editing it. Tracks and previous snapshots are shared read-only.
   const intent = { ...before.intent, requests }

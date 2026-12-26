@@ -2,13 +2,11 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { test } from "node:test"
 import { createRequire } from "node:module"
-import { fileURLToPath } from "node:url"
 import { adjustColor, asXY, evaluate } from "../color.ts"
 import { step } from "../index.ts"
 import { sample, track } from "../timing.ts"
 
 const frontend = createRequire(new URL("../../frontend/package.json", import.meta.url))
-const { buildSync } = frontend("esbuild")
 const { QuickJS } = await import(frontend.resolve("quickjs-wasi"))
 
 // Frozen from the Python implementation at 8537014, including actual preset cues.
@@ -58,23 +56,20 @@ test("Python color conversions and cubic curves", () => {
 })
 
 test("bundled engine in a fresh QuickJS VM matches the same Python traces", async () => {
-  const bundle = buildSync({
-    entryPoints: [fileURLToPath(new URL("../index.ts", import.meta.url))],
-    platform: "neutral",
-    format: "iife",
-    globalName: "engine",
-    target: "es2022",
-    bundle: true,
-    write: false,
-  }).outputFiles[0].text
+  const bundle = readFileSync(
+    new URL("../../custom_components/lightflow/engine.js", import.meta.url),
+    "utf8",
+  )
   const wasm = readFileSync(
     new URL("../../custom_components/lightflow/animations/quickjs.wasm", import.meta.url),
   )
   using vm = await QuickJS.create({ wasm })
   vm.evalCode("delete globalThis.Date; delete globalThis.performance; " + bundle).dispose()
-  const run = (...args) => {
-    using result = vm.evalCode(`JSON.stringify(engine.step(...${JSON.stringify(args)}))`)
-    return JSON.parse(result.toString())
+  using process = vm.evalCode("lightflow.processBatch")
+  const run = (state, lamp, now, event) => {
+    using input = vm.newString(JSON.stringify([{ type: "step", state, lamp, now, event }]))
+    using result = vm.callFunction(process, vm.undefined, input)
+    return JSON.parse(result.toString())[0]
   }
   for (const trace of Object.values(reference.traces)) replay(run, trace)
 })

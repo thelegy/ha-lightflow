@@ -25,3 +25,14 @@ const licenses = [...dependencies]
       readFileSync("node_modules/" + name + "/LICENSE", "utf8").trim(),
   )
 writeFileSync(dir + "vendor.LICENSE.md", licenses.join("\n\n") + "\n")
+
+await build({
+  entryPoints: ["../engine/host.ts"],
+  bundle: true,
+  minify: true,
+  platform: "neutral",
+  format: "iife",
+  globalName: "lightflow",
+  target: "es2022",
+  outfile: "../custom_components/lightflow/engine.js",
+})
