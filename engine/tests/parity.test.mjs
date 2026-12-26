@@ -1,5 +1,4 @@
 import assert from "node:assert/strict"
-import { execFileSync } from "node:child_process"
 import { readFileSync } from "node:fs"
 import { test } from "node:test"
 import { createRequire } from "node:module"
@@ -12,13 +11,8 @@ const frontend = createRequire(new URL("../../frontend/package.json", import.met
 const { buildSync } = frontend("esbuild")
 const { QuickJS } = await import(frontend.resolve("quickjs-wasi"))
 
-const reference = JSON.parse(
-  execFileSync(
-    "uv",
-    ["run", "--quiet", "--managed-python", "python", "-m", "engine.tests.reference"],
-    { cwd: new URL("../../", import.meta.url), encoding: "utf8" },
-  ),
-)
+// Frozen from the Python implementation at 8537014, including actual preset cues.
+const reference = JSON.parse(readFileSync(new URL("./reference.json", import.meta.url), "utf8"))
 
 function compare(actual, expected, path) {
   if (typeof expected === "number") {
