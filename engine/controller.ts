@@ -1,3 +1,4 @@
+import { COMMAND_GAP, planCurve } from "./animation/render.ts"
 import { sameColor, type Color } from "./color.ts"
 import { adopt, binary, boundaries, brightness, ramp } from "./layout.ts"
 import { deadline, round } from "./math.ts"
@@ -31,7 +32,11 @@ export type Event =
   | { type: "observe"; id: string; reason: "report" | "direct" | "availability" }
   | { type: "restore"; preferences: Preferences; defer?: boolean }
 
-type Sent = Omit<Command, "duration"> & { readonly end: number }
+type Sent = Omit<Command, "duration"> & {
+  readonly at: number
+  readonly end: number
+  readonly deferred?: { joinEnd?: number }
+}
 type SteadyTarget = { level: number; base: Color | null; adjusted: Color | null }
 
 export interface State {
@@ -39,7 +44,6 @@ export interface State {
   adopted: boolean
   yielded: readonly string[]
   nativeWake: number | null
-  independentDimming?: boolean
   followingSun: boolean
   steadyTarget?: SteadyTarget
   intent: Intent
@@ -129,7 +133,7 @@ function outputs(state: State, now: number, shift: Adjustments, sent: Map<string
     )
       return
     commands.push({ id, brightness, color, duration })
-    sent.set(id, { id, brightness, color, end })
+    sent.set(id, { id, brightness, color, at: now, end })
   }
 
   return { state, now, shift, sent, commands, send }
@@ -137,8 +141,57 @@ function outputs(state: State, now: number, shift: Adjustments, sent: Map<string
 
 type Outputs = ReturnType<typeof outputs>
 
-function nativeTargets(
+function curveTargets(
   { state, now, shift, sent, send }: Outputs,
+  owner: NonNullable<Winners["level"]>,
+  members: Member[],
+  limit: number,
+  continuing: boolean,
+  join?: number,
+) {
+  const curve = owner.curve!
+  let wake = Infinity
+  for (const member of members) {
+    const old = sent.get(member.id)
+    if (old && now < old.at + COMMAND_GAP) {
+      if (!continuing) {
+        const joinEnd = join === undefined ? undefined : now + join
+        sent.set(member.id, { ...old, deferred: { joinEnd } })
+      }
+      wake = Math.min(wake, old.at + COMMAND_GAP)
+      continue
+    }
+    if (continuing && old && !old.deferred && old.end > now) {
+      wake = Math.min(wake, old.end)
+      continue
+    }
+    // A postponed return still has to land at its original virtual time.
+    const pending = continuing ? old?.deferred?.joinEnd : undefined
+    const remaining = pending === undefined ? join : Math.max(0, pending - now)
+    if (old?.deferred) sent.set(member.id, { ...old, deferred: undefined })
+    const plan = planCurve(curve, now, Math.min(remaining || limit, limit), shift, member)
+    const { from, to, seconds } = plan
+    // A discontinuity belongs to the new interval. Leave the logical clock
+    // running during the device gap and replan the remainder on the next tick.
+    const entering =
+      owner.source === "scene" && (!old || (!curve.continuous && old.at < curve.start))
+    const jump = old
+      ? old.brightness !== from.brightness || !sameColor(old.color, from.color)
+      : member.on || from.brightness !== 0
+    if (remaining === 0 || (remaining === undefined && entering && jump)) {
+      send(member, from.brightness, from.color, 0, true)
+      wake = Math.min(wake, seconds > 0 ? now + COMMAND_GAP : Infinity)
+    } else {
+      send(member, to.brightness, to.color, seconds || Math.min(remaining ?? 0, limit), true)
+      wake = Math.min(wake, plan.wake)
+    }
+  }
+  state.nativeWake = deadline(wake)
+  state.followingSun = shift.circadian
+}
+
+function nativeTargets(
+  { state, now, shift, send }: Outputs,
   owners: Winners,
   members: Member[],
   limit: number,
@@ -178,24 +231,9 @@ function nativeTargets(
     }
     if (followingSun) wake = Math.min(wake, now + Math.max(duration, 0.05))
   }
-  // A plain dimmer can continue its current ramp across a color-only edit
-  // and its alarms. At a simultaneous time cap, plan the next brightness
-  // segment independently of the color transition.
-  const levelOnly = { level: owners.level, color: undefined }
-  const ramping = state.independentDimming ? resolve(levelOnly, now) : undefined
-  members.forEach((m, i) => {
-    if (ramping?.animated && !m.chromatic && !m.kelvin) {
-      const end = sent.get(m.id)?.end ?? now
-      if (end > now) {
-        wake = Math.min(wake, end)
-      } else {
-        const curve = ramps[i]!
-        const part = segment(now, levelOnly, ramping, knots, limit)
-        send(m, brightness(curve, part.level), null, part.end - now, true)
-        wake = Math.min(wake, part.end)
-      }
-    } else send(m, values[i]!, color, duration, frame.animated || join !== undefined)
-  })
+  members.forEach((m, i) =>
+    send(m, values[i]!, color, duration, frame.animated || join !== undefined),
+  )
   state.nativeWake = deadline(wake)
   state.followingSun = followingSun
 }
@@ -280,22 +318,21 @@ function plan(previous: State, output: Outputs, lamp: Lamp, change: Change): Pla
     if (now < nativeWake && (change.type === "tick" || renewal)) {
       state.followingSun = previous.followingSun
     } else {
-      // Color-only cues can schedule several alarms before the next level
-      // update. Other edits resume normal planning for the whole group.
-      const colorOnly = change.type === "cues" && change.cues.every((c) => c.level === undefined)
-      state.independentDimming = Boolean(
-        (colorOnly || (change.type === "tick" && previous.independentDimming)) &&
-        last.owner === frame.owner &&
-        owners.color?.source === "scene" &&
-        typeof owners.level?.level === "object" &&
-        fading.some((m) => !m.chromatic && !m.kelvin),
-      )
       if (blackout) join = 0
       else if (!visible && join === undefined) {
         if (rejoin) join = lamp.joinTime ?? 0.5
         else if (change.type === "edit" && !frame.animated) join = 0
       }
-      nativeTargets(output, owners, fading, lamp.fadeLimit ?? 60, join)
+      if (owners.level?.curve && owners.level === owners.color) {
+        curveTargets(
+          output,
+          owners.level,
+          fading,
+          lamp.fadeLimit ?? 60,
+          change.type === "tick" && !rejoin,
+          join,
+        )
+      } else nativeTargets(output, owners, fading, lamp.fadeLimit ?? 60, join)
     }
     wake = state.nativeWake ?? Infinity
   }

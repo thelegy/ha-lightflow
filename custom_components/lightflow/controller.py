@@ -157,11 +157,7 @@ class Controller:
         async with self._lock:
             if self._closed:
                 return
-            if alarm is not None and (
-                self._timer is not alarm
-                or self.playback
-                and self in self.playback.seeding
-            ):
+            if alarm is not None and self._timer is not alarm:
                 return
             starting = event["type"] == "scene"
             if run and run is not (

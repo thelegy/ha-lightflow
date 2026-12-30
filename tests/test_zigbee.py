@@ -133,12 +133,13 @@ async def test_composite_routing(hass, monkeypatch, mapped, tmp_path):
         directory = tmp_path / "lightflow"
         directory.mkdir()
         (directory / "dance.ts").write_text("""
-        import {animation} from 'lightflow/v1'
-        animation({id:'dance', name:'Dance', async run({light}) {
-            await light.fade({brightness:80}, 1)
-            await light.fade({brightness:20}, 1)
-            await light.members[1].fade({brightness:90}, 1)
-        }})
+        import {animation, fade, from, hold, oklab, sequence} from 'lightflow/v1'
+        const low = oklab(0.5, 0, 0), high = oklab(0.9, 0, 0)
+        animation({id:'dance', name:'Dance', run: from(high, sequence(
+            hold(1),
+            fade(low, 0.2), hold(0.8),
+            fade([low, high], 0.2),
+        ))})
         """)
         with monkeypatch.context() as fixed:
             now = round(hass.loop.time())

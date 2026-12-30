@@ -1,58 +1,53 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { adjustColor, asXY, evaluate } from "../color.ts"
+import { black, hsb, oklab } from "../animation/index.ts"
 import { step } from "../index.ts"
 
 const desk = { id: "desk", kind: "fade", on: false, kelvin: [2700, 6500], chromatic: true }
 const dimmer = { id: "dim", kind: "fade", on: true, brightness: 51 }
 const lamp = { members: [desk], circadian: false, defaultTransition: 0 }
 const tick = { type: "tick" }
-const rise = { at: 0, level: 0.8, duration: 15 }
+const rise = { at: 0, points: [black, oklab(Math.cbrt(0.8), 0, 0)], duration: 15 }
 const scene = { type: "scene", effect: "test", cues: [rise] }
 
-test("color cues leave a dimmer on its original schedule, even at the fade limit", () => {
+test("color subdivisions leave a dimmer on its original schedule across the fade limit", () => {
   const rig = { ...lamp, members: [dimmer, desk], fadeLimit: 10 }
-  const start = step(null, rig, 0, scene)
-  assert.equal(start.commands[0].duration, 10)
-  const tint = (at, color, duration) => ({
-    type: "cues",
-    key: "scene",
-    cues: [{ at, color, duration }],
+  const start = step(null, rig, 0, {
+    ...scene,
+    cues: [{ at: 0, points: [hsb(0), hsb(240)], duration: 15 }],
   })
-  for (const duration of [0, 2]) {
-    const change = step(start.state, rig, 5, tint(5, 4000, duration))
-    const early = step(change.state, rig, change.state.wake, tick)
-    for (const plan of [change, early]) {
-      assert.deepEqual(
-        plan.commands.map((c) => c.id),
-        ["desk"],
-      )
-    }
-    assert.equal(early.state.wake, 10)
-    const continued = step(early.state, rig, 10, tint(10, 2400, duration))
-    assert.deepEqual(continued.commands[0], {
-      id: "dim",
-      brightness: 204,
-      color: null,
-      duration: 5,
-    })
-  }
+  const moving = step(start.state, rig, start.state.wake, tick)
+  const [level, tint] = moving.commands
+  assert.ok(tint.duration < level.duration && level.duration <= 10)
+  const early = step(moving.state, rig, moving.state.wake, tick)
+  assert.deepEqual(
+    early.commands.map((c) => c.id),
+    ["desk"],
+  )
+  assert.deepEqual(early.state.sent[0], moving.state.sent[0])
+  const continued = step(early.state, rig, early.state.sent[0].end, tick)
+  assert.ok(continued.commands.some((c) => c.id === "dim" && c.duration <= 10))
 })
 
-test("joint cues share calibration crossings before the next color deadline", () => {
-  const rgb = { ...desk, on: true, brightness: 51, mapping: { points: [[40, 35]] } }
+test("curve targets apply calibration per member and finish on the same deadline", () => {
+  const rgb = { ...desk, mapping: { points: [[40, 35]], maximum: 70 } }
   const rig = { ...lamp, members: [dimmer, rgb] }
-  const joined = step(null, rig, 0, {
-    type: "scene",
-    effect: "spectrum",
-    cues: [rise, { at: 0, color: [120, 80], duration: 9 }],
-  })
-  const crossing = step(joined.state, rig, joined.state.wake, tick)
-  assert.equal(crossing.commands[0].brightness, 102)
-  assert.equal(crossing.commands[0].duration, crossing.commands[1].duration)
-  const turn = step(crossing.state, rig, crossing.state.wake, tick)
-  assert.equal(turn.state.wake, 9)
-  assert.equal(turn.commands[0].duration, turn.commands[1].duration)
+  let plan = step(null, rig, 0, { ...scene, effect: "spectrum" })
+  for (let i = 0; i < 100 && plan.state.wake !== null; i++) {
+    const t = plan.state.wake
+    assert.ok(t > 0 && t <= 15)
+    plan = step(plan.state, rig, t, tick)
+  }
+  assert.equal(plan.state.wake, null)
+  assert.deepEqual(
+    plan.state.sent.map((c) => c.end),
+    [15, 15],
+  )
+  assert.deepEqual(
+    plan.state.sent.map((c) => c.brightness),
+    [204, 149],
+  )
 })
 
 test("manual off blocks automation, cancels a waking pulse and yields to dashboard playback", () => {
@@ -70,19 +65,20 @@ test("manual off blocks automation, cancels a waking pulse and yields to dashboa
   assert.equal(step(stopped, lamp, 1, scene).state.frame.owner, "scene")
 })
 
-test("a hidden cue advances the scene without restarting the pulse", () => {
+test("a new backdrop during a pulse leaves its expiry unchanged", () => {
   const active = step(null, lamp, 0, scene)
   const pulse = step(active.state, lamp, 1, { type: "pulse", key: "bell" })
   const hidden = step(pulse.state, lamp, 1.1, {
     type: "cues",
     key: "scene",
-    cues: [{ at: 1.1, level: 0.9, color: 3500, duration: 0 }],
+    cues: [{ at: 1.1, points: [oklab(Math.cbrt(0.9), 0, 0)], duration: 0 }],
   })
-  assert.deepEqual(hidden.commands, [])
-  assert.equal(hidden.state.wake, pulse.state.wake)
-  assert.deepEqual(step(hidden.state, lamp, 3, tick).commands, [
-    { id: "desk", brightness: 230, color: 3500, duration: 0.5 },
-  ])
+  assert.equal(hidden.state.frame.owner, "bell")
+  assert.equal(hidden.state.intent.requests.find((d) => d.key === "bell").until, 3)
+  const back = step(hidden.state, lamp, 3, tick)
+  assert.equal(back.state.frame.owner, "scene")
+  assert.equal(back.commands[0].duration, 0.5)
+  assert.ok(Math.abs(back.commands[0].brightness - 229.5) <= 0.5)
 })
 
 test("renewal keeps tie order and each inhibitor must be released", () => {
@@ -131,7 +127,8 @@ test("a restored scene waits for offline capabilities and rejoins in phase", () 
     reason: "availability",
   })
   assert.equal(back.state.frame.owner, "scene")
-  assert.equal(back.commands[0].brightness, 143)
+  assert.equal(back.commands[0].duration, 0.5)
+  assert.equal(back.commands[0].brightness, Math.round(255 * 0.8 * (10.5 / 15) ** 3))
 })
 
 test("losing the solar forecast cancels an interpolated daylight fade", () => {
@@ -158,6 +155,7 @@ test("invalid edits leave the last snapshot untouched", () => {
     { type: "release", key: "base" },
     { type: "request", key: "manual", level: 1 },
     { type: "manual", transition: -1 },
+    { type: "cues", key: "scene", cues: [{ at: 0, level: 0.9, duration: 1 }] },
     { type: "cues", key: "scene", cues: [rise, { ...rise, at: 1 }] },
   ])
     assert.throws(() => step(state, lamp, 0, event), RangeError)

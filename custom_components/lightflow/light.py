@@ -150,7 +150,6 @@ async def async_play_animation(
     selection = {}
     for entity in sorted(entities, key=lambda e: e.entity_id):
         if isinstance(entity, CompositeLight):
-            group = object()  # Shared seed identity without retaining the HA group.
             for member, wrapper in entity.wrappers.items():
                 # Only lightflow.animate keeps offline members in its timeline.
                 if (key is None or collection is None) and not wrapper.available:
@@ -161,7 +160,7 @@ async def async_play_animation(
                 ):
                     # Presets use each wrapper's own brightness, including on restore.
                     mapping = (
-                        (group, entity.mappings.get(member, {}))
+                        entity.mappings.get(member, {})
                         if collection and entity.mappings
                         else None
                     )

@@ -1,32 +1,30 @@
-import { animation, hs, kelvin, type Color, type Light } from "lightflow/v1"
+import { animation, from, fade, hold, hsb, kelvin, loop } from "lightflow/v1"
 
-async function crest(light: Light, color: Color) {
-  await light.fade({ brightness: 80, color }, 3)
-  await light.fade({ brightness: 20 }, 5)
-}
-
+const low = hsb(210, 0.8, 0.2)
+const high = hsb(210, 0.8, 0.8)
 animation({
   id: "tide",
   name: "Rising tide",
-  async run({ light, wait }) {
-    while (true) {
-      await crest(light, hs(210, 80))
-      await wait(2)
-    }
-  },
+  run: from(low, loop(fade(high, 3), fade(low, 5), hold(2))),
 })
 
 animation({
   id: "wave",
   name: "Wave",
-  async run({ light, wait, now }) {
-    await light.fade({ brightness: 20, color: kelvin(2700) }, 2)
+  *run() {
+    yield fade(kelvin(2700, 0.2), 2)
     while (true) {
-      await Promise.all(
-        light.members.map(async (member, index) => {
-          await wait(index * 0.5)
-          await crest(member, hs(180 + now(), 90))
-        }),
+      const { lamps, time } = yield
+      // Each lamp gets its own deadlines. The next wave starts once all finish.
+      yield lamps.map(
+        ({ index }) =>
+          function* () {
+            const offset = index * 0.5
+            yield hold(offset)
+            const hue = 180 + time + offset
+            yield fade(hsb(hue, 0.9, 0.8), 3)
+            yield fade(hsb(hue, 0.9, 0.2), 5)
+          },
       )
     }
   },

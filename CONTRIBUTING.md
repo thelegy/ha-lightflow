@@ -69,10 +69,10 @@ frontend/node_modules/.bin/tsc --noEmit -p engine
 frontend/node_modules/.bin/tsc --noEmit -p frontend
 frontend/node_modules/.bin/oxlint --deny-warnings engine frontend animations custom_components/lightflow \
   --ignore-pattern '**/panel.js' --ignore-pattern 'custom_components/lightflow/engine.js' \
-  --ignore-pattern 'custom_components/lightflow/animations/transpile.js'
+  --ignore-pattern 'custom_components/lightflow/animations/{transpile,v1}.js'
 npm run runtime --prefix frontend
 node --test engine/tests/*.test.mjs
 git diff --exit-code -- custom_components/lightflow/engine.js custom_components/lightflow/animations
 ```
 
-Edit the [engine source](engine/README.md) and commit the regenerated `custom_components/lightflow/engine.js` with it. The same build produces the type stripper, QuickJS WASM and license notices. Commit any changes to those assets alongside dependency changes. The final command checks a clean checkout for drift, as CI does. Run `./test` after rebuilding to exercise both the packaged engine and the isolated animation worker.
+Edit the [engine source](engine/README.md) and commit the regenerated `custom_components/lightflow/engine.js` with it. The same build bundles the [animation SDK](engine/animation/sdk.ts) into `custom_components/lightflow/animations/v1.js` and produces the type stripper, QuickJS WASM and license notices. Commit any changes to those assets alongside dependency changes. The final command checks a clean checkout for drift, as CI does. Run `./test` after rebuilding to exercise both the packaged engine and the isolated animation worker.

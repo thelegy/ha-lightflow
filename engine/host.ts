@@ -1,10 +1,10 @@
 /** JSON boundary of the packaged engine. Only the host sees HA IDs and wall time. */
 import { asHS } from "./color.ts"
 import { step, type Event, type State } from "./controller.ts"
-import { compositeLevel, mapComposite, type GroupEdit, type Mapping } from "./layout.ts"
+import { mapComposite, type GroupEdit } from "./layout.ts"
 import { clamp } from "./math.ts"
 import type { Lamp } from "./output.ts"
-import { estimate, preferences, type Intent } from "./requests.ts"
+import { preferences } from "./requests.ts"
 
 type Job =
   | {
@@ -19,12 +19,6 @@ type Job =
       chromatic: boolean
     }
   | ({ type: "map" } & GroupEdit)
-  | {
-      type: "seed"
-      members: { intent: Intent; mapping: Mapping }[]
-      at: number
-      takeover: boolean
-    }
 
 function dashboard(state: State, { lamp, kelvin, chromatic }: Extract<Job, { type: "step" }>) {
   const { color, colorOwner } = state.frame
@@ -38,18 +32,6 @@ function dashboard(state: State, { lamp, kelvin, chromatic }: Extract<Job, { typ
 
 function run(job: Job) {
   if (job.type === "map") return mapComposite(job)
-  if (job.type === "seed") {
-    const mode = job.takeover ? "takeover" : "scene"
-    return {
-      level: compositeLevel(
-        job.members.map(({ intent, mapping }) => ({
-          mapping,
-          level: estimate(intent, job.at, mode).level,
-        })),
-      ),
-    }
-  }
-
   const { lamp, now, event, state: before, at, failed } = job
   // Endpoint times depend on the winning tracks, never on the sun's angle.
   // Ask for exactly those samples before committing this pure computation.

@@ -1,5 +1,7 @@
-import { asXY, DEFAULT_WHITE, type Color } from "./color.ts"
-import { deadline, mod, round } from "./math.ts"
+import { hueSaturation } from "./animation/color.ts"
+import { colorAt, levelOf, notify, type SceneCurve } from "./animation/scene.ts"
+import { DEFAULT_WHITE, type Color } from "./color.ts"
+import { deadline } from "./math.ts"
 
 const priority = {
   base: 0,
@@ -34,22 +36,15 @@ export function destination(level: Level): number {
   return typeof level === "number" ? level : level.points.at(-1)![1]
 }
 
-interface ColorFade {
-  readonly start: number
-  readonly duration: number
-  readonly initial: Color
-  readonly target: Color
-  readonly hue: boolean
-}
-
 export interface Demand {
+  readonly curve?: SceneCurve
   readonly key: string
   readonly source: Source
   readonly level?: Level
   /** A manual fade can start from a different level on non-animated outputs. */
   readonly steadyLevel?: Level
   readonly switchAt?: number
-  readonly color?: Color | ColorFade
+  readonly color?: Color
   readonly until?: number
 }
 
@@ -71,33 +66,35 @@ export function sample(level: Level, now: number): [number, number] {
   return [destination(level), Infinity]
 }
 
-function tint(color: NonNullable<Demand["color"]>, now: number): [Color, number] {
-  if (typeof color === "number" || !("start" in color)) return [color, Infinity]
-  const { start, duration, initial, target } = color
-  const end = start + duration
-  if (now >= end) return [target, Infinity]
-  const t = Math.max(0, (now - start) / duration)
-  if (typeof initial === "number" && typeof target === "number") {
-    return [round(1 / ((1 - t) / initial + t / target)), end]
-  }
-  if (color.hue && Array.isArray(initial) && Array.isArray(target)) {
-    const arc = mod(target[0] - initial[0] + 180, 360) - 180
-    return [[mod(initial[0] + arc * t, 360), initial[1] + (target[1] - initial[1]) * t], end]
-  }
-  const a = asXY(initial),
-    b = asXY(target)
-  return [{ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }, end]
-}
-
 // Walk in creation order. Replacing a request in place keeps its tie position.
-export function winners(demands: readonly Demand[], now: number) {
+export function winners(
+  demands: readonly Demand[],
+  now: number,
+): { level: Demand | undefined; color: Demand | undefined } {
   let level: Demand | undefined
   let color: Demand | undefined
   for (const demand of demands) {
     if (now >= (demand.until ?? Infinity)) continue
     const rank = priority[demand.source]
-    if (demand.level !== undefined && (!level || rank >= priority[level.source])) level = demand
-    if (demand.color !== undefined && (!color || rank >= priority[color.source])) color = demand
+    if ((demand.curve || demand.level !== undefined) && (!level || rank >= priority[level.source]))
+      level = demand
+    if ((demand.curve || demand.color !== undefined) && (!color || rank >= priority[color.source]))
+      color = demand
+  }
+  if (
+    level?.source === "notification" &&
+    color === level &&
+    typeof level.level === "object" &&
+    demands.some((d) => d.curve)
+  ) {
+    const base = winners(
+      demands.filter((d) => d.source !== "notification"),
+      now,
+    )
+    if (base.level?.curve && base.level === base.color) {
+      const combined = { ...level, curve: notify(base.level.curve, level.level.start, now) }
+      return { level: combined, color: combined }
+    }
   }
   return { level, color }
 }
@@ -105,8 +102,16 @@ export function winners(demands: readonly Demand[], now: number) {
 export type Winners = ReturnType<typeof winners>
 
 export function resolve({ level: owner, color: tintOwner }: Winners, now: number) {
-  const [level, levelEnd] = sample(owner?.level ?? 0, now)
-  const [color, colorEnd] = tint(tintOwner?.color ?? DEFAULT_WHITE, now)
+  const curve = owner?.curve ?? tintOwner?.curve
+  const value = curve && colorAt(curve, now)
+  const end = curve && curve.start + curve.duration > now ? curve.start + curve.duration : Infinity
+  const [level, levelEnd] =
+    owner?.curve && value
+      ? [levelOf(value, owner.curve.mapping), end]
+      : sample(owner?.level ?? 0, now)
+  const color =
+    tintOwner?.curve && value ? hueSaturation(value) : (tintOwner?.color ?? DEFAULT_WHITE)
+  const colorEnd = tintOwner?.curve ? end : Infinity
   // An inherited hue track cannot wake a lamp held at zero.
   const boundary = level === 0 && levelEnd === Infinity ? Infinity : Math.min(levelEnd, colorEnd)
   return {

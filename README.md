@@ -76,10 +76,10 @@ Only dimmers with native transitions play scenes and notification pulses. Other 
 
 ### Adaptive color
 
-The color you choose is the lamp's **base color**. The dashboard keeps showing that choice while Lightflow adjusts the physical bulbs. The same rules apply to scenes, notifications and automation requests.
+The color you choose is the lamp's **base color**. The dashboard keeps showing that choice while Lightflow adjusts the physical bulbs. Scenes and their notification overlays apply the warmth settings to Oklab control points before conversion to each bulb’s color mode.
 
 - **Adjust colors with daylight** warms the lamp as the sun goes down. At full brightness, a 4000 K selection gives 4000 K by day and about 2380 K at night, subject to each bulb's limits. Without a solar elevation reading Lightflow uses the midpoint of the daylight range.
-- **Warm colors when dimming** has the strongest effect on white, a smaller effect on pastels and none on fully saturated colors. At half brightness in full daylight, a 4000 K selection gives about 3000 K.
+- For manual colors, **Warm colors when dimming** has the strongest effect on white, a smaller effect on pastels and none on fully saturated colors. At half brightness in full daylight, a 4000 K selection gives about 3000 K.
 
 With daylight enabled, a steady lamp fades toward the predicted color for the next minute. **Maximum fade duration** sets the interval, up to five minutes. Lightflow skips the fade when no lit bulb can show a change. During an animation, each segment already targets the sun angle expected at its end. Manual changes take effect first, then daylight tracking continues.
 
@@ -124,6 +124,8 @@ If you control a light or switch directly in Home Assistant, Lightflow yields th
 
 ## Write your own animations
 
+Collections import `lightflow/v1`. Each animation describes a sequence of Oklab colors, with intensity built in. Lightflow converts those curves to native transitions for each lamp. Use `sequence(a, b)` to play two animations in order, `loop(a, b)` to repeat them, or `[a, b]` to play them on alternating lamps.
+
 1. Create a `lightflow` folder next to Home Assistant’s `configuration.yaml`. Copy [ocean.ts](animations/ocean.ts) into it, usually at `/config/lightflow/ocean.ts`.
 2. Open a Lightflow lamp with at least one dimmer that supports native transitions. In **Effect**, choose **ocean/wave** for a staggered wave across the members or **ocean/tide** to fade them together. Choose **Off** to stop.
 3. Add, edit or remove `.ts` files in that folder at any time. Lightflow checks for changes every five seconds. Each effect uses the filename without `.ts` and the registered ID, so two files can safely use the same ID. Edits take effect the next time you start playback.
@@ -142,6 +144,8 @@ data:
   animation: wave
   speed: 1
 ```
+
+For an example of a shared background with a flash on one random lamp, copy [aurora.ts](animations/aurora.ts) into the same folder and select **aurora/sparkle**.
 
 Use [the TypeScript starter project](animations/README.md) to write and type-check your own collections. Lightflow plans a few seconds ahead as each animation runs. A script can loop or finish and hold its final target until released. Custom animations stop on reload or restart. The bundled [breathe and spectrum animations](custom_components/lightflow/animations/presets.ts) resume in phase.
 
@@ -195,7 +199,7 @@ sequence:
     data: {key: doorbell, preset: warm_double_pulse}
 ```
 
-Motion expires at second 25 during the doorbell pulse. At second 26 the scene is at **72%**. With the default **Return fade duration** of 0.5 seconds, the lamp aims for **73% at second 26.5** and continues toward 80% at second 30. The loop keeps playing until you stop or replace it.
+Motion expires at second 25 during the doorbell pulse. At second 26 the scene is at about **69%**. With the default **Return fade duration** of 0.5 seconds, the lamp aims for **70% at second 26.5** and continues toward 80% at second 30. The loop keeps playing until you stop or replace it.
 
 ## Check Lightflow after installation
 

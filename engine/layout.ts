@@ -61,39 +61,6 @@ export function adopt(observed: { curve: Knot[]; brightness: number }[]): number
   return step / 255
 }
 
-// For a shared animation seed, invert between exact knots instead of rounding
-// the group level to a hardware step (e.g. retain 50% at a handoff).
-export function compositeLevel(members: readonly { mapping?: Mapping; level: number }[]): number {
-  const curves = members.map((m) => ramp(m.mapping))
-  const measured = members.reduce((sum, m) => sum + round(m.level * 255), 0)
-  const knots = [...new Set([0, 1, ...curves.flatMap(boundaries)])].sort((a, b) => a - b)
-  const output = (level: number) => curves.reduce((sum, c) => sum + brightness(c, level), 0)
-  const i = lowerBound(knots.length, (j) => output(knots[j]!) >= measured)
-  if (i === 0) return 0
-  if (i === knots.length) return 1
-  const left = knots[i - 1]!,
-    right = knots[i]!
-  const low = output(left),
-    high = output(right)
-  return left + ((right - left) * (measured - low)) / (high - low)
-}
-
-// Project a single linear cue into one wrapper's brightness space.
-export function project(mapping: Mapping, level: Level): Level {
-  const curve = ramp(mapping)
-  const mapped = (x: number) => brightness(curve, x) / 255
-  if (typeof level === "number") return mapped(level)
-  const first = level.points[0]![1],
-    [duration, last] = level.points.at(-1)!
-  const points: Knot[] = [[0, mapped(first)]]
-  for (const knot of boundaries(curve)) {
-    const offset = duration * ((knot - first) / (last - first))
-    if (offset > 0 && offset < duration) points.push([offset, mapped(knot)])
-  }
-  points.push([duration, mapped(last)])
-  return { start: level.start, points: points.sort(([a], [b]) => a - b) }
-}
-
 export function binary(mapping: Mapping | undefined, now: number, level: Level): [number, number] {
   const threshold = (mapping?.threshold ?? 0) / 100
   const on = (value: number) => value > 0 && round(255 * value) >= round(255 * threshold)

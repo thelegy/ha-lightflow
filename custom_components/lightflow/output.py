@@ -67,6 +67,7 @@ def _observed(state: State | None, kind: str, index: int, mapping) -> dict[str, 
         "on": bool(state and state.state == STATE_ON),
         "available": available(state),
         "chromatic": light.color_supported(modes),
+        "xy": ColorMode.XY in (modes or ()),
         "mapping": mapping,
     }
     if light.color_temp_supported(modes):

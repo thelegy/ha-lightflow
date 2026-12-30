@@ -227,14 +227,12 @@ async def test_same_key_replacement_and_lookahead_failure(
     folder = tmp_path / "lightflow"
     folder.mkdir()
     (folder / "test.ts").write_text("""
-    import {animation, xy} from "lightflow/v1"
-    animation({id:"run", name:"Run", async run({light,wait}){
-        await light.fade({brightness:20, color:xy(0.3,0.4)})
-        await wait(8)
-        await light.fade({brightness:70})
-        await wait(3)
+    import {animation, fade, from, hold, xy} from "lightflow/v1"
+    animation({id:"run", name:"Run", run:from(xy(0.3, 0.4, 0.2), function* () {
+        yield hold(8)
+        yield fade(xy(0.3, 0.4, 0.7), 3)
         throw Error("failed in lookahead")
-    }})
+    })})
     """)
     now = round(hass.loop.time())
     monkeypatch.setattr(hass.loop, "time", lambda: now)
@@ -295,5 +293,11 @@ async def test_restore_keeps_durable_targets_only(
     }
     await call(hass, "lightflow.release", key="sleep")
     assert not bulb.is_on
+    # The outgoing blackout command and the scene rejoin must be spaced.
+    now = hass.loop.time()
+    monkeypatch.setattr(hass.loop, "time", lambda: now)
     await call(hass, "lightflow.release", key="manual")
-    assert bulb.brightness == 54
+    now += 0.05
+    await asyncio.sleep(0)
+    await hass.async_block_till_done()
+    assert bulb.brightness == pytest.approx(53, abs=1)

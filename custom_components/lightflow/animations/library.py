@@ -75,7 +75,7 @@ class Library:
                         read_collection, path
                     )
                     ids = await self.runtime.request(
-                        uuid4().hex, source=source, discover=True
+                        uuid4().hex, source=source, label=path.name, discover=True
                     )
                     if not isinstance(ids, list):
                         raise TypeError("Invalid animation IDs")
