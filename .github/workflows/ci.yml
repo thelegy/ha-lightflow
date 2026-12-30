@@ -67,7 +67,7 @@ jobs:
           frontend/node_modules/.bin/oxlint --deny-warnings -f unix \
             engine frontend animations custom_components/lightflow \
             --ignore-pattern 'custom_components/lightflow/engine.js' \
-            --ignore-pattern '**/panel.js' --ignore-pattern 'custom_components/lightflow/animations/transpile.js' \
+            --ignore-pattern '**/panel.js' --ignore-pattern 'custom_components/lightflow/animations/{transpile,v1}.js' \
             | report Oxlint || status=$?
           for project in animations frontend engine; do
             tools="$project"

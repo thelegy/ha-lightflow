@@ -1,5 +1,8 @@
 import assert from "node:assert/strict"
 import test from "node:test"
+import { black, hsb, oklab } from "../animation/index.ts"
+import { hueSaturation } from "../animation/color.ts"
+import { colorAt } from "../animation/scene.ts"
 import { estimate, preferences, step } from "../index.ts"
 import { boundaries, brightness, ramp } from "../layout.ts"
 import { resolve, segment, winners } from "../timing.ts"
@@ -17,7 +20,7 @@ const scene = {
   },
 }
 const motion = { key: "hall", source: "motion", level: 0.9 }
-const hue = { start: 0, duration: 10, initial: [350, 50], target: [10, 100], hue: true }
+const hue = { start: 0, duration: 10, points: [hsb(350, 0.5), hsb(10)] }
 
 function plan(at, demands, knots = [], limit = 60) {
   const owners = winners(demands, at)
@@ -35,14 +38,18 @@ test("a held alert hides motion expiry, then returns to the current scene level"
 })
 
 test("independent owners inherit wrapping hue until explicit white or off", () => {
-  const tint = { ...scene, level: 0.4, color: hue }
-  assert.deepEqual(plan(0, [tint, { ...motion, until: 5 }]), { end: 5, level: 0.9, color: [0, 75] })
+  const tint = { key: "dusk", source: "scene", curve: hue }
+  assert.deepEqual(plan(0, [tint, { ...motion, until: 5 }]), {
+    end: 5,
+    level: 0.9,
+    color: hueSaturation(colorAt(hue, 5)),
+  })
   const white = { key: "reading", source: "manual", color: 3200 }
-  const frame = resolve(winners([tint, white], 7), 7)
+  const frame = resolve(winners([{ ...scene, level: 0.4 }, white], 7), 7)
   assert.deepEqual([frame.level, frame.color, frame.wake], [0.4, 3200, null])
   assert.equal(resolve(winners([white], 7), 7).level, 0)
   const off = { ...motion, key: "quiet", level: 0 }
-  const dark = resolve(winners([{ ...scene, color: hue }, motion, off], 5), 5)
+  const dark = resolve(winners([tint, motion, off], 5), 5)
   assert.deepEqual([dark.level, dark.owner, dark.animated, dark.wake], [0, "quiet", false, null])
 })
 
@@ -112,14 +119,10 @@ test("held target survives motion, replacement and restored manual off until rel
   const held = estimate(state.intent, 7, "steady")
   assert.deepEqual([held.level, held.color], [0.3, [30, 80]])
   state = step(state, lamp, 8, { type: "manual", level: 0 }).state
+  const { key, effect } = state.intent.scene
   const saved = JSON.parse(JSON.stringify(preferences(state.intent)))
   state = step(null, lamp, 0, { type: "restore", preferences: saved, defer: true }).state
-  state = step(state, lamp, 0, {
-    ...breathe,
-    key: saved.scene.key,
-    effect: saved.scene.preset,
-    resume: true,
-  }).state
+  state = step(state, lamp, 0, { type: "scene", key, effect, resume: true, cues: [] }).state
   assert.equal(estimate(state.intent, 0, "steady").level, 0)
   state = step(state, lamp, 1, { type: "manual" }).state
   assert.deepEqual(estimate(state.intent, 1, "steady"), held)
@@ -132,17 +135,17 @@ test("retarget a mapped script while a member is still on its dark plateau", () 
     type: "scene",
     key: "show",
     effect: "test/show",
-    initialLevel: 0,
     mapping: { start: 50 },
-    cues: [{ at: 0, level: 1, duration: 10 }],
+    cues: [{ at: 0, points: [black, oklab(1, 0, 0)], duration: 10 }],
   })
-  assert.equal(first.state.wake, 5)
+  assert.equal(estimate(first.state.intent, 7).level, 0)
   assert.equal(first.commands[0].brightness, 0)
   const again = step(first.state, lamp, 2, {
     type: "cues",
     key: "show",
-    cues: [{ at: 2, level: 1, duration: 4 }],
+    cues: [{ at: 2, points: [oklab(0.2, 0, 0), oklab(1, 0, 0)], duration: 4 }],
   })
-  assert.ok(Math.abs(again.state.wake - 3.5) < 1e-10)
-  assert.ok(Math.abs(estimate(again.state.intent, 4.75).level - 0.5) < 1e-10)
+  assert.equal(estimate(again.state.intent, 4.9).level, 0)
+  assert.ok(estimate(again.state.intent, 5).level > 0)
+  assert.equal(estimate(again.state.intent, 6).level, 1)
 })

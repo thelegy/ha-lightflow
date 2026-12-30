@@ -1,4 +1,4 @@
-import { adjustColor, evaluate, type Color, type Curve } from "./color.ts"
+import { adjustColor, asXY, evaluate, type Color, type Curve } from "./color.ts"
 import { clamp } from "./math.ts"
 import type { Mapping } from "./layout.ts"
 
@@ -8,6 +8,7 @@ export interface Member {
   readonly mapping?: Mapping
   readonly kelvin?: readonly [min: number, max: number]
   readonly chromatic?: boolean
+  readonly xy?: boolean
   readonly available?: boolean
   readonly on: boolean
   readonly brightness?: number
@@ -35,8 +36,10 @@ export interface Command {
 }
 
 export function memberColor(member: Member, color: Color | null): Color | null {
-  if (member.kind === "binary") return null
+  if (member.kind === "binary" || color === null) return null
   if (typeof color === "number" && member.kelvin) return clamp(color, ...member.kelvin)
+  // Dispatch in the same coordinates used to predict and interrupt the fade.
+  if (member.xy) return asXY(color)
   return member.chromatic ? color : null
 }
 
@@ -58,17 +61,23 @@ function elevation(sun: Lamp["sun"], at: number): number | undefined {
 export function adjustments(lamp: Lamp, now: number, forecast?: Set<number>) {
   const { sun, circadian = true, dimToWarm = circadian } = lamp
   const adaptive = circadian || dimToWarm
-  function colorAt(base: Color, level: number, duration: number): Color {
+  function factors(level: number, duration: number): [number, number] {
     if (circadian) forecast?.add(now + duration)
     const angle = elevation(sun, now + duration)
     const daylight = angle === undefined ? 0.5 : clamp((angle + 6) / 36)
-    return adjustColor(
-      base,
+    return [
       circadian ? evaluate(lamp.daylightCurve, daylight) : 1,
       dimToWarm ? evaluate(lamp.dimmingCurve, level) : 1,
-    )
+    ]
   }
-  return { circadian, adaptive, colorAt, sunAvailable: elevation(sun, now) !== undefined }
+  function colorAt(base: Color, level: number, duration: number): Color {
+    return adjustColor(base, ...factors(level, duration))
+  }
+  function whiteAt(level: number, duration: number) {
+    const [day, dim] = factors(level, duration)
+    return 2000 + (700 + 2300 * day) * dim
+  }
+  return { circadian, adaptive, colorAt, whiteAt, sunAvailable: elevation(sun, now) !== undefined }
 }
 
 export type Adjustments = ReturnType<typeof adjustments>

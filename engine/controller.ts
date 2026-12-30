@@ -1,6 +1,10 @@
+import { oklab, type Color as AnimationColor } from "./animation/color.ts"
+import { tintColor } from "./animation/scene.ts"
+import { COMMAND_GAP, planCurve } from "./animation/render.ts"
 import { sameColor, type Color } from "./color.ts"
-import { adopt, binary, boundaries, brightness, ramp } from "./layout.ts"
+import { adopt, binary, boundaries, brightness, inputLevel, ramp, type Mapping } from "./layout.ts"
 import { deadline, round } from "./math.ts"
+import { currentTarget, type Transition } from "./native.ts"
 import {
   adjustments,
   memberColor,
@@ -31,7 +35,10 @@ export type Event =
   | { type: "observe"; id: string; reason: "report" | "direct" | "availability" }
   | { type: "restore"; preferences: Preferences; defer?: boolean }
 
-type Sent = Omit<Command, "duration"> & { readonly end: number }
+interface Sent extends Transition {
+  readonly id: string
+  readonly deferred?: { joinEnd?: number }
+}
 type SteadyTarget = { level: number; base: Color | null; adjusted: Color | null }
 
 export interface State {
@@ -39,7 +46,6 @@ export interface State {
   adopted: boolean
   yielded: readonly string[]
   nativeWake: number | null
-  independentDimming?: boolean
   followingSun: boolean
   steadyTarget?: SteadyTarget
   intent: Intent
@@ -129,7 +135,7 @@ function outputs(state: State, now: number, shift: Adjustments, sent: Map<string
     )
       return
     commands.push({ id, brightness, color, duration })
-    sent.set(id, { id, brightness, color, end })
+    sent.set(id, { id, from: currentTarget(member, old, now), brightness, color, at: now, end })
   }
 
   return { state, now, shift, sent, commands, send }
@@ -137,8 +143,79 @@ function outputs(state: State, now: number, shift: Adjustments, sent: Map<string
 
 type Outputs = ReturnType<typeof outputs>
 
-function nativeTargets(
+function curveTargets(
   { state, now, shift, sent, send }: Outputs,
+  owners: Winners,
+  members: Member[],
+  limit: number,
+  change: Change["type"],
+  join?: number,
+) {
+  const owner = owners.level?.curve ? owners.level : owners.color!
+  const curve = owner.curve!
+  const other = owner === owners.level ? owners.color : owners.level
+  const override = other === owner ? undefined : other
+  // The other channel can change owners before the curve ends.
+  let wake = state.frame.wake ?? Infinity
+  limit = Math.min(limit, wake - now)
+  for (const member of members) {
+    const old = sent.get(member.id)
+    // A settings refresh can replan a return, but only a new owner or
+    // replacement scene can discard it without supplying another deadline.
+    const pending = change === "join" || change === "scene" ? undefined : old?.deferred?.joinEnd
+    if (old && now < old.at + COMMAND_GAP) {
+      if (change !== "tick") {
+        const joinEnd = join === undefined ? pending : now + Math.min(join, limit)
+        sent.set(member.id, { ...old, deferred: { joinEnd } })
+      }
+      wake = Math.min(wake, old.at + COMMAND_GAP)
+      continue
+    }
+    if (change === "tick" && old && !old.deferred && old.end > now) {
+      wake = Math.min(wake, old.end)
+      continue
+    }
+    // A postponed return still has to land at its original virtual time.
+    const remaining = join ?? (pending === undefined ? undefined : Math.max(0, pending - now))
+    if (old?.deferred) sent.set(member.id, { ...old, deferred: undefined })
+    let horizon = Math.min(remaining || limit, limit)
+    // A manual fade still follows this member's calibration while the scene supplies tint.
+    if (typeof override?.level === "object" && member.mapping && state.frame.animated) {
+      const knots = boundaries(ramp(member.mapping))
+      horizon = segment(now, owners, state.frame, knots, horizon).end - now
+    }
+    const joining = owner.source === "scene" && !override && !!remaining
+    const plan = planCurve(
+      curve,
+      now,
+      horizon,
+      shift,
+      member,
+      currentTarget(member, old, now),
+      override,
+      joining,
+    )
+    const { from, to, seconds } = plan
+    // A discontinuity belongs to the new interval. Leave the logical clock
+    // running during the device gap and replan the remainder on the next tick.
+    const entering = owner.source === "scene" && !curve.continuous && (!old || old.at < curve.start)
+    const jump = old
+      ? old.end > now || old.brightness !== from.brightness || !sameColor(old.color, from.color)
+      : member.on || from.brightness !== 0
+    if (jump && (remaining === 0 || (remaining === undefined && entering))) {
+      send(member, from.brightness, from.color, 0, true)
+      wake = Math.min(wake, seconds > 0 ? now + COMMAND_GAP : Infinity)
+    } else {
+      send(member, to.brightness, to.color, seconds || Math.min(remaining ?? 0, limit), true)
+      wake = Math.min(wake, plan.wake)
+    }
+  }
+  state.nativeWake = deadline(wake)
+  state.followingSun = shift.circadian
+}
+
+function nativeTargets(
+  { state, now, shift, send }: Outputs,
   owners: Winners,
   members: Member[],
   limit: number,
@@ -178,24 +255,9 @@ function nativeTargets(
     }
     if (followingSun) wake = Math.min(wake, now + Math.max(duration, 0.05))
   }
-  // A plain dimmer can continue its current ramp across a color-only edit
-  // and its alarms. At a simultaneous time cap, plan the next brightness
-  // segment independently of the color transition.
-  const levelOnly = { level: owners.level, color: undefined }
-  const ramping = state.independentDimming ? resolve(levelOnly, now) : undefined
-  members.forEach((m, i) => {
-    if (ramping?.animated && !m.chromatic && !m.kelvin) {
-      const end = sent.get(m.id)?.end ?? now
-      if (end > now) {
-        wake = Math.min(wake, end)
-      } else {
-        const curve = ramps[i]!
-        const part = segment(now, levelOnly, ramping, knots, limit)
-        send(m, brightness(curve, part.level), null, part.end - now, true)
-        wake = Math.min(wake, part.end)
-      }
-    } else send(m, values[i]!, color, duration, frame.animated || join !== undefined)
-  })
+  members.forEach((m, i) =>
+    send(m, values[i]!, color, duration, frame.animated || join !== undefined),
+  )
   state.nativeWake = deadline(wake)
   state.followingSun = followingSun
 }
@@ -253,15 +315,27 @@ function plan(previous: State, output: Outputs, lamp: Lamp, change: Change): Pla
   const fixed = ready.filter((m) => !native(m))
   let wake = Infinity
   if (fading.length) {
+    const limit = lamp.fadeLimit ?? 60
+    const joinTime = Math.min(lamp.joinTime ?? 0.5, limit)
     const last = previous.frame
     const rejoin =
       change.type === "join" || last.owner !== frame.owner || last.colorOwner !== frame.colorOwner
     const cues = "cues" in change ? change.cues : undefined
-    const key = intent.scene?.key
     // Only the visible scene can supply a transition.
-    const visible = cues && (key === frame.owner || key === frame.colorOwner)
+    const visible =
+      cues?.length && (owners.level?.source === "scene" || owners.color?.source === "scene")
     let join = change.type === "edit" ? change.transition : undefined
-    if (visible && cues.some((cue) => !cue.duration)) join = 0
+    if (visible) {
+      if (change.type === "scene") {
+        if (change.resume) join = joinTime
+        else if (!intent.scene?.entry) join = 0
+      } else if (cues.some((cue) => !cue.duration) && now >= (intent.scene?.entry?.end ?? 0)) {
+        join = 0
+      } else if (rejoin && owners.level === owners.color && owners.level?.curve?.continuous) {
+        // An override can expire on the same tick as a stitched scene cue.
+        join = joinTime
+      }
+    }
 
     // A switch crossing or a renewal behind a solar fade must leave the
     // running native segment alone, including its original endpoint.
@@ -280,29 +354,58 @@ function plan(previous: State, output: Outputs, lamp: Lamp, change: Change): Pla
     if (now < nativeWake && (change.type === "tick" || renewal)) {
       state.followingSun = previous.followingSun
     } else {
-      // Color-only cues can schedule several alarms before the next level
-      // update. Other edits resume normal planning for the whole group.
-      const colorOnly = change.type === "cues" && change.cues.every((c) => c.level === undefined)
-      state.independentDimming = Boolean(
-        (colorOnly || (change.type === "tick" && previous.independentDimming)) &&
-        last.owner === frame.owner &&
-        owners.color?.source === "scene" &&
-        typeof owners.level?.level === "object" &&
-        fading.some((m) => !m.chromatic && !m.kelvin),
-      )
       if (blackout) join = 0
       else if (!visible && join === undefined) {
-        if (rejoin) join = lamp.joinTime ?? 0.5
+        if (rejoin) join = joinTime
         else if (change.type === "edit" && !frame.animated) join = 0
       }
-      nativeTargets(output, owners, fading, lamp.fadeLimit ?? 60, join)
+      // An off or brightness-only lamp has no scene tint to render.
+      const sceneTint =
+        owners.color?.curve &&
+        (frame.animated || frame.level) &&
+        fading.some((m) => m.chromatic || m.xy || m.kelvin)
+      if (owners.level?.curve || sceneTint) {
+        curveTargets(output, owners, fading, limit, rejoin ? "join" : change.type, join)
+      } else nativeTargets(output, owners, fading, limit, join)
     }
     wake = state.nativeWake ?? Infinity
   }
   if (fixed.length) wake = Math.min(wake, steadyTargets(output, fixedOwners, fixed))
+  // HA hides effects while off. Report the lowest on level while a scene
+  // is already fading up from black but its current level is still zero.
+  if (
+    !state.brightness &&
+    frame.owner === intent.scene?.key &&
+    fading.some((m) => sent.get(m.id)?.brightness)
+  )
+    state.brightness = 1
   state.wake = deadline(wake)
   state.sent = [...sent.values()]
   return { state, commands: output.commands }
+}
+
+// Freeze an interrupted transition once, across subsequent cue boundaries.
+// A notification is temporary and must never become part of its own backdrop.
+function entryOrigins(
+  before: State,
+  lamp: Lamp,
+  sent: Map<string, Sent>,
+  at: number,
+  mapping?: Mapping,
+) {
+  const origins: Record<string, AnimationColor> = {}
+  if (
+    before.intent.requests.some((r) => r.source === "notification" && r.key === before.frame.owner)
+  )
+    return origins
+  for (const member of lamp.members) {
+    if (!native(member) || !available(member)) continue
+    const { color, brightness } = currentTarget(member, sent.get(member.id), at)
+    const level = inputLevel(brightness / 255, member.mapping)
+    const input = inputLevel(level, mapping)
+    origins[member.id] = color ? tintColor(color, input) : oklab(Math.cbrt(input), 0, 0)
+  }
+  return origins
 }
 
 /** Reconcile one lamp against a complete host snapshot. No reads of ambient time. */
@@ -392,6 +495,12 @@ export function step(
         return unchanged
       if (event.type === "cues" && event.key !== intent.scene?.key) return unchanged
       change = apply(intent, at, event, lamp.defaultTransition ?? 1)
+      if (event.type === "scene" && intent.scene?.entry) {
+        intent.scene.entry = {
+          ...intent.scene.entry,
+          origins: entryOrigins(before, lamp, sent, at, event.mapping),
+        }
+      }
       if (change.type === "edit" && change.transition !== undefined)
         change.transition = Math.max(0, change.transition - (now - at))
       if (event.type === "manual" || (event.type === "scene" && event.key === undefined))

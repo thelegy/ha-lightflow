@@ -253,11 +253,13 @@ async def test_unload_during_fade_then_interrupt_and_restore_off(
     await command(hass, "turn_on", effect="breathe")
     assert hass.states.get("light.study").attributes["effect"] == "breathe"
 
-    # Advance past the initial join, yielding once so due timers can dispatch.
+    # Skipping the startup deadlines leaves the lamp behind the scene.
+    # Let the renderer catch up before interrupting the long fade.
     clock = hass.loop.time
-    monkeypatch.setattr(hass.loop, "time", lambda: clock() + 1)
-    await asyncio.sleep(0)
-    await hass.async_block_till_done()
+    for offset in (1, 1.3):
+        monkeypatch.setattr(hass.loop, "time", lambda offset=offset: clock() + offset)
+        await asyncio.sleep(0)
+        await hass.async_block_till_done()
     assert bulb.calls[-1][1]["transition"] > 1
 
     entries = hass.config_entries

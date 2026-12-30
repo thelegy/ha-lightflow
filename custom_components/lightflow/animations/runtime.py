@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 import sys
 from importlib.util import find_spec
 from pathlib import Path
@@ -11,6 +12,13 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
 WORKER = Path(__file__).with_name("worker.py")
+_CONSOLE = logging.getLogger(f"{__package__}.console")
+_LEVELS = {
+    "debug": logging.DEBUG,
+    "info": logging.INFO,
+    "warn": logging.WARNING,
+    "error": logging.ERROR,
+}
 
 
 def _dependency_path():
@@ -80,6 +88,14 @@ class Runtime:
             except (TimeoutError, OSError, ValueError, RecursionError) as exc:
                 await self._kill()
                 raise HomeAssistantError(f"Animation worker failed: {exc}") from exc
+            for level, at, message in reply.get("logs", ()):
+                _CONSOLE.log(
+                    _LEVELS[level],
+                    "[%s @ %.6fs] %s",
+                    reply["label"],
+                    at,
+                    " ".join(message.splitlines()),
+                )
             if "error" in reply:
                 raise CollectionError(reply["error"])
             return reply["batch"]

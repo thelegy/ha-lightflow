@@ -10,7 +10,6 @@ from homeassistant.core import Context, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
 from ..controller import Controller
-from ..runtime import ENGINE
 from .library import PRESETS, Library, read_collection
 from .model import Cue, decode
 
@@ -22,7 +21,7 @@ class Playback:
     def __init__(
         self,
         library: Library,
-        targets: dict[Controller, tuple[object, dict] | None],
+        targets: dict[Controller, dict | None],
         key: str | None,
         speed: float,
     ):
@@ -39,7 +38,6 @@ class Playback:
         self.until = -1
         self.done = False
         self.timer = self.refill = None
-        self.seeding = set()
 
     async def _fill(self, seconds, **fields):
         until = round(seconds * self.speed * 1e6)
@@ -67,7 +65,9 @@ class Playback:
                 *(c.async_update({"type": "refresh"}) for c in waiting)
             )
 
-    async def start(self, collection, animation, context, *, epoch=None):
+    async def start(
+        self, collection, animation, context, *, epoch=None, transition=None
+    ):
         if self.key in ("manual", "base") or (
             self.key == "scene" and collection and not self.dashboard
         ):
@@ -79,7 +79,6 @@ class Playback:
             raise ServiceValidationError("Select a dimmer supporting transitions")
         effect = animation if collection is None else f"{collection}/{animation}"
         self.manual = {c: c.manual_version for c in self.targets}
-        self.starts = {}
         self.restoring = epoch is not None
         for controller in self.targets:
             controller.pending_animation = self
@@ -100,8 +99,9 @@ class Playback:
                     await self._fill(
                         2 * _WINDOW,
                         source=source,
+                        label=f"{path.stem}/{animation}",
                         animation=animation,
-                        members=len(self.targets),
+                        counts=[len(c.members) for c in self.targets],
                         elapsed=max(0, time() - epoch) if self.restoring else 0,
                     )
                     break
@@ -114,7 +114,7 @@ class Playback:
                 return
             self.start_time = requested if self.restoring else self.hass.loop.time()
             self.epoch = epoch if self.restoring else time()
-            await self._dispatch(effect, context)
+            await self._dispatch(effect, context, transition)
             self._schedule_refill()
         except asyncio.CancelledError:
             await self._stop()
@@ -144,23 +144,6 @@ class Playback:
                 for c in self.active.copy()
             )
         )
-
-    async def _seed(self, group, at):
-        # Invert the group once, before any member consumes its first cue.
-        members = [
-            {"intent": c.state["intent"], "mapping": mapping[1]}
-            for c in self.active
-            if (mapping := self.mappings[c]) and mapping[0] is group
-        ]
-        seed = await self.hass.data[ENGINE].request(
-            {
-                "type": "seed",
-                "at": at,
-                "takeover": at == self.start_time,
-                "members": members,
-            }
-        )
-        self.starts[group] = seed["level"]
 
     def detach(self, controller):
         """A release or replacement can remove just one wrapper from a run."""
@@ -222,40 +205,22 @@ class Playback:
             _LOGGER.error("Cannot dispatch Lightflow animation: %s", err)
             await self._stop()
 
-    async def _dispatch(self, effect=None, context=None):
+    async def _dispatch(self, effect=None, context=None, transition=None):
         now = self.hass.loop.time()
         changed = {c: [] for c in self.active} if effect else {}
-        seeds = {}
         # A late timer folds all missed cues into a single step per wrapper.
         while self.queue and self.start_time + self.queue[0].time <= now:
             cue = self.queue.popleft()
-            at = self.start_time + cue.time
-            fields = {"at": at, "duration": cue.duration}
-            if cue.level is not None:
-                fields["level"] = cue.level
-            if cue.color is not None:
-                fields["color"] = cue.color
-            targets = (
-                self.active
-                if cue.member == -1
-                else self.active & {self.targets[cue.member]}
-            )
-            for c in targets:
-                changed.setdefault(c, []).append(fields)
-                mapping = self.mappings[c]
-                if mapping and cue.level is not None and mapping[0] not in self.starts:
-                    seeds.setdefault(mapping[0], at)
-        self.next_dispatch = now + 0.05
-        if seeds:
-            # A delayed first brightness cue can coincide with a color
-            # boundary. It will replace that alarm after the shared estimate.
-            self.seeding = set(changed)
-            try:
-                await asyncio.gather(
-                    *(self._seed(group, at) for group, at in seeds.items())
+            controller = self.targets[cue.member]
+            if controller in self.active:
+                changed.setdefault(controller, []).append(
+                    {
+                        "at": self.start_time + cue.time,
+                        "duration": cue.duration,
+                        "points": cue.points,
+                    }
                 )
-            finally:
-                self.seeding.clear()
+        self.next_dispatch = now + 0.05
         context = context or Context()
         updates = []
         for c, cues in changed.items():
@@ -272,10 +237,10 @@ class Playback:
                 )
                 if self.dashboard:
                     del event["key"]
+                if transition is not None:
+                    event["transition"] = transition
                 if mapping:
-                    event["mapping"] = mapping[1]
-            if mapping and mapping[0] in self.starts:
-                event["initialLevel"] = self.starts[mapping[0]]
+                    event["mapping"] = mapping
             # Claim the controller before a simultaneous fade timer dispatches
             # this cue outside the shared Zigbee context.
             updates.append(

@@ -6,6 +6,7 @@ from typing import Any
 
 import probatio
 from homeassistant.components.light import DOMAIN as LIGHT_DOMAIN
+from homeassistant.components.light import VALID_TRANSITION
 from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import service
@@ -62,6 +63,7 @@ _SCHEMAS: dict[str, VolDictType | VolSchemaType] = {
     "release": {probatio.Required("key"): _KEY},
     "animate": {
         probatio.Required("key"): _KEY,
+        probatio.Optional("transition"): VALID_TRANSITION,
         probatio.Required("collection"): probatio.All(
             cv.string, probatio.Match(COLLECTION)
         ),
@@ -72,6 +74,7 @@ _SCHEMAS: dict[str, VolDictType | VolSchemaType] = {
     },
     "play": {
         probatio.Required("key"): _KEY,
+        probatio.Optional("transition"): VALID_TRANSITION,
         probatio.Required("preset"): probatio.In((*SCENES, PULSE)),
         probatio.Optional("wake", default=False): cv.boolean,
     },
@@ -95,6 +98,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
                 context=call.context,
                 key=data["key"],
                 speed=data.get("speed", 1),
+                transition=data.get("transition"),
             )
             return
 

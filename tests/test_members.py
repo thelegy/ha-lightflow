@@ -110,13 +110,23 @@ async def test_only_fader_wakes_for_pulse_or_follows_scene(
     hass.states.async_set("sun.sun", "above_horizon", {"elevation": 40})
     await hass.async_block_till_done()
     await command(hass, "lightflow.play", key="evening", preset="breathe")
-    await advance_to(2.5)
+    # The manual command at t=2 leaves a 50 ms gap before the join.
+    await advance_to(2.05)
+    assert 54 < fader.brightness < 180
+    assert 0 < fader.calls[-1][1]["transition"] <= 0.95
+    await advance_to(3)
+    # The renderer splits the rising Oklab fade into native transitions.
+    assert 53 < fader.brightness < 204 and relay.is_on
+    for t in (7, 12, 17, 22):
+        await advance_to(t)
     assert fader.brightness == 204 and relay.is_on
+    await advance_to(27)
     await advance_to(32)
-    assert fader.brightness == 51 and relay.is_on
+    assert 51 < fader.brightness < 204 and relay.is_on
     await command(hass, "lightflow.play", key="bell", preset="warm_double_pulse")
     await advance_to(32.5)
-    assert fader.brightness == 64 and relay.is_on
+    # The second leg of the pulse blends back into the moving scene.
+    assert 153 < fader.brightness < 255 and relay.is_on
     await advance_to(34)
     assert not dimmer.calls and relay.is_on
 

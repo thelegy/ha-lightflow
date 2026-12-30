@@ -2,6 +2,7 @@
 
 import json
 import sys
+import zlib
 from pathlib import Path
 
 # -I omits HA's optional dependency directory. The parent supplies its trusted path.
@@ -14,13 +15,20 @@ from quickjs_vm import VM
 ROOT = Path(__file__).parent
 SDK = (ROOT / "v1.js").read_bytes()
 TRANSPILE = (ROOT / "transpile.js").read_text()
+GUEST_ERRORS = (
+    ValueError,
+    KeyError,
+    TypeError,
+    RuntimeError,
+    MemoryError,
+    wasm.WasmtimeError,
+)
 
 
 class Guest(VM):
     def evaluate(self, code, *, module=False, string=False):
         value = self.evaluate_value(code, module)
         if module and self.call("qjs_is_promise", value):
-            self.drain()
             state = self.call("qjs_promise_state", value)
             if state == 0:
                 raise ValueError("Cannot suspend collection initialization")
@@ -30,39 +38,46 @@ class Guest(VM):
         self.call("qjs_free_value", value)
         return result
 
-    def drain(self):
-        for _ in range(2048):
-            job = self.call("qjs_execute_pending_job")
-            if not job:
-                return
-            if job < 0:
-                raise ValueError(self.text(self.call("qjs_get_exception")))
-        raise ValueError("Too many microtasks")
-
     def load(self, code):
         self.evaluate(
+            'import "lightflow/v1"; '
             "delete globalThis.Date; delete globalThis.performance; "
-            "delete globalThis.Atomics; delete globalThis.SharedArrayBuffer"
+            "delete globalThis.Atomics; delete globalThis.SharedArrayBuffer",
+            module=True,
         )
         self.evaluate(code, module=True)
 
-    def start(self, animation, members, elapsed):
+    def start(self, animation, counts, elapsed, seed):
         self.evaluate(
-            f"globalThis.__lightflow.start({json.dumps(animation)}, {members}, {elapsed})"
+            f"globalThis.__lightflow.start(...{json.dumps([animation, counts, elapsed, seed])})"
         )
 
     def advance(self, until):
         self.store.set_fuel(100_000_000)
-        for _ in range(1024):
-            self.drain()
-            if (
-                self.evaluate(f"globalThis.__lightflow.step({until})", string=True)
-                == "false"
-            ):
-                return json.loads(
-                    self.evaluate("globalThis.__lightflow.take()", string=True)
-                )
-        raise ValueError("Too many waits in one playback window")
+        return json.loads(
+            self.evaluate(f"globalThis.__lightflow.advance({until})", string=True)
+        )
+
+    def logs(self):
+        """Bound guest diagnostics independently of the animation batch."""
+        try:
+            rows = json.loads(
+                self.evaluate("globalThis.__lightflow.logs()", string=True)
+            )
+            if not isinstance(rows, list):
+                return []
+            # Sixteen messages plus one suppression notice per request.
+            return [
+                (level, at, text[:512])
+                for level, at, text in rows[:17]
+                if level in ("debug", "info", "warn", "error")
+                and type(at) in (float, int)
+                and 0 <= at <= sys.float_info.max
+                and isinstance(text, str)
+            ]
+        except (wasm.Trap, *GUEST_ERRORS):
+            # The VM may have run out of fuel. Preserve the original failure.
+            return []
 
 
 def main():
@@ -84,6 +99,7 @@ def main():
                 finally:
                     compiler.store.close()
                 guest = runs[key] = Guest(SDK)
+                guest.label = request.get("label", request.get("animation", key))
                 guest.load(code)
                 if request.get("discover"):
                     ids = guest.evaluate("globalThis.__lightflow.ids()", string=True)
@@ -91,8 +107,9 @@ def main():
                 else:
                     guest.start(
                         request["animation"],
-                        request["members"],
+                        request["counts"],
                         request.get("elapsed", 0),
+                        zlib.crc32(key.encode()),
                     )
             if "until" in request:
                 result = runs[key].advance(request["until"])
@@ -102,17 +119,13 @@ def main():
                 "error": f"Animation execution stopped: {exc.message.splitlines()[-1]}"
             }
             result = None
-        except (
-            ValueError,
-            KeyError,
-            TypeError,
-            RecursionError,
-            RuntimeError,
-            MemoryError,
-            wasm.WasmtimeError,
-        ) as exc:
+        except GUEST_ERRORS as exc:
             reply = {"error": str(exc)[:512] or type(exc).__name__}
             result = None
+        if key in runs and ("source" in request or "until" in request):
+            guest = runs[key]
+            if logs := guest.logs():
+                reply.update(label=guest.label, logs=logs)
         if (result is None or request.get("discover")) and key in runs:
             runs.pop(key).store.close()
         print(json.dumps(reply), flush=True)

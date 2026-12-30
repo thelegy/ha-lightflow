@@ -1,43 +1,44 @@
-import { animation, hs, type Light } from "lightflow/v1"
+import {
+  animation,
+  black,
+  fade,
+  hsb,
+  kelvin,
+  lerp,
+  mix,
+  type Animation,
+  type Color,
+  type Value,
+} from "lightflow/v1"
 
-// On restart, join the current fade and keep its original deadline.
-async function breathe(light: Light, elapsed: number) {
-  const phase = elapsed % 60
-  await light.fade({ brightness: 80 - 2 * Math.abs(phase - 30) })
-  let rising = phase < 30
-  let duration = 30 - (phase % 30)
-  while (true) {
-    await light.fade({ brightness: rising ? 80 : 20 }, duration)
-    rising = !rising
-    duration = 30
+function cycle<A extends Value>(
+  points: readonly A[],
+  secondsPerFade: number,
+  elapsed: number,
+  interpolate: (from: A, to: A, t: number) => A,
+): Animation<A> {
+  // On restore only the first fade can be partial. Keep its original deadline.
+  const us = Math.round(elapsed * 1e6)
+  const step = secondsPerFade * 1e6
+  const index = Math.floor(us / step)
+  const point = (i: number) => points[i % points.length]
+  const offset = us % step
+  const start = interpolate(point(index), point(index + 1), offset / step)
+  return {
+    start,
+    *run() {
+      yield fade(point(index + 1), (step - offset) / 1e6)
+      for (let i = index + 2; ; i++) yield fade(point(i), secondsPerFade)
+    },
   }
 }
 
-async function rainbow(light: Light, elapsed: number) {
-  const phase = elapsed % 60
-  await light.fade({ color: hs(phase * 6, 90) })
-  let hue = 120 * (1 + Math.floor(phase / 20))
-  let duration = 20 - (phase % 20)
-  while (true) {
-    await light.fade({ color: hs(hue, 90) }, duration)
-    hue = (hue + 120) % 360
-    duration = 20
-  }
-}
+// Oklab gain cubes into linear light.
+const levels = [Math.cbrt(0.2), Math.cbrt(0.8)]
+const hues = [0, 60, 120, 180, 240, 300].map((hue) => hsb(hue, 0.9))
+const breathe = (time: number) => mix(black, kelvin(5000), cycle<number>(levels, 30, time, lerp))
+const spectrum = (time: number) =>
+  mix(black, cycle<Color>(hues, 10, time, lerp), cycle<number>(levels, 30, time, lerp))
 
-animation({
-  id: "breathe",
-  name: "Breathe",
-  async run({ light, now }) {
-    await breathe(light, now())
-  },
-})
-
-animation({
-  id: "spectrum",
-  name: "Spectrum",
-  async run({ light, now }) {
-    const elapsed = now()
-    await Promise.all([breathe(light, elapsed), rainbow(light, elapsed)])
-  },
-})
+animation({ id: "breathe", name: "Breathe", run: breathe(0), resume: breathe })
+animation({ id: "spectrum", name: "Spectrum", run: spectrum(0), resume: spectrum })

@@ -41,7 +41,7 @@ async def test_motion_and_doorbell_rejoin_uninterrupted_lamp(
     await action("request", "hall_motion", source="motion", brightness_pct=90, ttl=7)
     await advance_to(19)
     await action("inhibit", "movie", sources=["motion"])
-    assert study.brightness == 150  # Join 59% at t=19.5.
+    assert study.brightness == 135  # Join the rising Oklab fade at t=19.5.
     await advance_to(20)
     await action("release", "movie")
     assert study.brightness == 230
@@ -51,8 +51,8 @@ async def test_motion_and_doorbell_rejoin_uninterrupted_lamp(
 
     await advance_to(25)  # Motion expires underneath the pulse.
     await advance_to(26)
-    assert hass.states.get("light.study").attributes["brightness"] == 184
-    assert study.brightness == 186  # Join 73% at t=26.5.
+    assert hass.states.get("light.study").attributes["brightness"] == 175
+    assert study.brightness == 179  # Join 70% at t=26.5.
     await advance_to(26.5)
     assert study.brightness == hall.brightness == 204
     assert study.calls[-1][1]["transition"] == 3.5

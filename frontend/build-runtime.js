@@ -36,3 +36,13 @@ await build({
   target: "es2022",
   outfile: "../custom_components/lightflow/engine.js",
 })
+
+await build({
+  entryPoints: ["../engine/animation/sdk.ts"],
+  bundle: true,
+  minify: true,
+  platform: "neutral",
+  format: "esm",
+  target: "es2022",
+  outfile: dir + "v1.js",
+})

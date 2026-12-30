@@ -22,6 +22,7 @@ from .const import (
     CONF_MAPPINGS,
     CONF_MEMBERS,
     DEFAULT_TRANSITION,
+    SCENES,
 )
 from .curves import CURVES, FIELDS
 from .output import async_send, available, observe
@@ -157,11 +158,7 @@ class Controller:
         async with self._lock:
             if self._closed:
                 return
-            if alarm is not None and (
-                self._timer is not alarm
-                or self.playback
-                and self in self.playback.seeding
-            ):
+            if alarm is not None and self._timer is not alarm:
                 return
             starting = event["type"] == "scene"
             if run and run is not (
@@ -200,8 +197,12 @@ class Controller:
                 self.playback = None
             if starting and scene:
                 self.playback = run
-            if self.stored and self.stored.get("scene"):
-                self.stored["scene"]["start"] = self.playback.epoch
+            if self.stored and scene and scene["effect"] in SCENES:
+                self.stored["scene"] = {
+                    "key": scene["key"],
+                    "preset": scene["effect"],
+                    "start": self.playback.epoch,
+                }
             if display := result.get("display"):
                 self._schedule(state["wake"])
                 self.publish(display, context)

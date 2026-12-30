@@ -57,7 +57,7 @@ type RGB = [number, number, number]
 // Match homeassistant.util.color's Helland estimate and Wide RGB D65 matrices.
 // Keep full precision for relative gains. Only the xy conversions pass through
 // the same 8-bit RGB steps as HA.
-function whiteRGB(kelvin: number): RGB {
+export function whiteRGB(kelvin: number): RGB {
   const t = clamp(kelvin, 1000, 40000) / 100
   return [
     t <= 66 ? 255 : clamp(329.698727446 * (t - 60) ** -0.1332047592, 0, 255),
@@ -98,7 +98,7 @@ function rgb([hue, saturation]: HS): RGB {
   }
 }
 
-function hs(r: number, g: number, b: number): HS {
+export function hs(r: number, g: number, b: number): HS {
   const high = Math.max(r, g, b)
   const span = high - Math.min(r, g, b)
   if (!span) return [0, 0]
@@ -109,8 +109,8 @@ function hs(r: number, g: number, b: number): HS {
   return [round(mod(h / 6, 1) * 360, 3), round((span / high) * 100, 3)]
 }
 
-function linear(channel: number) {
-  const c = channel / 255
+/** Decode one normalized sRGB channel to linear light. */
+export function linear(c: number) {
   return c > 0.04045 ? ((c + 0.055) / 1.055) ** 2.4 : c / 12.92
 }
 
@@ -118,9 +118,9 @@ export function asXY(color: Color): XY {
   if (typeof color !== "number" && "x" in color) return color
   const [red, green, blue] =
     typeof color === "number" ? whiteRGB(color) : (rgb(color).map((c) => round(c * 255)) as RGB)
-  const r = linear(red),
-    g = linear(green),
-    b = linear(blue)
+  const r = linear(red / 255),
+    g = linear(green / 255),
+    b = linear(blue / 255)
   const x = r * 0.664511 + g * 0.154324 + b * 0.162028
   const y = r * 0.283881 + g * 0.668433 + b * 0.047685
   const z = r * 0.000088 + g * 0.07231 + b * 0.986039
@@ -128,7 +128,7 @@ export function asXY(color: Color): XY {
   return { x: round(x / sum, 3), y: round(y / sum, 3) }
 }
 
-function gamma(c: number) {
+export function gamma(c: number) {
   return c <= 0.0031308 ? Math.max(0, 12.92 * c) : 1.055 * c ** (1 / 2.4) - 0.055
 }
 

@@ -119,6 +119,16 @@ play:
             - breathe
             - spectrum
             - warm_double_pulse
+    transition:
+      name: Transition
+      description: Seconds to blend into the running animation. Does not affect notification pulses.
+      selector:
+        number:
+          min: 0
+          max: 6553
+          step: 0.1
+          mode: box
+          unit_of_measurement: s
     wake:
       name: Wake
       description: Allow warm_double_pulse to wake a lamp that is currently off.
@@ -165,3 +175,13 @@ animate:
           max: 10
           step: 0.1
           mode: box
+    transition:
+      name: Transition
+      description: Seconds to blend into the running animation, independent of playback speed.
+      selector:
+        number:
+          min: 0
+          max: 6553
+          step: 0.1
+          mode: box
+          unit_of_measurement: s
