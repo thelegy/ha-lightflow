@@ -10,6 +10,8 @@ export interface SceneCurve {
   readonly duration: number
   readonly points: Points<Color>
   readonly mapping?: Mapping
+  // A nonlinear composite mapping must precede entry and any overlaid pulse.
+  readonly mappedEntry?: { mapping: Mapping; entry: Entry; pulse?: Points<number> }
   readonly continuous?: boolean
 }
 
@@ -19,7 +21,13 @@ export function levelOf(color: Color, mapping?: Mapping) {
 }
 
 export function colorAt(c: SceneCurve, now: number) {
-  return at(c.points, c.duration ? (now - c.start) / c.duration : 1)
+  const t = c.duration ? (now - c.start) / c.duration : 1
+  const color = at(c.points, t)
+  if (!c.mappedEntry) return color
+  const { mapping, entry, pulse } = c.mappedEntry
+  const target = atLevel(color, levelOf(color, mapping))
+  const mixed = interpolate(entry.from, target, weightAt(entry, now))
+  return pulse ? interpolate(mixed, kelvin(2700), at(pulse, t)) : mixed
 }
 
 /** A finished animation holds its own final value, even under another owner. */
@@ -38,6 +46,10 @@ export interface Entry {
   readonly from: Color
 }
 
+function weightAt(entry: Entry, t: number) {
+  return clamp((t - entry.start) / (entry.end - entry.start))
+}
+
 function atLevel(c: Color, level: number): Color {
   // Keep the original Oklab point when no brightness override is needed.
   if (level === intensity(c)) return c
@@ -48,7 +60,7 @@ function atLevel(c: Color, level: number): Color {
 /** Freeze the unadjusted light once, before replacing the outgoing request. */
 export function currentColor({ sceneColor, color, level }: Frame): Color {
   if (!level) return black
-  if (sceneColor) return atLevel(sceneColor, level)
+  if (sceneColor && peak(sceneColor) > 0) return atLevel(sceneColor, level)
   if (typeof color === "number") return kelvin(clamp(color, 1000, 10000), level)
   if ("x" in color) return xy(color.x, color.y, level)
   return hsb(color[0], color[1] / 100, level)
@@ -58,14 +70,12 @@ export function currentColor({ sceneColor, color, level }: Frame): Color {
 export function crossfade(base: SceneCurve, entry: Entry, now: number): SceneCurve {
   const stop = base.start + base.duration
   const end = stop > now ? Math.min(stop, entry.end) : entry.end
-  const weight = (t: number) => (t - entry.start) / (entry.end - entry.start)
   const target = portion(base, now, end)
-  // The outgoing light already includes its previous composite mapping.
-  const mapped = base.mapping
-    ? (target.map((c) => atLevel(c, levelOf(c, base.mapping))) as [Color, ...Color[]])
-    : target
-  const points = blend([entry.from], mapped, [weight(now), weight(end)])
-  return { start: now, duration: end - now, points, continuous: true }
+  const curve = { start: now, duration: end - now, continuous: true }
+  if (base.mapping)
+    return { ...curve, points: target, mappedEntry: { mapping: base.mapping, entry } }
+  const points = blend([entry.from], target, [weightAt(entry, now), weightAt(entry, end)])
+  return { ...curve, points }
 }
 
 // The default two-second pulse overlays warm white on the still-running scene.
@@ -80,6 +90,9 @@ export function notify(base: SceneCurve, start: number, now: number): SceneCurve
   )
   const weight = (t: number) =>
     weights[i]! + (weights[i + 1]! - weights[i]!) * clamp((t - start) / interval - i)
-  const points = blend(portion(base, now, end), [kelvin(2700)], [weight(now), weight(end)])
-  return { start: now, duration: end - now, points, mapping: base.mapping }
+  const pulse: Points<number> = [weight(now), weight(end)]
+  const points = portion(base, now, end)
+  const curve = { start: now, duration: end - now, mapping: base.mapping }
+  if (base.mappedEntry) return { ...curve, points, mappedEntry: { ...base.mappedEntry, pulse } }
+  return { ...curve, points: blend(points, [kelvin(2700)], pulse) }
 }

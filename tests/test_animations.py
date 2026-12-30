@@ -574,7 +574,7 @@ async def test_effect_picker_discovers_and_refreshes_collections(
     path = directory / "ocean.ts"
     path.write_text(OCEAN.read_text())
     bulb = await add_bulb("light.desk", brightness=128)
-    await add_lamp(bulb)
+    await add_lamp(bulb, default_transition=0)
 
     def effects():
         return hass.states.get("light.study").attributes["effect_list"]
@@ -595,7 +595,7 @@ async def test_effect_picker_discovers_and_refreshes_collections(
         assert hass.states.get("light.study").attributes["effect"] == effect
 
     await select("ocean/tide")
-    assert bulb.brightness == pytest.approx(67, abs=1)
+    assert hass.states.get("light.study").attributes["brightness"] == 51
     await select("off")
     await select("spectrum")
     path.unlink()

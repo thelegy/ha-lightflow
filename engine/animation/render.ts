@@ -4,13 +4,30 @@ import { memberColor, type Adjustments, type Command, type Member } from "../out
 import { sample, type Demand } from "../timing.ts"
 import { at, interpolate, type Points } from "./bernstein.ts"
 import { chromaticity, hueSaturation, kelvin, normalize, peak, black, type Color } from "./color.ts"
-import { levelOf, portion, type SceneCurve } from "./scene.ts"
+import { colorAt, levelOf, portion, type SceneCurve } from "./scene.ts"
 
 export const COMMAND_GAP = 0.05
 // Keep some bandwidth for interruptions. Short authored transitions can be
 // faster, but approximation alone should not consume the whole dispatch budget.
 const APPROXIMATIONS_PER_SECOND = 5
 const neutral = kelvin(5000)
+
+function shiftColor(c: Color, temperature: number): Color {
+  if (temperature === 5000) return c
+  const warm = kelvin(temperature)
+  const { color, scale } = normalize(c)
+  const shifted = {
+    L: color.L,
+    a: color.a + color.L * (warm.a / warm.L - neutral.a / neutral.L),
+    b: color.b + color.L * (warm.b / warm.L - neutral.b / neutral.L),
+  }
+  const before = peak(color),
+    after = peak(shifted)
+  if (before <= 0 || after <= 0) return c
+  const result = interpolate(black, shifted, Math.cbrt(before / after) * scale)
+  // Keep the original control if the shifted one cannot be represented.
+  return [result.L, result.a, result.b].every(Number.isFinite) ? result : c
+}
 
 // Warm each control at its time and dimming level. Normalize the resulting
 // color so that a change in white point does not also drive the dimmer.
@@ -25,20 +42,7 @@ export function redshift(
   return p.map((c, i) => {
     const offset = (seconds * i) / Math.max(1, p.length - 1)
     const temperature = shift.whiteAt(level(c, offset), offset)
-    if (temperature === 5000) return c
-    const warm = kelvin(temperature)
-    const { color, scale } = normalize(c)
-    const shifted = {
-      L: color.L,
-      a: color.a + color.L * (warm.a / warm.L - neutral.a / neutral.L),
-      b: color.b + color.L * (warm.b / warm.L - neutral.b / neutral.L),
-    }
-    const before = peak(color),
-      after = peak(shifted)
-    if (before <= 0 || after <= 0) return c
-    const result = interpolate(black, shifted, Math.cbrt(before / after) * scale)
-    // Keep the original control if the shifted one cannot be represented.
-    return [result.L, result.a, result.b].every(Number.isFinite) ? result : c
+    return shiftColor(c, temperature)
   }) as [Color, ...Color[]]
 }
 
@@ -140,14 +144,15 @@ export function planCurve(
   const levelAt = (c: Color, dt: number) =>
     level === undefined ? levelOf(c, curve.mapping) : sample(level, now + dt)[0]
   const points = portion(curve, now, now + horizon)
-  const p = override?.color === undefined ? redshift(points, horizon, shift, levelAt) : points
+  const adjust = override?.color === undefined && shift.adaptive
+  const p = adjust && !curve.mappedEntry ? redshift(points, horizon, shift, levelAt) : points
   function device(t: number): Target {
-    const c = at(p, t)
     const dt = t * horizon
+    const c = curve.mappedEntry ? colorAt(curve, now + dt) : at(p, t)
     const value = levelAt(c, dt)
     const tint = override?.color
     return target(
-      c,
+      adjust && curve.mappedEntry ? shiftColor(c, shift.whiteAt(value, dt)) : c,
       member,
       value,
       tint !== undefined && shift.adaptive ? shift.colorAt(tint, value, dt) : tint,
@@ -161,7 +166,7 @@ export function planCurve(
   let budget = Math.max(1, Math.floor(horizon * APPROXIMATIONS_PER_SECOND + 1e-8))
   // A short flash whose endpoints match would disappear as one command.
   // Reserve two legs when the device gap allows a visible turning point.
-  if (budget === 1 && horizon >= 2 * COMMAND_GAP && p.length > 2) {
+  if (budget === 1 && horizon >= 2 * COMMAND_GAP && (p.length > 2 || curve.mappedEntry)) {
     const end = device(1)
     if (error(from, end, end, 0) < 0.025 && error(device(0.5), from, end, 0.5) > 0.025) budget = 2
   }

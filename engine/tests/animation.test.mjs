@@ -459,6 +459,16 @@ test("entry blends from an in-flight fade through the last held color unless exp
   almost(down.state.wake, 1.3)
 })
 
+test("entry maps the incoming brightness before mixing across a composite threshold", () => {
+  const room = { ...rig, members: [{ ...lamp, on: true, brightness: 255, color: [0, 0] }] }
+  const clip = { ...scene([black, white], 1), mapping: { start: 50 } }
+  const first = step(null, room, 0, clip)
+  // The target stays black below 50%, so only the outgoing white contributes.
+  const [cmd] = first.commands
+  assert.ok(cmd.duration > 0 && cmd.duration ** 3 < 0.5)
+  assert.equal(cmd.brightness, Math.round(255 * (1 - cmd.duration) ** 3))
+})
+
 test("returning to a curve during the command gap keeps the original join deadline", () => {
   const bg = step(null, rig, 0, { ...scene([black, white], 2), transition: 0 })
   const blocked = step(bg.state, rig, 1, { type: "request", source: "blackout", key: "dark" })

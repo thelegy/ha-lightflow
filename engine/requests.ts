@@ -135,6 +135,12 @@ function resolvedLevel(demands: Demand[], now: number) {
   return resolve(winners(demands, now), now).level
 }
 
+// Never freeze a temporary pulse into a new underlying scene or manual target.
+function underlying(demands: Demand[], now: number) {
+  const base = demands.filter((d) => d.source !== "notification")
+  return resolve(winners(base, now), now)
+}
+
 function manual(
   intent: Intent,
   now: number,
@@ -142,9 +148,7 @@ function manual(
   duration: number,
 ) {
   const demands = active(intent, now)
-  // Stopping a scene during a pulse must not freeze the pulse's brightness.
-  const underlying = demands.filter((d) => d.source !== "notification")
-  const current = resolvedLevel(underlying, now)
+  const current = underlying(demands, now).level
   const previous = find(intent, "manual")
   let level = edit.level
   if (edit.stopScene && intent.scene) {
@@ -277,7 +281,7 @@ export function apply(intent: Intent, now: number, edit: Edit, defaultTransition
       if (!Number.isFinite(duration) || duration < 0) throw new RangeError("Invalid transition")
       const scene: Scene = { key, effect: edit.effect, mapping: edit.mapping }
       if (duration) {
-        const from = currentColor(estimate(intent, now))
+        const from = currentColor(underlying(active(intent, now), now))
         scene.entry = { start: now, end: now + duration, from }
       }
       startScene(intent, scene, keep)
