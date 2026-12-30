@@ -46,7 +46,7 @@ export interface Demand {
   readonly switchAt?: number
   readonly color?: Color
   /** Manual tint while the scene independently supplies brightness. */
-  readonly colorFade?: SceneCurve
+  readonly colorFade?: SceneCurve & { readonly manualFrom?: Color }
   readonly until?: number
 }
 

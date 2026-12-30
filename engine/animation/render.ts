@@ -1,10 +1,11 @@
+import type { Color as LampColor } from "../color.ts"
 import { brightness, ramp } from "../layout.ts"
 import { clamp, mod, round } from "../math.ts"
 import { memberColor, type Adjustments, type Command, type Member } from "../output.ts"
 import { sample, type Demand } from "../timing.ts"
 import { at, interpolate, type Points } from "./bernstein.ts"
 import { chromaticity, hueSaturation, kelvin, normalize, peak, black, type Color } from "./color.ts"
-import { colorAt, levelOf, portion, type SceneCurve } from "./scene.ts"
+import { colorAt, levelOf, portion, tintColor, type SceneCurve } from "./scene.ts"
 
 export const COMMAND_GAP = 0.05
 // Keep some bandwidth for interruptions. Short authored transitions can be
@@ -153,9 +154,24 @@ export function planCurve(
     const c = curve.composite ? colorAt(curve, now + dt) : at(p, t)
     const value = levelAt(c, dt)
     let tint = override?.color
-    // Keep the manual color mode and its adaptive correction through the
-    // whole transition, including the last command.
     if (fade && tint !== undefined && now + dt < tintEnd) {
+      // Kelvin cannot represent the colored part of a transition. When
+      // changing modes, adjust each endpoint in its own mode before mixing.
+      const from = fade.manualFrom
+      if (
+        (member.xy || member.chromatic) &&
+        (typeof from === "number") !== (typeof tint === "number")
+      ) {
+        const adjusted = (color: LampColor) => {
+          const output = shift.adaptive ? shift.colorAt(color, value, dt) : color
+          return tintColor(memberColor(member, output) ?? output)
+        }
+        let start = fade.points[0]
+        if (from !== undefined) start = adjusted(from)
+        else if (shift.adaptive) start = shiftColor(start, shift.whiteAt(value, dt))
+        const point = interpolate(start, adjusted(tint), (now + dt - fade.start) / fade.duration)
+        return target(point, member, value)
+      }
       const point = colorAt(fade, now + dt)
       tint =
         typeof tint === "number"

@@ -1,6 +1,6 @@
 import { MAX_DEGREE, type Points } from "./animation/bernstein.ts"
 import type { Color as AnimationColor } from "./animation/color.ts"
-import { colorAt, crossfade, currentColor, type Entry } from "./animation/scene.ts"
+import { colorAt, crossfade, currentColor, tintColor, type Entry } from "./animation/scene.ts"
 import type { Color } from "./color.ts"
 import { type Mapping } from "./layout.ts"
 import {
@@ -193,8 +193,9 @@ function manual(
   let colorFade: Demand["colorFade"]
   if (intent.scene && target === undefined && edit.color !== undefined && duration) {
     const from = currentColor({ ...frame, level: 1 })
-    const to = currentColor({ sceneColor: undefined, color: edit.color, level: 1 })
-    colorFade = { start: now, duration, points: [from, to] }
+    const to = tintColor(edit.color)
+    const manualFrom = frame.sceneColor ? undefined : frame.color
+    colorFade = { start: now, duration, points: [from, to], manualFrom }
   }
   release(intent, "manual")
   intent.requests.push({

@@ -1,4 +1,5 @@
 import { brightness, ramp, type Mapping } from "../layout.ts"
+import type { Color as LampColor } from "../color.ts"
 import { clamp } from "../math.ts"
 import type { Frame } from "../timing.ts"
 import { at, blend, interpolate, split, type Points } from "./bernstein.ts"
@@ -58,13 +59,13 @@ function atLevel(c: Color, level: number): Color {
 }
 
 /** Freeze the unadjusted light once, before replacing the outgoing request. */
-export function currentColor({
-  sceneColor,
-  color,
-  level,
-}: Pick<Frame, "sceneColor" | "color" | "level">): Color {
+export function currentColor({ sceneColor, color, level }: Frame): Color {
   if (!level) return black
   if (sceneColor && peak(sceneColor) > 0) return atLevel(sceneColor, level)
+  return tintColor(color, level)
+}
+
+export function tintColor(color: LampColor, level = 1): Color {
   if (typeof color === "number") return kelvin(clamp(color, 1000, 10000), level)
   if ("x" in color) return xy(color.x, color.y, level)
   return hsb(color[0], color[1] / 100, level)

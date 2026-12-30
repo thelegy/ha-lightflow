@@ -497,10 +497,18 @@ test("manual tint reaches its deadline across a scene's shorter brightness fades
   assert.equal(plan.commands[0].brightness, Math.round(255 * 0.8 ** 3))
 
   // With adaptive lighting, a repeated manual primary stays pure as the scene brightens.
-  const adaptive = { members: [lamp] }
+  const adaptive = { members: [{ ...lamp, kelvin: [2700, 6500] }] }
   const green = { type: "manual", color: [120, 100], transition: 0 }
   const rising = step(null, adaptive, 0, { ...scene([black, white], 2), transition: 0 })
   const set = step(rising.state, adaptive, 0.4, green)
   const repeated = step(set.state, adaptive, 0.6, { ...green, transition: 1 })
   assert.deepEqual(repeated.commands[0].color, green.color)
+
+  // A cue boundary 100 ms into a fade from red to warm white still needs color.
+  const held = step(null, adaptive, 0, { ...scene([red], 1), transition: 0 })
+  const warm = step(held.state, adaptive, 0.9, { type: "manual", color: 2700, transition: 1 })
+  assert.ok(warm.commands[0].color.x > 0.6)
+  const finish = step(warm.state, adaptive, 1, tick)
+  assert.equal(finish.commands[0].color, 2700)
+  almost(finish.commands[0].duration, 0.9)
 })
