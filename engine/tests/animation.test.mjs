@@ -495,4 +495,12 @@ test("manual tint reaches its deadline across a scene's shorter brightness fades
   almost(plan.state.wake, 1.6)
   assert.equal(plan.commands[0].color, 3000)
   assert.equal(plan.commands[0].brightness, Math.round(255 * 0.8 ** 3))
+
+  // With adaptive lighting, a repeated manual primary stays pure as the scene brightens.
+  const adaptive = { members: [lamp] }
+  const green = { type: "manual", color: [120, 100], transition: 0 }
+  const rising = step(null, adaptive, 0, { ...scene([black, white], 2), transition: 0 })
+  const set = step(rising.state, adaptive, 0.4, green)
+  const repeated = step(set.state, adaptive, 0.6, { ...green, transition: 1 })
+  assert.deepEqual(repeated.commands[0].color, green.color)
 })

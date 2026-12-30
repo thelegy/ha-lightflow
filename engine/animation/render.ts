@@ -152,15 +152,18 @@ export function planCurve(
     const dt = t * horizon
     const c = curve.composite ? colorAt(curve, now + dt) : at(p, t)
     const value = levelAt(c, dt)
-    if (fade && now + dt < tintEnd) {
-      const tint = colorAt(fade, now + dt)
-      return target(
-        shift.adaptive ? shiftColor(tint, shift.whiteAt(value, dt)) : tint,
-        member,
-        value,
-      )
+    let tint = override?.color
+    // Keep the manual color mode and its adaptive correction through the
+    // whole transition, including the last command.
+    if (fade && tint !== undefined && now + dt < tintEnd) {
+      const point = colorAt(fade, now + dt)
+      tint =
+        typeof tint === "number"
+          ? temperature(point, [1000, 10000])
+          : "x" in tint
+            ? chromaticity(point)
+            : hueSaturation(point)
     }
-    const tint = override?.color
     return target(
       adjust && curve.composite ? shiftColor(c, shift.whiteAt(value, dt)) : c,
       member,
