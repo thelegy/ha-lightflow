@@ -185,8 +185,7 @@ function curveTargets(
     const { from, to, seconds } = plan
     // A discontinuity belongs to the new interval. Leave the logical clock
     // running during the device gap and replan the remainder on the next tick.
-    const entering =
-      owner.source === "scene" && (!old || (!curve.continuous && old.at < curve.start))
+    const entering = owner.source === "scene" && !curve.continuous && (!old || old.at < curve.start)
     const jump = old
       ? old.end > now || old.brightness !== from.brightness || !sameColor(old.color, from.color)
       : member.on || from.brightness !== 0
@@ -313,12 +312,17 @@ function plan(previous: State, output: Outputs, lamp: Lamp, change: Change): Pla
     const visible =
       cues?.length && (owners.level?.source === "scene" || owners.color?.source === "scene")
     let join = change.type === "edit" ? change.transition : undefined
-    if (visible && change.type === "scene") {
-      join = joinTime
-      // Don't let the entry fade swallow a short opening flash.
-      const cue = cues.at(-1)!
-      if (!change.resume && cue.duration && cue.at + cue.duration <= now + join) join = 0
-    } else if (visible && cues.some((cue) => !cue.duration)) join = 0
+    if (visible) {
+      if (change.type === "scene") {
+        if (change.resume) join = joinTime
+        else if (!intent.scene?.entry) join = 0
+      } else if (cues.some((cue) => !cue.duration) && now >= (intent.scene?.entry?.end ?? 0)) {
+        join = 0
+      } else if (rejoin && owners.level === owners.color && owners.level?.curve?.continuous) {
+        // An override can expire on the same tick as a stitched scene cue.
+        join = joinTime
+      }
+    }
 
     // A switch crossing or a renewal behind a solar fade must leave the
     // running native segment alone, including its original endpoint.
@@ -338,10 +342,8 @@ function plan(previous: State, output: Outputs, lamp: Lamp, change: Change): Pla
       state.followingSun = previous.followingSun
     } else {
       if (blackout) join = 0
-      else if (join === undefined) {
-        // An override can expire on the same tick as a stitched scene cue.
-        const stitched = owners.level === owners.color && owners.level?.curve?.continuous
-        if (rejoin && (!visible || stitched)) join = joinTime
+      else if (!visible && join === undefined) {
+        if (rejoin) join = joinTime
         else if (change.type === "edit" && !frame.animated) join = 0
       }
       // An off or brightness-only lamp has no scene tint to render.
@@ -356,6 +358,14 @@ function plan(previous: State, output: Outputs, lamp: Lamp, change: Change): Pla
     wake = state.nativeWake ?? Infinity
   }
   if (fixed.length) wake = Math.min(wake, steadyTargets(output, fixedOwners, fixed))
+  // HA hides effects while off. Report the lowest on level while a scene
+  // is already fading up from black but its current level is still zero.
+  if (
+    !state.brightness &&
+    frame.owner === intent.scene?.key &&
+    fading.some((m) => sent.get(m.id)?.brightness)
+  )
+    state.brightness = 1
   state.wake = deadline(wake)
   state.sent = [...sent.values()]
   return { state, commands: output.commands }

@@ -53,7 +53,9 @@ Only dimmers advertising native transitions play scenes and notifications. For o
 
 Animations produce timed Bézier curves in Oklab. The engine holds the final color until the next curve, replacement or release. Manual brightness ramps remain linear.
 
-Bundled and user animations share the same entry and return fades. When a scene controls both channels, the lamp makes one native transition to the scene value at the join deadline, bounded by the current cue and the device transition limit. The animation clock keeps running. On a fresh start, if the entry fade would consume the first timed cue, the lamp applies its starting value immediately. A command still in flight cannot establish that the lamp has reached that value.
+Bundled and user animations start immediately. The engine captures the current estimated color before replacing the old request and blends it with the running scene using a linear Oklab mix weight. One transition spans all incoming cues, including a final held endpoint. The command can override the default duration, including setting it to zero. A command still in flight cannot establish that the lamp has reached its destination.
+
+On restore or after an override, a lamp following both scene channels makes one native transition to the scene value at the return deadline, bounded by the current cue and the device transition limit. The animation clock keeps running.
 
 [controller.ts](engine/controller.ts) returns an absolute monotonic deadline or null for idle. The HA host reconciles a single alarm per lamp. It wakes for relevant keyframes, request deadlines, member ramp boundaries, switch thresholds and duration caps. The planner samples the outgoing owners at each fade endpoint. A held request retains its base color and level up to its expiry. The next callback resolves the new winners.
 

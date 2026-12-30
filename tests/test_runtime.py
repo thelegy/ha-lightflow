@@ -237,7 +237,7 @@ async def test_same_key_replacement_and_lookahead_failure(
     now = round(hass.loop.time())
     monkeypatch.setattr(hass.loop, "time", lambda: now)
     lamp = entry.runtime_data
-    run = {"key": "shared", "collection": "test", "animation": "run"}
+    run = {"key": "shared", "collection": "test", "animation": "run", "transition": 0}
     await call(hass, "lightflow.animate", **run)
     old = lamp.playback
     await call(hass, "lightflow.animate", **run)

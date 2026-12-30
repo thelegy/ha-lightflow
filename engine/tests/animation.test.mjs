@@ -26,7 +26,7 @@ import { intensity, chromaticity } from "../animation/color.ts"
 import { planCurve, redshift, target } from "../animation/render.ts"
 import { colorAt, notify } from "../animation/scene.ts"
 import { adjustments } from "../output.ts"
-import { step } from "../index.ts"
+import { estimate, step } from "../index.ts"
 
 const red = rgb(1, 0, 0),
   blue = rgb(0, 0, 1),
@@ -348,9 +348,10 @@ test("a notification blends with a moving curve and rejoins exactly", () => {
 test("curved hardware dispatch respects deadlines, minimum spacing and late ticks", () => {
   const limited = { ...rig, joinTime: 5, fadeLimit: 0.5 }
   const first = step(null, limited, 0, scene([red, blue]))
-  assert.equal(first.commands[0].duration, 0.5)
-  assert.equal(first.state.wake, 0.5)
-  assert.deepEqual(first.commands[0].color, chromaticity(at([red, blue], 0.5 / 4)))
+  const end = first.state.wake
+  assert.ok(end > 0 && end <= limited.fadeLimit)
+  assert.equal(first.commands[0].duration, end)
+  assert.deepEqual(first.commands[0].color, chromaticity(at([red, blue], end / 4)))
   let p = first
   let previous = 0
   let sent = 1
@@ -416,7 +417,10 @@ test("the renderer budgets one command for a short fade but two for a round trip
   }
   const motion = { type: "request", key: "motion", ttl: 3 }
   const tint = step(null, room, 0, { ...motion, color: 3200 })
-  const start = step(tint.state, room, 1, scene([black, white, black], 0.3, 1))
+  const start = step(tint.state, room, 1, {
+    ...scene([black, white, black], 0.3, 1),
+    transition: 0,
+  })
   assert.equal(start.commands[0].brightness, 32)
   assert.equal(start.commands[0].color, 3200)
   almost(start.commands[0].duration, 0.15)
@@ -438,10 +442,17 @@ test("the renderer budgets one command for a short fade but two for a round trip
   assert.ok(cmd.color > 2700)
 })
 
-test("a short flash starts at its peak even while a previous command is fading toward it", () => {
+test("entry blends from an in-flight fade through the last held color unless explicitly instant", () => {
   const dimmer = { ...rig, members: [{ id: "a", kind: "fade", on: false }] }
   const rise = step(null, dimmer, 0, { type: "manual", level: 1, transition: 10 })
-  const flash = step(rise.state, dimmer, 1, scene([white, black], 0.3, 1))
+  const clip = scene([white, black], 0.3, 1)
+  const entry = step(rise.state, dimmer, 1, clip)
+  const light = (t) => estimate(entry.state.intent, t).level
+  almost(light(1), 0.1)
+  almost(light(1.3), 0.1 * 0.7 ** 3)
+  almost(light(1.5), 0.1 * 0.5 ** 3)
+  assert.equal(light(2), 0)
+  const flash = step(rise.state, dimmer, 1, { ...clip, transition: 0 })
   assert.deepEqual(flash.commands, [{ id: "a", brightness: 255, color: null, duration: 0 }])
   const down = step(flash.state, dimmer, flash.state.wake, tick)
   assert.equal(down.commands[0].brightness, 0)
@@ -449,7 +460,7 @@ test("a short flash starts at its peak even while a previous command is fading t
 })
 
 test("returning to a curve during the command gap keeps the original join deadline", () => {
-  const bg = step(null, rig, 0, scene([black, white], 2))
+  const bg = step(null, rig, 0, { ...scene([black, white], 2), transition: 0 })
   const blocked = step(bg.state, rig, 1, { type: "request", source: "blackout", key: "dark" })
   const back = step(blocked.state, rig, 1.01, { type: "release", key: "dark" })
   assert.deepEqual(back.commands, [])

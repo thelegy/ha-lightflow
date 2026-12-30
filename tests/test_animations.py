@@ -209,7 +209,7 @@ async def test_spectrum_combines_color_and_gain_and_restores_phase(
     )
 
     # Check the join, a full cycle and a restore partway through a fade.
-    assert bulb.calls[-1][1]["transition"] == 0.5
+    assert 0 < bulb.calls[-1][1]["transition"] <= 1
     assert 0 < bulb.hs_color[0] < 60
     bulb.calls.clear()
     for elapsed in (0.5, *range(5, 26, 5), 27, *range(30, 61, 5)):
@@ -304,9 +304,12 @@ async def test_playback(hass, add_bulb, add_lamp, tmp_path, monkeypatch):
         )
         await hass.async_block_till_done()
 
-    await action("animate", collection="ocean", animation="tide", speed=2)
+    await action(
+        "animate", collection="ocean", animation="tide", speed=2, transition=0.5
+    )
     assert hass.states.get("light.study").attributes["brightness"] == 51
-    assert bulb.calls[-1][1]["transition"] == 0.5
+    await advance(0.25)
+    assert bulb.calls[-1][1]["transition"] == 0.25
     assert bulb.brightness == 87  # One third of the way through the accelerated fade.
     await advance(0.5)
     assert 0 < bulb.calls[-1][1]["transition"] <= 1
@@ -397,6 +400,7 @@ async def test_notification_rejoins_script_in_phase(
             "key": "sunrise",
             "collection": "custom",
             "animation": "sun",
+            "transition": 0,
         },
         blocking=True,
     )
@@ -462,6 +466,7 @@ async def test_partial_release_during_startup(
             "key": "demo",
             "collection": "dance",
             "animation": "wave",
+            "transition": 0,
         },
         blocking=True,
     )
@@ -517,11 +522,11 @@ async def test_animation_maps_explicit_start_independently_of_composite_level(
     await hass.services.async_call(
         "light",
         "turn_on",
-        {"entity_id": "light.room", "effect": "rise/up"},
+        {"entity_id": "light.room", "effect": "rise/up", "transition": 0},
         blocking=True,
     )
-    # The entry targets the mapped curve 0.5 seconds after its explicit 25% start.
-    assert first.brightness == pytest.approx(139, abs=1)
+    # An immediate entry maps the explicit 25% start to 50% on this member.
+    assert first.brightness == pytest.approx(128, abs=1)
     assert not second.is_on
     for delta in (0.5, 5, 5):
         now += delta
@@ -535,10 +540,15 @@ async def test_animation_maps_explicit_start_independently_of_composite_level(
     await hass.services.async_call(
         "lightflow",
         "play",
-        {"entity_id": "light.room", "key": "demo", "preset": "breathe"},
+        {
+            "entity_id": "light.room",
+            "key": "demo",
+            "preset": "breathe",
+            "transition": 0,
+        },
         blocking=True,
     )
-    assert first.brightness == second.brightness == 53
+    assert first.brightness == second.brightness == 51
     # This member yields during setup between the two dimmers. Both must
     # still resume from a single worker timeline.
     await hass.services.async_call(

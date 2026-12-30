@@ -1,6 +1,6 @@
 import { MAX_DEGREE, type Points } from "./animation/bernstein.ts"
 import type { Color as AnimationColor } from "./animation/color.ts"
-import { colorAt } from "./animation/scene.ts"
+import { colorAt, crossfade, currentColor, type Entry } from "./animation/scene.ts"
 import type { Color } from "./color.ts"
 import { type Mapping } from "./layout.ts"
 import {
@@ -24,7 +24,7 @@ type Batch = {
 }
 
 type Mask = { key: string; sources: readonly Source[] }
-type Scene = { key: string; effect: string; mapping?: Mapping }
+type Scene = { key: string; effect: string; mapping?: Mapping; entry?: Entry }
 
 export type Edit =
   | {
@@ -50,6 +50,7 @@ export type Edit =
       type: "scene"
       key?: string
       effect: string
+      transition?: number
       keepManual?: boolean
       resume?: boolean
       mapping?: Mapping
@@ -97,6 +98,12 @@ export function active(intent: Intent, now: number): Demand[] {
   const demands = intent.requests.filter(
     (d) => now < (d.until ?? Infinity) && !masked.has(d.source),
   )
+  const entry = intent.scene?.entry
+  if (entry && now < entry.end) {
+    const index = demands.findIndex((d) => d.source === "scene")
+    const scene = demands[index]
+    if (scene?.curve) demands[index] = { ...scene, curve: crossfade(scene.curve, entry, now) }
+  }
   if (intent.scene && intent.held) demands.push(intent.held)
   return demands
 }
@@ -266,7 +273,14 @@ export function apply(intent: Intent, now: number, edit: Edit, defaultTransition
     if (edit.type === "scene") {
       const keep =
         edit.resume || edit.keepManual || (edit.key !== undefined && manualTarget(intent) === 0)
-      startScene(intent, { key, effect: edit.effect, mapping: edit.mapping }, keep)
+      const duration = edit.resume ? 0 : (edit.transition ?? defaultTransition)
+      if (!Number.isFinite(duration) || duration < 0) throw new RangeError("Invalid transition")
+      const scene: Scene = { key, effect: edit.effect, mapping: edit.mapping }
+      if (duration) {
+        const from = currentColor(estimate(intent, now))
+        scene.entry = { start: now, end: now + duration, from }
+      }
+      startScene(intent, scene, keep)
     }
     applyCues(intent, now, edit)
     return edit

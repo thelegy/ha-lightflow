@@ -39,9 +39,9 @@
         },
         "data_description": {
           "members": "Lightflow hides the originals from automatic dashboards and area commands. Switches and on/off lights turn on above 0%.",
-          "default_transition": "Fade time for light commands without a transition. Set to zero for immediate changes. A command can override this, including with zero.",
+          "default_transition": "Fade time for light commands and new animations without a transition. Set to zero for immediate changes. A command can override this, including with zero.",
           "fade_limit": "Lightflow splits longer fades into segments. Reduce this if your lights struggle to interrupt a fade.",
-          "join_time": "How long to fade into an animation when it starts or an override ends. Set to zero for an immediate change.",
+          "join_time": "How long to rejoin a running animation after an interruption. Set to zero for an immediate change.",
           "circadian": "Warm colors as the sun goes down, including colors you choose manually.",
           "dim_to_warm": "Dimming warms whites more than pastels. Fully saturated colors keep their hue.",
           "customize": "Set a dimming range, cap the output or choose a switch threshold. Leave unchecked to keep existing settings."
@@ -71,9 +71,9 @@
         },
         "data_description": {
           "members": "Each selection creates a separate Lightflow light. Lightflow hides the originals from automatic dashboards and device or area commands. You can still target them directly.",
-          "default_transition": "Fade time for light commands without a transition. Set to zero for immediate changes. A command can override this, including with zero.",
+          "default_transition": "Fade time for light commands and new animations without a transition. Set to zero for immediate changes. A command can override this, including with zero.",
           "fade_limit": "Lightflow splits longer fades into segments. Reduce this if your lights struggle to interrupt a fade.",
-          "join_time": "How long to fade into an animation when it starts or an override ends. Set to zero for an immediate change.",
+          "join_time": "How long to rejoin a running animation after an interruption. Set to zero for an immediate change.",
           "circadian": "Warm colors as the sun goes down, including colors you choose manually.",
           "dim_to_warm": "Dimming warms whites more than pastels. Fully saturated colors keep their hue.",
           "manage_zigbee_groups": "Let Lightflow create, update and remove dedicated groups for composite lamps. This can reduce Zigbee traffic. You can opt out for individual lamps.",

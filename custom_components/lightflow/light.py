@@ -144,7 +144,15 @@ async def async_setup_entry(
 
 
 async def async_play_animation(
-    hass, entities, collection, animation, *, context, key=None, speed=1
+    hass,
+    entities,
+    collection,
+    animation,
+    *,
+    context,
+    key=None,
+    speed=1,
+    transition=None,
 ):
     """Plan a single timeline in composite order, even for an effect picker call."""
     selection = {}
@@ -174,10 +182,10 @@ async def async_play_animation(
             wrapper.command_number += 1
     targets = {w.controller: mapping for w, mapping in selection.items()}
     playback = Playback(hass.data[LIBRARY], targets, key, speed)
-    await playback.start(collection, animation, context)
+    await playback.start(collection, animation, context, transition=transition)
 
 
-async def _select_effect(entity, effect):
+async def _select_effect(entity, effect, transition):
     if effect in SCENES:
         collection, animation = None, effect
     else:
@@ -186,7 +194,12 @@ async def _select_effect(entity, effect):
         except KeyError as err:
             raise ServiceValidationError(f"Unknown Lightflow effect: {effect}") from err
     await async_play_animation(
-        entity.hass, [entity], collection, animation, context=entity._context
+        entity.hass,
+        [entity],
+        collection,
+        animation,
+        context=entity._context,
+        transition=transition,
     )
 
 
@@ -227,6 +240,7 @@ class CompositeLight(LightGroup):
                     if controller.playback and controller.playback.key == "scene":
                         await wrapper.async_turn_on(effect=EFFECT_OFF)
         elif effect is not None:
+            transition = kwargs.get(Arg.TRANSITION)
             # One timeline for every fading member. An explicit brightness
             # alongside a preset still controls the other members.
             if effect in SCENES and Arg.BRIGHTNESS in kwargs:
@@ -239,11 +253,11 @@ class CompositeLight(LightGroup):
                     kwargs.pop(Arg.EFFECT)
                     await asyncio.gather(
                         self._async_brightness(fixed, kwargs),
-                        _select_effect(self, effect),
+                        _select_effect(self, effect, transition),
                     )
                     return
             self._ramp = None
-            await _select_effect(self, effect)
+            await _select_effect(self, effect, transition)
             return
         if not self.mappings or Arg.BRIGHTNESS not in kwargs:
             self._ramp = None
@@ -441,7 +455,7 @@ class LightflowLight(LightEntity, RestoreEntity):
     async def async_turn_on(self, **kwargs: Any) -> None:
         effect = kwargs.get(Arg.EFFECT)
         if effect is not None and effect != EFFECT_OFF:
-            await _select_effect(self, effect)
+            await _select_effect(self, effect, kwargs.get(Arg.TRANSITION))
             return
         controller = self.controller
         self.command_number += 1

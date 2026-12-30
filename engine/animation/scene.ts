@@ -1,7 +1,8 @@
 import { brightness, ramp, type Mapping } from "../layout.ts"
 import { clamp } from "../math.ts"
-import { at, blend, split, type Points } from "./bernstein.ts"
-import { intensity, kelvin, type Color } from "./color.ts"
+import type { Frame } from "../timing.ts"
+import { at, blend, interpolate, split, type Points } from "./bernstein.ts"
+import { black, hsb, intensity, kelvin, peak, xy, type Color } from "./color.ts"
 
 /** One aligned, absolute-time interval in the trusted engine. */
 export interface SceneCurve {
@@ -29,6 +30,42 @@ export function portion(c: SceneCurve, start: number, end: number): Points<Color
   if (start > c.start) points = split(points, (start - c.start) / c.duration)[1]
   if (end < stop) points = split(points, clamp((end - start) / (stop - start)))[0]
   return points
+}
+
+export interface Entry {
+  readonly start: number
+  readonly end: number
+  readonly from: Color
+}
+
+function atLevel(c: Color, level: number): Color {
+  // Keep the original Oklab point when no brightness override is needed.
+  if (level === intensity(c)) return c
+  const value = peak(c)
+  return level && value > 0 ? interpolate(black, c, Math.cbrt(level / value)) : black
+}
+
+/** Freeze the unadjusted light once, before replacing the outgoing request. */
+export function currentColor({ sceneColor, color, level }: Frame): Color {
+  if (!level) return black
+  if (sceneColor) return atLevel(sceneColor, level)
+  if (typeof color === "number") return kelvin(clamp(color, 1000, 10000), level)
+  if ("x" in color) return xy(color.x, color.y, level)
+  return hsb(color[0], color[1] / 100, level)
+}
+
+/** The entry clock spans cue boundaries, including a final held endpoint. */
+export function crossfade(base: SceneCurve, entry: Entry, now: number): SceneCurve {
+  const stop = base.start + base.duration
+  const end = stop > now ? Math.min(stop, entry.end) : entry.end
+  const weight = (t: number) => (t - entry.start) / (entry.end - entry.start)
+  const target = portion(base, now, end)
+  // The outgoing light already includes its previous composite mapping.
+  const mapped = base.mapping
+    ? (target.map((c) => atLevel(c, levelOf(c, base.mapping))) as [Color, ...Color[]])
+    : target
+  const points = blend([entry.from], mapped, [weight(now), weight(end)])
+  return { start: now, duration: end - now, points, continuous: true }
 }
 
 // The default two-second pulse overlays warm white on the still-running scene.

@@ -114,7 +114,9 @@ Keep each ID (here, `evening`) stable when renaming a curve. Each segment lists 
 
 Use the new `light` entity for power, brightness, color and transitions. Select **breathe** for a minute-long loop from 20% to 80% and back, or **spectrum** to add cycling hues. Selecting the **off** effect stops the loop at the current brightness. Switching the lamp off keeps it dark until you turn it back on, even if motion fires.
 
-Set **Default transition duration** under **Reconfigure** to choose the fade time for power, brightness and color commands across all wrapped lights and composite lamps. It starts at 1 second. A command’s `transition` overrides this setting. Use `transition: 0` for an immediate change, or set the default to 0 to fade only when requested.
+Set **Default transition duration** under **Reconfigure** to choose the fade time for power, brightness, color and animation changes. It defaults to 1 second. A command’s `transition` overrides this setting, including `transition: 0` for an immediate change.
+
+Selecting an animation starts its clock immediately. The lamp blends from its current color into the moving animation. Set `transition` in seconds on `light.turn_on` with an effect, `lightflow.animate` or `lightflow.play` with a scene. **Return fade duration** controls how quickly an interrupted lamp rejoins playback. Notification pulses keep their own timing.
 
 When you set a manual fade, the dashboard shows the requested brightness immediately. A brightness step during the fade uses that destination. A color change during a fade keeps the brightness destination and uses the new command’s duration.
 
@@ -143,6 +145,7 @@ data:
   collection: ocean
   animation: wave
   speed: 1
+  transition: 2
 ```
 
 For an example of a shared background with a flash on one random lamp, copy [aurora.ts](animations/aurora.ts) into the same folder and select **aurora/sparkle**.
