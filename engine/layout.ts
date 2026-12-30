@@ -61,6 +61,11 @@ export function adopt(observed: { curve: Knot[]; brightness: number }[]): number
   return step / 255
 }
 
+/** Recover an input level for blending a previously calibrated output. */
+export function inputLevel(level: number, mapping?: Mapping) {
+  return mapping ? adopt([{ curve: ramp(mapping), brightness: level * 255 }]) : level
+}
+
 export function binary(mapping: Mapping | undefined, now: number, level: Level): [number, number] {
   const threshold = (mapping?.threshold ?? 0) / 100
   const on = (value: number) => value > 0 && round(255 * value) >= round(255 * threshold)

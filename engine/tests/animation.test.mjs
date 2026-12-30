@@ -339,10 +339,10 @@ test("a notification blends with a moving curve and rejoins exactly", () => {
   const pulse = notify(bg, 5, 5)
   const finish = notify(bg, 5, 6.6)
   for (const channel of ["L", "a", "b"]) {
-    almost(pulse.points[0][channel], colorAt(bg, 5)[channel])
-    almost(finish.points.at(-1)[channel], colorAt(bg, 7)[channel])
+    almost(colorAt(pulse, 5)[channel], colorAt(bg, 5)[channel])
+    almost(colorAt(finish, 7)[channel], colorAt(bg, 7)[channel])
   }
-  almost(pulse.points.at(-1).L, kelvin(2700).L)
+  almost(colorAt(pulse, 5.4).L, kelvin(2700).L)
 })
 
 test("curved hardware dispatch respects deadlines, minimum spacing and late ticks", () => {
@@ -406,7 +406,7 @@ test("a dimmer gets the level at the stop time and a finished curve holds its ta
 
 test("the renderer budgets one command for a short fade but two for a round trip", () => {
   const c = { start: 0, duration: 0.3, points: [blue, red, white] }
-  const plan = planCurve(c, 0, 60, adjustments(rig, 0), lamp)
+  const plan = planCurve(c, 0, 60, adjustments(rig, 0), lamp, target(blue, lamp))
   almost(plan.seconds, 0.3)
   assert.deepEqual(plan.to, target(white, lamp))
 
@@ -459,17 +459,28 @@ test("entry blends from an in-flight fade through the last held color unless exp
   almost(down.state.wake, 1.3)
 })
 
-test("entry maps the incoming brightness before mixing across a composite threshold", () => {
+test("composite calibration follows the entry mix and notification", () => {
   const room = { ...rig, members: [{ ...lamp, on: true, brightness: 255, color: [0, 0] }] }
   const clip = { ...scene([black, white], 1), mapping: { start: 50, maximum: 40 } }
   const first = step(null, room, 0, clip)
-  // The target stays black below 50%, so only the outgoing white contributes.
   const [cmd] = first.commands
-  assert.ok(cmd.duration > 0 && cmd.duration ** 3 < 0.5)
-  assert.equal(cmd.brightness, Math.round(255 * (1 - cmd.duration) ** 3))
-  // The pulse peaks at the entry deadline, independently of the scene's cap.
-  const bell = step(first.state, room, 0.6, { type: "pulse", key: "bell" })
-  almost(estimate(bell.state.intent, 1).level, 1)
+  const t = cmd.duration
+  // The incoming gain is t, its weight is t, and the outgoing gain is 1.
+  const mixed = (1 - t + t * t) ** 3
+  assert.equal(cmd.brightness, Math.round(102 * Math.max(0, 2 * mixed - 1)))
+  const bell = step(first.state, room, 0.1, { type: "pulse", key: "bell" })
+  almost(estimate(bell.state.intent, 0.5).level, 0.4)
+  const peak = step(bell.state, room, bell.state.wake, tick)
+  assert.equal(peak.commands[0].brightness, 102)
+
+  const override = step(first.state, room, 1, { type: "manual", color: [120, 100], transition: 0 })
+  const ringing = step(override.state, room, 2, { type: "pulse", key: "bell" })
+  almost(estimate(ringing.state.intent, 2.4).level, 0.4)
+
+  const high = oklab(1.5, 0.1, -0.2)
+  const pulsing = notify({ start: 0, duration: 4, points: [high], mapping: { maximum: 50 } }, 1, 1)
+  const output = planCurve(pulsing, 1, 1, adjustments(rig, 1), lamp, target(white, lamp))
+  assert.deepEqual(output.from, { brightness: 128, color: chromaticity(high) })
 })
 
 test("returning to a curve during the command gap keeps the original join deadline", () => {
@@ -519,4 +530,18 @@ test("manual tint reaches its deadline across a scene's shorter brightness fades
   const warming = step(initial.state, night, 0.3, { type: "manual", color: 3500, transition: 1 })
   const changed = step(warming.state, night, 0.9, { type: "manual", color: 3000, transition: 1 })
   assert.deepEqual(changed.commands, [])
+})
+
+test("retarget a split chromatic fade from the last native command, including mid-flight", () => {
+  const room = { members: [{ ...lamp, kelvin: [2700, 6500] }], sun: -10, fadeLimit: 0.5 }
+  const start = step(null, room, 0, { ...scene([red], 30), transition: 0 })
+  const edit = { type: "manual", color: 2700, transition: 10 }
+  let p = step(start.state, room, 1, edit)
+  for (let t = 1.5; t <= 6; t += 0.5) p = step(p.state, room, t, tick)
+  const { from, color } = p.state.sent[0]
+  const halfway = (from.color.x + color.x) / 2
+  const again = step(JSON.parse(JSON.stringify(p.state)), room, 6.25, edit)
+  almost(again.state.sent[0].from.color.x, halfway)
+  assert.ok(again.commands[0].color.x < halfway)
+  assert.ok(again.commands[0].color.x > chromaticity(kelvin(2700)).x)
 })

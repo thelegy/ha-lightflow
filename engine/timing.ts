@@ -1,6 +1,7 @@
 import { hueSaturation } from "./animation/color.ts"
 import { colorAt, levelOf, notify, type SceneCurve } from "./animation/scene.ts"
 import { DEFAULT_WHITE, type Color } from "./color.ts"
+import { brightness, ramp } from "./layout.ts"
 import { deadline } from "./math.ts"
 
 const priority = {
@@ -46,7 +47,7 @@ export interface Demand {
   readonly switchAt?: number
   readonly color?: Color
   /** Manual tint while the scene independently supplies brightness. */
-  readonly colorFade?: SceneCurve & { readonly manualFrom?: Color }
+  readonly colorEnd?: number
   readonly until?: number
 }
 
@@ -96,6 +97,23 @@ export function winners(
     if (base.level?.curve && base.level === base.color) {
       const combined = { ...level, curve: notify(base.level.curve, level.level.start, now) }
       return { level: combined, color: combined }
+    }
+    // An override on either channel makes the pulse a standalone track.
+    // Its two bookends are already wrapper levels, unlike the pulse peaks.
+    const mapping = demands.find((d) => d.source === "scene")?.curve?.mapping
+    if (mapping) {
+      const scale = ramp(mapping)
+      const maximum = brightness(scale, 1) / 255
+      const points = level.level.points.map(
+        ([t, value], i, all) =>
+          [
+            t,
+            i === 0 || i === all.length - 1
+              ? Math.min(value, maximum)
+              : brightness(scale, value) / 255,
+          ] as const,
+      )
+      level = { ...level, level: { ...level.level, points } }
     }
   }
   return { level, color }

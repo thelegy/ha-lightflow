@@ -22,7 +22,7 @@ One state per wrapper or legacy multi-output lamp. Pass a complete, validated sn
 - Dispatch `commands` once. Zero brightness means off. Serialize updates per lamp and pass unsuccessful member IDs in the next step’s options, e.g. `step(state, lamp, now, event, { failed: ["desk"] })`. `observe` distinguishes device reports, direct user control and availability changes.
 - Replace the lamp timer with `state.wake` (absolute seconds, `null` for idle). Deliver `tick` at or after that deadline. `state.frame` holds unadjusted winners and their own boundary. `state.brightness` reports a manual destination throughout its fade.
 - Start a `scene` with its first due cues. Omit the key for dashboard selection. Its optional `transition` blends the current light into the running scene over that many seconds (otherwise `defaultTransition`, initially 1). Zero applies the opening color immediately. A restored scene uses `joinTime`. Feed subsequent `cues` for that key in timestamp order, batching missed cues before a simultaneous tick. The host schedules future cues, discards superseded runs even if keys repeat, and can set `keepManual` for edits during startup.
-- `estimate` returns the active or steady state at a given time. An animation cue has the shape `{ at, duration, points }`. Its first Oklab control gives the explicit start, independently of any lamp state. A scene can provide a composite `mapping` for the renderer.
+- `estimate` evaluates the logical requests at a given time. The renderer separately estimates each member's physical output from the most recent transition in `state.sent`. An animation cue has the shape `{ at, duration, points }`. Its first Oklab control gives the explicit start, independently of any lamp state. A scene can provide a composite `mapping` that applies to the final mixed brightness, including notifications.
 - For dashboard groups, call `mapComposite({ mappings, now, from, to, duration, previous })`. Forward the returned hardware brightness and switch deadlines in mapping order. Reuse its ramp only while every wrapper still follows that command.
 - Supply `sun` as elevation in degrees or ordered forecasts in the same clock. Samples interpolate linearly and hold at the ends. Missing sun uses half daylight. Send `sun` on reports and `curves` when selected Bézier segments change.
 
@@ -35,6 +35,7 @@ One state per wrapper or legacy multi-output lamp. Pass a complete, validated sn
 | [requests](requests.ts) | Requests, masks, manual edits, held targets, due cues and durable preferences |
 | [timing](timing.ts), [layout](layout.ts) | Arbitration, tracks, native segments, calibration, group ramps and switch crossings |
 | [color](color.ts), [output](output.ts) | Color interpolation, daylight, dimming, response curves and device adaptation |
+| [native](native.ts) | Estimating interrupted transitions and checking candidate hardware fades |
 | [animation](animation/index.ts), [render](animation/render.ts) | Virtual time, curve composition, white point adjustment and native transitions |
 | [controller](controller.ts) | Adoption, observations, command history, deadlines and logical brightness |
 | [host](host.ts) | Batched steps, group edits, published color mode and restore data |

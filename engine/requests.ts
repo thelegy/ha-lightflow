@@ -1,7 +1,6 @@
 import { MAX_DEGREE, type Points } from "./animation/bernstein.ts"
 import type { Color as AnimationColor } from "./animation/color.ts"
-import { manualTint } from "./animation/render.ts"
-import { colorAt, crossfade, currentColor, tintColor, type Entry } from "./animation/scene.ts"
+import { colorAt, crossfade, currentColor, type Entry } from "./animation/scene.ts"
 import type { Color } from "./color.ts"
 import { type Mapping } from "./layout.ts"
 import {
@@ -139,15 +138,7 @@ function resolvedLevel(demands: Demand[], now: number) {
 // Never freeze a temporary pulse into a new underlying scene or manual target.
 function underlying(demands: Demand[], now: number) {
   const base = demands.filter((d) => d.source !== "notification")
-  const owners = winners(base, now)
-  const frame = resolve(owners, now)
-  const tint = owners.color?.colorFade
-  if (!tint || now >= tint.start + tint.duration) return frame
-  // Retarget a manual white or chromatic fade in its own mode. A mixed
-  // transition can still contain colors its destination cannot represent.
-  if (typeof tint.manualFrom === typeof frame.color)
-    return { ...frame, color: manualTint(tint, now, frame.color) }
-  return { ...frame, sceneColor: colorAt(tint, now) }
+  return resolve(winners(base, now), now)
 }
 
 function manual(
@@ -192,15 +183,12 @@ function manual(
     target = fade(now, start, level, duration)
     fixed = duration && base !== start ? fade(now, base, level, duration) : undefined
   }
-  // Scene subdivisions must not shorten a color-only transition. Store
-  // unit-intensity endpoints so brightness continues to come from the scene.
-  let colorFade: Demand["colorFade"]
-  if (intent.scene && target === undefined && edit.color !== undefined && duration) {
-    const from = currentColor({ ...frame, level: 1 })
-    const to = tintColor(edit.color)
-    const manualFrom = frame.sceneColor ? undefined : frame.color
-    colorFade = { start: now, duration, points: [from, to], manualFrom }
-  }
+  // The renderer follows the remaining tint fade from each lamp's actual
+  // output, even when the scene supplies several shorter brightness fades.
+  const colorEnd =
+    intent.scene && target === undefined && edit.color !== undefined && duration
+      ? now + duration
+      : undefined
   release(intent, "manual")
   intent.requests.push({
     key: "manual",
@@ -209,7 +197,7 @@ function manual(
     steadyLevel: fixed,
     switchAt: edit.switchAt ?? undefined,
     color: edit.color ?? previous?.color,
-    colorFade,
+    colorEnd,
   })
 }
 
@@ -301,7 +289,7 @@ export function apply(intent: Intent, now: number, edit: Edit, defaultTransition
       if (!Number.isFinite(duration) || duration < 0) throw new RangeError("Invalid transition")
       const scene: Scene = { key, effect: edit.effect, mapping: edit.mapping }
       if (duration) {
-        const from = currentColor(underlying(active(intent, now), now))
+        const from = currentColor(underlying(active(intent, now), now), edit.mapping)
         scene.entry = { start: now, end: now + duration, from }
       }
       startScene(intent, scene, keep)

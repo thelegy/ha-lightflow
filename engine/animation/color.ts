@@ -117,7 +117,7 @@ export function normalize(color: Color) {
 }
 
 // Bound lightness only for lamp output. Keep the original curve intact.
-function forLamp(color: Color) {
+export function forLamp(color: Color) {
   return normalize(color.L >= 0 && color.L <= 1 ? color : { ...color, L: clamp(color.L) })
 }
 

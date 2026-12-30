@@ -1,7 +1,10 @@
+import { oklab, type Color as AnimationColor } from "./animation/color.ts"
+import { tintColor } from "./animation/scene.ts"
 import { COMMAND_GAP, planCurve } from "./animation/render.ts"
 import { sameColor, type Color } from "./color.ts"
-import { adopt, binary, boundaries, brightness, ramp } from "./layout.ts"
+import { adopt, binary, boundaries, brightness, inputLevel, ramp, type Mapping } from "./layout.ts"
 import { deadline, round } from "./math.ts"
+import { currentTarget, type Transition } from "./native.ts"
 import {
   adjustments,
   memberColor,
@@ -32,9 +35,8 @@ export type Event =
   | { type: "observe"; id: string; reason: "report" | "direct" | "availability" }
   | { type: "restore"; preferences: Preferences; defer?: boolean }
 
-type Sent = Omit<Command, "duration"> & {
-  readonly at: number
-  readonly end: number
+interface Sent extends Transition {
+  readonly id: string
   readonly deferred?: { joinEnd?: number }
 }
 type SteadyTarget = { level: number; base: Color | null; adjusted: Color | null }
@@ -133,7 +135,7 @@ function outputs(state: State, now: number, shift: Adjustments, sent: Map<string
     )
       return
     commands.push({ id, brightness, color, duration })
-    sent.set(id, { id, brightness, color, at: now, end })
+    sent.set(id, { id, from: currentTarget(member, old, now), brightness, color, at: now, end })
   }
 
   return { state, now, shift, sent, commands, send }
@@ -183,7 +185,16 @@ function curveTargets(
       horizon = segment(now, owners, state.frame, knots, horizon).end - now
     }
     const joining = owner.source === "scene" && !override && !!remaining
-    const plan = planCurve(curve, now, horizon, shift, member, override, joining)
+    const plan = planCurve(
+      curve,
+      now,
+      horizon,
+      shift,
+      member,
+      currentTarget(member, old, now),
+      override,
+      joining,
+    )
     const { from, to, seconds } = plan
     // A discontinuity belongs to the new interval. Leave the logical clock
     // running during the device gap and replan the remainder on the next tick.
@@ -373,6 +384,30 @@ function plan(previous: State, output: Outputs, lamp: Lamp, change: Change): Pla
   return { state, commands: output.commands }
 }
 
+// Freeze an interrupted transition once, across subsequent cue boundaries.
+// A notification is temporary and must never become part of its own backdrop.
+function entryOrigins(
+  before: State,
+  lamp: Lamp,
+  sent: Map<string, Sent>,
+  at: number,
+  mapping?: Mapping,
+) {
+  const origins: Record<string, AnimationColor> = {}
+  if (
+    before.intent.requests.some((r) => r.source === "notification" && r.key === before.frame.owner)
+  )
+    return origins
+  for (const member of lamp.members) {
+    if (!native(member) || !available(member)) continue
+    const { color, brightness } = currentTarget(member, sent.get(member.id), at)
+    const level = inputLevel(brightness / 255, member.mapping)
+    const input = inputLevel(level, mapping)
+    origins[member.id] = color ? tintColor(color, input) : oklab(Math.cbrt(input), 0, 0)
+  }
+  return origins
+}
+
 /** Reconcile one lamp against a complete host snapshot. No reads of ambient time. */
 export function step(
   previous: State | null,
@@ -460,6 +495,12 @@ export function step(
         return unchanged
       if (event.type === "cues" && event.key !== intent.scene?.key) return unchanged
       change = apply(intent, at, event, lamp.defaultTransition ?? 1)
+      if (event.type === "scene" && intent.scene?.entry) {
+        intent.scene.entry = {
+          ...intent.scene.entry,
+          origins: entryOrigins(before, lamp, sent, at, event.mapping),
+        }
+      }
       if (change.type === "edit" && change.transition !== undefined)
         change.transition = Math.max(0, change.transition - (now - at))
       if (event.type === "manual" || (event.type === "scene" && event.key === undefined))

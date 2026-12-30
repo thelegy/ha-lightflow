@@ -1,9 +1,9 @@
-import { brightness, ramp, type Mapping } from "../layout.ts"
+import { brightness, inputLevel, ramp, type Mapping } from "../layout.ts"
 import type { Color as LampColor } from "../color.ts"
 import { clamp } from "../math.ts"
 import type { Frame } from "../timing.ts"
 import { at, blend, interpolate, split, type Points } from "./bernstein.ts"
-import { black, hsb, intensity, kelvin, peak, xy, type Color } from "./color.ts"
+import { black, forLamp, hsb, intensity, kelvin, peak, xy, type Color } from "./color.ts"
 
 /** One aligned, absolute-time interval in the trusted engine. */
 export interface SceneCurve {
@@ -11,9 +11,9 @@ export interface SceneCurve {
   readonly duration: number
   readonly points: Points<Color>
   readonly mapping?: Mapping
-  // A nonlinear composite mapping must precede entry and any overlaid pulse.
-  readonly composite?: { mapping: Mapping; entry?: Entry; pulse?: Points<number> }
   readonly continuous?: boolean
+  readonly entry?: Entry
+  readonly pulse?: readonly [number, number]
 }
 
 export function levelOf(color: Color, mapping?: Mapping) {
@@ -23,16 +23,11 @@ export function levelOf(color: Color, mapping?: Mapping) {
 
 export function colorAt(c: SceneCurve, now: number) {
   const t = c.duration ? (now - c.start) / c.duration : 1
-  const color = at(c.points, t)
-  if (!c.composite) return color
-  const { mapping, entry, pulse } = c.composite
-  const target = atLevel(color, levelOf(color, mapping))
-  const mixed = entry ? interpolate(entry.from, target, weightAt(entry, now)) : target
-  return pulse ? interpolate(mixed, kelvin(2700), at(pulse, t)) : mixed
+  return at(compose(c), t)
 }
 
 /** A finished animation holds its own final value, even under another owner. */
-export function portion(c: SceneCurve, start: number, end: number): Points<Color> {
+function controls(c: SceneCurve, start: number, end: number): Points<Color> {
   const stop = c.start + c.duration
   if (start >= stop) return [c.points.at(-1)!]
   let points = c.points
@@ -41,25 +36,65 @@ export function portion(c: SceneCurve, start: number, end: number): Points<Color
   return points
 }
 
+export function portion(c: SceneCurve, start: number, end: number): SceneCurve {
+  const pulse = c.pulse
+  const weight = (t: number) => (t - c.start) / c.duration
+  return {
+    ...c,
+    start,
+    duration: end - start,
+    points: controls(c, start, end),
+    pulse: pulse && [at(pulse, weight(start)), at(pulse, weight(end))],
+  }
+}
+
 export interface Entry {
   readonly start: number
   readonly end: number
   readonly from: Color
+  readonly origins?: Readonly<Record<string, Color>>
 }
 
 function weightAt(entry: Entry, t: number) {
   return clamp((t - entry.start) / (entry.end - entry.start))
 }
 
+// Compose before applying the output ramp. A physical origin already includes
+// adaptive adjustment, so only adjust the incoming light in that case.
+export function compose(
+  curve: SceneCurve,
+  adjust: (points: Points<Color>) => Points<Color> = (p) => p,
+  origin?: Color,
+): Points<Color> {
+  const { entry, pulse, start, duration } = curve
+  let points = curve.points
+  if (entry) {
+    if (origin) points = adjust(points)
+    points = blend([origin ?? entry.from], points, [
+      weightAt(entry, start),
+      weightAt(entry, start + duration),
+    ])
+  }
+  if (pulse) {
+    const white: Points<Color> = [kelvin(2700)]
+    points = blend(points, origin ? adjust(white) : white, pulse)
+  }
+  return origin ? points : adjust(points)
+}
+
 function atLevel(c: Color, level: number): Color {
   // Keep the original Oklab point when no brightness override is needed.
   if (level === intensity(c)) return c
+  c = forLamp(c).color
   const value = peak(c)
   return level && value > 0 ? interpolate(black, c, Math.cbrt(level / value)) : black
 }
 
 /** Freeze the unadjusted light once, before replacing the outgoing request. */
-export function currentColor({ sceneColor, color, level }: Frame): Color {
+export function currentColor({ sceneColor, color, level }: Frame, mapping?: Mapping): Color {
+  // Entry is mixed before the composite ramp. Recover its input level so
+  // switching between two mapped scenes does not dim the source twice.
+  level = inputLevel(level, mapping)
   if (!level) return black
   if (sceneColor && peak(sceneColor) > 0) return atLevel(sceneColor, level)
   return tintColor(color, level)
@@ -75,11 +110,7 @@ export function tintColor(color: LampColor, level = 1): Color {
 export function crossfade(base: SceneCurve, entry: Entry, now: number): SceneCurve {
   const stop = base.start + base.duration
   const end = stop > now ? Math.min(stop, entry.end) : entry.end
-  const target = portion(base, now, end)
-  const curve = { start: now, duration: end - now, continuous: true }
-  if (base.mapping) return { ...curve, points: target, composite: { mapping: base.mapping, entry } }
-  const points = blend([entry.from], target, [weightAt(entry, now), weightAt(entry, end)])
-  return { ...curve, points }
+  return { ...portion(base, now, end), continuous: true, entry }
 }
 
 // The default two-second pulse overlays warm white on the still-running scene.
@@ -94,10 +125,5 @@ export function notify(base: SceneCurve, start: number, now: number): SceneCurve
   )
   const weight = (t: number) =>
     weights[i]! + (weights[i + 1]! - weights[i]!) * clamp((t - start) / interval - i)
-  const pulse: Points<number> = [weight(now), weight(end)]
-  const points = portion(base, now, end)
-  const curve = { start: now, duration: end - now }
-  const composite = base.composite ?? (base.mapping && { mapping: base.mapping })
-  if (composite) return { ...curve, points, composite: { ...composite, pulse } }
-  return { ...curve, points: blend(points, [kelvin(2700)], pulse) }
+  return { ...portion(base, now, end), pulse: [weight(now), weight(end)] }
 }

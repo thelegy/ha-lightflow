@@ -79,9 +79,20 @@ def _observed(state: State | None, kind: str, index: int, mapping) -> dict[str, 
     if type(value) in (float, int) and 0 <= value <= 255:
         result["brightness"] = value
     white = attrs.get("color_temp_kelvin")
+    xy = attrs.get("xy_color")
     hs = attrs.get("hs_color")
     if type(white) in (float, int) and white > 0 and isfinite(white):
         result["color"] = int(white)
+    elif (
+        result["xy"]
+        and isinstance(xy, (list, tuple))
+        and len(xy) == 2
+        and all(type(n) in (int, float) and isfinite(n) for n in xy)
+        and xy[0] >= 0
+        and xy[1] > 0
+        and sum(xy) <= 1
+    ):
+        result["color"] = {"x": xy[0], "y": xy[1]}
     elif (
         isinstance(hs, (list, tuple))
         and len(hs) == 2

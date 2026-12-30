@@ -1,11 +1,11 @@
-import type { Color as LampColor } from "../color.ts"
 import { brightness, ramp } from "../layout.ts"
-import { clamp, mod, round } from "../math.ts"
+import { clamp, round } from "../math.ts"
+import { nativeAt, nativeColor, targetError, type Target } from "../native.ts"
 import { memberColor, type Adjustments, type Command, type Member } from "../output.ts"
 import { sample, type Demand } from "../timing.ts"
 import { at, interpolate, type Points } from "./bernstein.ts"
 import { chromaticity, hueSaturation, kelvin, normalize, peak, black, type Color } from "./color.ts"
-import { colorAt, levelOf, portion, tintColor, type SceneCurve } from "./scene.ts"
+import { compose, levelOf, portion, type SceneCurve } from "./scene.ts"
 
 export const COMMAND_GAP = 0.05
 // Keep some bandwidth for interruptions. Short authored transitions can be
@@ -65,14 +65,6 @@ export function temperature(color: Color, range: readonly [number, number]) {
   return clamp(round(1000 + 100 * (i - 1 + (a - w) / (a - b))), ...range)
 }
 
-/** Sample a manual fade in its requested mode before adaptive correction. */
-export function manualTint(fade: SceneCurve, now: number, mode: LampColor): LampColor {
-  const point = colorAt(fade, now)
-  if (typeof mode === "number") return temperature(point, [1000, 10000])
-  return "x" in mode ? chromaticity(point) : hueSaturation(point)
-}
-
-export type Target = Pick<Command, "brightness" | "color">
 export function target(
   color: Color,
   member: Member,
@@ -87,33 +79,6 @@ export function target(
   else if (member.chromatic) tint = hueSaturation(color)
   else if (member.kelvin) tint = temperature(color, member.kelvin)
   return { brightness: value, color: tint }
-}
-
-function error(actual: Target, a: Target, b: Target, t: number) {
-  const level = Math.abs(actual.brightness - interpolate(a.brightness, b.brightness, t)) / 255
-  const c = actual.color,
-    x = a.color ?? b.color,
-    y = b.color ?? a.color
-  let tint = 0
-  if (c && x && y) {
-    if (typeof c === "number" && typeof x === "number" && typeof y === "number") {
-      tint = Math.abs(1 / c - interpolate(1 / x, 1 / y, t)) * 1000
-    } else if (Array.isArray(c) && Array.isArray(x) && Array.isArray(y)) {
-      const arc = mod(y[0] - x[0] + 180, 360) - 180
-      const hue = Math.abs(mod(c[0] - x[0] - t * arc + 180, 360) - 180)
-      tint = Math.max((hue * c[1]) / 36000, Math.abs(c[1] - interpolate(x[1], y[1], t)) / 100)
-    } else if (
-      typeof c === "object" &&
-      "x" in c &&
-      typeof x === "object" &&
-      "x" in x &&
-      typeof y === "object" &&
-      "x" in y
-    ) {
-      tint = Math.hypot(c.x - interpolate(x.x, y.x, t), c.y - interpolate(x.y, y.y, t))
-    }
-  }
-  return Math.max(level, tint * Math.cbrt(actual.brightness / 255))
 }
 
 // The second derivative is a Bernstein curve of the scaled second
@@ -141,52 +106,40 @@ export function planCurve(
   limit: number,
   shift: Adjustments,
   member: Member,
+  current: Target,
   override?: Demand,
   joining = false,
 ) {
   const stop = curve.start + curve.duration
   const level = override?.level
   const levelEnd = level === undefined ? Infinity : sample(level, now)[1]
-  const fade = override?.colorFade
-  const tintEnd = fade ? fade.start + fade.duration : Infinity
+  const tintEnd = override?.colorEnd ?? Infinity
   const end = Math.min(now < stop ? stop : Infinity, levelEnd, now < tintEnd ? tintEnd : Infinity)
   const horizon = Math.min(limit, Number.isFinite(end) ? end - now : shift.circadian ? 300 : 0)
   const levelAt = (c: Color, dt: number) =>
-    level === undefined ? levelOf(c, curve.mapping) : sample(level, now + dt)[0]
-  const points = portion(curve, now, now + horizon)
+    level === undefined ? levelOf(c) : sample(level, now + dt)[0]
+  const clipped = portion(curve, now, now + horizon)
   const adjust = override?.color === undefined && shift.adaptive
-  const p = adjust && !curve.composite ? redshift(points, horizon, shift, levelAt) : points
+  const p = compose(
+    clipped,
+    adjust ? (points) => redshift(points, horizon, shift, levelAt) : undefined,
+    curve.entry?.origins?.[member.id],
+  )
   function device(t: number): Target {
     const dt = t * horizon
-    const c = curve.composite ? colorAt(curve, now + dt) : at(p, t)
-    const value = levelAt(c, dt)
-    let tint = override?.color
-    if (fade && tint !== undefined && now + dt < tintEnd) {
-      // Kelvin cannot represent the colored part of a transition. When
-      // changing modes, adjust each endpoint in its own mode before mixing.
-      const from = fade.manualFrom
-      if (
-        (member.xy || member.chromatic) &&
-        (typeof from === "number") !== (typeof tint === "number")
-      ) {
-        const adjusted = (color: LampColor) => {
-          const output = shift.adaptive ? shift.colorAt(color, value, dt) : color
-          return tintColor(memberColor(member, output) ?? output)
-        }
-        let start = fade.points[0]
-        if (from !== undefined) start = adjusted(from)
-        else if (shift.adaptive) start = shiftColor(start, shift.whiteAt(value, dt))
-        const point = interpolate(start, adjusted(tint), (now + dt - fade.start) / fade.duration)
-        return target(point, member, value)
-      }
-      tint = manualTint(fade, now + dt, tint)
+    const c = at(p, t)
+    const value = level === undefined ? levelOf(c, curve.mapping) : levelAt(c, dt)
+    const tint = override?.color
+    if (tint === undefined) return target(c, member, value)
+    const adjusted = shift.adaptive ? shift.colorAt(tint, levelAt(c, dt), dt) : tint
+    let color = memberColor(member, adjusted)
+    if (color && Number.isFinite(tintEnd) && now + dt < tintEnd) {
+      // Divide the same native transition at brightness deadlines. The
+      // source has already been adjusted and limited for this member.
+      color = nativeColor(member, current.color, color, dt / (tintEnd - now))
+      if (typeof color === "number") color = round(color)
     }
-    return target(
-      adjust && curve.composite ? shiftColor(c, shift.whiteAt(value, dt)) : c,
-      member,
-      value,
-      tint !== undefined && shift.adaptive ? shift.colorAt(tint, value, dt) : tint,
-    )
+    return target(c, member, value, color)
   }
   const from = device(0)
   // The lamp fades from its actual state to the scene at the join deadline.
@@ -196,9 +149,13 @@ export function planCurve(
   let budget = Math.max(1, Math.floor(horizon * APPROXIMATIONS_PER_SECOND + 1e-8))
   // A short flash whose endpoints match would disappear as one command.
   // Reserve two legs when the device gap allows a visible turning point.
-  if (budget === 1 && horizon >= 2 * COMMAND_GAP && (p.length > 2 || curve.composite)) {
+  if (budget === 1 && horizon >= 2 * COMMAND_GAP && p.length > 2) {
     const end = device(1)
-    if (error(from, end, end, 0) < 0.025 && error(device(0.5), from, end, 0.5) > 0.025) budget = 2
+    if (
+      targetError(member, from, end) < 0.025 &&
+      targetError(member, device(0.5), nativeAt(member, current, end, 0.5)) > 0.025
+    )
+      budget = 2
   }
   let count = Math.min(budget, pieces(p))
   // Check the additional nonlinear device conversion on this candidate only.
@@ -207,7 +164,9 @@ export function planCurve(
     const to = device(1 / count)
     if (
       count === budget ||
-      [0.5, 0.25, 0.75].every((t) => error(device(t / count), from, to, t) <= 0.025)
+      [0.5, 0.25, 0.75].every(
+        (t) => targetError(member, device(t / count), nativeAt(member, current, to, t)) <= 0.025,
+      )
     ) {
       const seconds = horizon / count
       return { from, to, seconds, wake: seconds ? now + seconds : Infinity }
