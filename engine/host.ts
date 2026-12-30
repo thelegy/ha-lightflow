@@ -1,4 +1,5 @@
 /** JSON boundary of the packaged engine. Only the host sees HA IDs and wall time. */
+import { temperature } from "./animation/render.ts"
 import { asHS } from "./color.ts"
 import { step, type Event, type State } from "./controller.ts"
 import { mapComposite, type GroupEdit } from "./layout.ts"
@@ -21,11 +22,14 @@ type Job =
   | ({ type: "map" } & GroupEdit)
 
 function dashboard(state: State, { lamp, kelvin, chromatic }: Extract<Job, { type: "step" }>) {
-  const { color, colorOwner } = state.frame
+  const { color, colorOwner, sceneColor } = state.frame
   const adaptive = (lamp.circadian ?? true) || lamp.dimToWarm
   const white = typeof color === "number" && (adaptive || colorOwner) ? color : null
   if (chromatic && typeof color !== "number") return { mode: "hs", color: asHS(color) }
-  if (kelvin) return { mode: "color_temp", color: white && clamp(white, ...kelvin) }
+  if (kelvin) {
+    const value = sceneColor ? temperature(sceneColor, kelvin) : white && clamp(white, ...kelvin)
+    return { mode: "color_temp", color: value }
+  }
   if (chromatic) return { mode: "hs", color: white && asHS(white) }
   return { mode: "brightness" }
 }

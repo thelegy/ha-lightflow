@@ -1,11 +1,15 @@
 """Bound the VM's output before it can affect a lamp."""
 
 from dataclasses import dataclass
-from math import inf, isfinite
+from math import inf
+from sys import float_info
 
 
 def _number(value, low=-inf, high=inf):
-    if type(value) not in (int, float) or not isfinite(value):
+    if (
+        type(value) not in (int, float)
+        or not -float_info.max <= value <= float_info.max
+    ):
         raise ValueError("Expected a finite number")
     if not low <= value <= high:
         raise ValueError(f"Expected a number in [{low}, {high}]")

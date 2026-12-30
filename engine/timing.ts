@@ -117,6 +117,7 @@ export function resolve({ level: owner, color: tintOwner }: Winners, now: number
   return {
     level,
     color,
+    sceneColor: tintOwner?.curve ? value : undefined,
     owner: owner?.key ?? null,
     colorOwner: tintOwner?.key ?? null,
     wake: deadline(Math.min(boundary, owner?.until ?? Infinity, tintOwner?.until ?? Infinity)),

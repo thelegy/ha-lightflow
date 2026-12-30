@@ -143,14 +143,19 @@ type Outputs = ReturnType<typeof outputs>
 
 function curveTargets(
   { state, now, shift, sent, send }: Outputs,
-  owner: NonNullable<Winners["level"]>,
+  owners: Winners,
   members: Member[],
   limit: number,
   continuing: boolean,
   join?: number,
 ) {
+  const owner = owners.level?.curve ? owners.level : owners.color!
   const curve = owner.curve!
-  let wake = Infinity
+  const other = owner === owners.level ? owners.color : owners.level
+  const override = other === owner ? undefined : other
+  // The other channel can change owners before the curve ends.
+  let wake = state.frame.wake ?? Infinity
+  limit = Math.min(limit, wake - now)
   for (const member of members) {
     const old = sent.get(member.id)
     if (old && now < old.at + COMMAND_GAP) {
@@ -169,7 +174,7 @@ function curveTargets(
     const pending = continuing ? old?.deferred?.joinEnd : undefined
     const remaining = pending === undefined ? join : Math.max(0, pending - now)
     if (old?.deferred) sent.set(member.id, { ...old, deferred: undefined })
-    const plan = planCurve(curve, now, Math.min(remaining || limit, limit), shift, member)
+    const plan = planCurve(curve, now, Math.min(remaining || limit, limit), shift, member, override)
     const { from, to, seconds } = plan
     // A discontinuity belongs to the new interval. Leave the logical clock
     // running during the device gap and replan the remainder on the next tick.
@@ -323,10 +328,15 @@ function plan(previous: State, output: Outputs, lamp: Lamp, change: Change): Pla
         if (rejoin) join = lamp.joinTime ?? 0.5
         else if (change.type === "edit" && !frame.animated) join = 0
       }
-      if (owners.level?.curve && owners.level === owners.color) {
+      // An off or brightness-only lamp has no scene tint to render.
+      const sceneTint =
+        owners.color?.curve &&
+        (frame.animated || frame.level) &&
+        fading.some((m) => m.chromatic || m.xy || m.kelvin)
+      if (owners.level?.curve || sceneTint) {
         curveTargets(
           output,
-          owners.level,
+          owners,
           fading,
           lamp.fadeLimit ?? 60,
           change.type === "tick" && !rejoin,

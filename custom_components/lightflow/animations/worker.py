@@ -47,9 +47,9 @@ class Guest(VM):
         )
         self.evaluate(code, module=True)
 
-    def start(self, animation, members, elapsed, counts, seed):
+    def start(self, animation, counts, elapsed, seed):
         self.evaluate(
-            f"globalThis.__lightflow.start(...{json.dumps([animation, members, elapsed, counts, seed])})"
+            f"globalThis.__lightflow.start(...{json.dumps([animation, counts, elapsed, seed])})"
         )
 
     def advance(self, until):
@@ -107,9 +107,8 @@ def main():
                 else:
                     guest.start(
                         request["animation"],
-                        request["members"],
+                        request["counts"],
                         request.get("elapsed", 0),
-                        request.get("counts"),
                         zlib.crc32(key.encode()),
                     )
             if "until" in request:

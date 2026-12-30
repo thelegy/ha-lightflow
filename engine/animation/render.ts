@@ -1,6 +1,7 @@
 import { brightness, ramp } from "../layout.ts"
 import { clamp, mod, round } from "../math.ts"
-import type { Adjustments, Command, Member } from "../output.ts"
+import { memberColor, type Adjustments, type Command, type Member } from "../output.ts"
+import { sample, type Demand } from "../timing.ts"
 import { at, interpolate, type Points } from "./bernstein.ts"
 import { chromaticity, hueSaturation, kelvin, normalize, peak, black, type Color } from "./color.ts"
 import { levelOf, portion, type SceneCurve } from "./scene.ts"
@@ -17,11 +18,13 @@ export function redshift(
   points: Points<Color>,
   seconds: number,
   shift: Adjustments,
+  level: (c: Color, offset: number) => number = (c) => levelOf(c),
 ): Points<Color> {
   if (!shift.adaptive) return points
-  const p = points.length === 1 && shift.circadian ? [points[0], points[0]] : points
+  const p = points.length === 1 && seconds > 0 ? [points[0], points[0]] : points
   return p.map((c, i) => {
-    const temperature = shift.whiteAt(levelOf(c), (seconds * i) / Math.max(1, p.length - 1))
+    const offset = (seconds * i) / Math.max(1, p.length - 1)
+    const temperature = shift.whiteAt(level(c, offset), offset)
     if (temperature === 5000) return c
     const warm = kelvin(temperature)
     const { color, scale } = normalize(c)
@@ -39,26 +42,38 @@ export function redshift(
   }) as [Color, ...Color[]]
 }
 
-function temperature(color: Color, range: readonly [number, number]) {
-  // Project to a white-only lamp's range with McCamy's CCT approximation.
+// The line from 6500 K to 2000 K has slope ~0.4 in xy. Project onto
+// that axis to invert kelvin() without a singularity for saturated hues.
+function warmth(color: Color) {
   const { x, y } = chromaticity(color)
-  const n = (x - 0.332) / (0.1858 - y)
-  const k = 449 * n ** 3 + 3525 * n ** 2 + 6823.3 * n + 5520.33
-  return round(clamp(Number.isFinite(k) ? k : 5000, ...range))
+  return x + 0.4 * y
+}
+
+const whites = Array.from({ length: 91 }, (_, i) => warmth(kelvin(1000 + 100 * i)))
+
+export function temperature(color: Color, range: readonly [number, number]) {
+  const w = warmth(color)
+  const i = whites.findIndex((v) => v <= w)
+  if (i <= 0) return clamp(i === 0 ? 1000 : 10000, ...range)
+  const a = whites[i - 1]!
+  const b = whites[i]!
+  return clamp(round(1000 + 100 * (i - 1 + (a - w) / (a - b))), ...range)
 }
 
 export type Target = Pick<Command, "brightness" | "color">
-export function target(color: Color, member: Member, mapping?: SceneCurve["mapping"]): Target {
-  const value = brightness(ramp(member.mapping), levelOf(color, mapping))
-  const tint = !value
-    ? null
-    : member.xy
-      ? chromaticity(color)
-      : member.chromatic
-        ? hueSaturation(color)
-        : member.kelvin
-          ? temperature(color, member.kelvin)
-          : null
+export function target(
+  color: Color,
+  member: Member,
+  level = levelOf(color),
+  override?: Command["color"],
+): Target {
+  const value = brightness(ramp(member.mapping), level)
+  if (!value) return { brightness: 0, color: null }
+  let tint: Command["color"] = null
+  if (override !== undefined) tint = memberColor(member, override)
+  else if (member.xy) tint = chromaticity(color)
+  else if (member.chromatic) tint = hueSaturation(color)
+  else if (member.kelvin) tint = temperature(color, member.kelvin)
   return { brightness: value, color: tint }
 }
 
@@ -114,29 +129,45 @@ export function planCurve(
   limit: number,
   shift: Adjustments,
   member: Member,
+  override?: Demand,
 ) {
   const stop = curve.start + curve.duration
-  const moving = now < stop
-  const horizon = moving ? Math.min(limit, stop - now) : shift.circadian ? Math.min(limit, 300) : 0
-  const p = redshift(portion(curve, now, now + horizon), horizon, shift)
-  const device = (c: Color) => target(c, member, curve.mapping)
-  const from = device(p[0])
+  const level = override?.level
+  const levelEnd = level === undefined ? Infinity : sample(level, now)[1]
+  const end = Math.min(now < stop ? stop : Infinity, levelEnd)
+  const horizon = Math.min(limit, Number.isFinite(end) ? end - now : shift.circadian ? 300 : 0)
+  const levelAt = (c: Color, dt: number) =>
+    level === undefined ? levelOf(c, curve.mapping) : sample(level, now + dt)[0]
+  const points = portion(curve, now, now + horizon)
+  const p = override?.color === undefined ? redshift(points, horizon, shift, levelAt) : points
+  function device(t: number): Target {
+    const c = at(p, t)
+    const dt = t * horizon
+    const value = levelAt(c, dt)
+    const tint = override?.color
+    return target(
+      c,
+      member,
+      value,
+      tint !== undefined && shift.adaptive ? shift.colorAt(tint, value, dt) : tint,
+    )
+  }
+  const from = device(0)
   let budget = Math.max(1, Math.floor(horizon * APPROXIMATIONS_PER_SECOND + 1e-8))
   // A short flash whose endpoints match would disappear as one command.
   // Reserve two legs when the device gap allows a visible turning point.
   if (budget === 1 && horizon >= 2 * COMMAND_GAP && p.length > 2) {
-    const end = device(p.at(-1)!)
-    if (error(from, end, end, 0) < 0.025 && error(device(at(p, 0.5)), from, end, 0.5) > 0.025)
-      budget = 2
+    const end = device(1)
+    if (error(from, end, end, 0) < 0.025 && error(device(0.5), from, end, 0.5) > 0.025) budget = 2
   }
   let count = Math.min(budget, pieces(p))
   // Check the additional nonlinear device conversion on this candidate only.
   // The host commits one command and can replan after any intervening event.
   for (;;) {
-    const to = device(at(p, 1 / count))
+    const to = device(1 / count)
     if (
       count === budget ||
-      [0.5, 0.25, 0.75].every((t) => error(device(at(p, t / count)), from, to, t) <= 0.025)
+      [0.5, 0.25, 0.75].every((t) => error(device(t / count), from, to, t) <= 0.025)
     ) {
       const seconds = horizon / count
       return { from, to, seconds, wake: seconds ? now + seconds : Infinity }

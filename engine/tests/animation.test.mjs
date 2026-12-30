@@ -34,10 +34,10 @@ const red = rgb(1, 0, 0),
 const lamp = { id: "a", kind: "fade", on: false, chromatic: true, xy: true }
 const rig = { members: [lamp], circadian: false }
 const almost = (a, b) => assert.ok(Math.abs(a - b) < 1e-7, `${a} vs ${b}`)
-const scene = (points, duration = 4) => ({
+const scene = (points, duration = 4, at = 0) => ({
   type: "scene",
   effect: "aurora/sky",
-  cues: [{ at: 0, points, duration }],
+  cues: [{ at, points, duration }],
 })
 const tick = { type: "tick" }
 
@@ -64,6 +64,8 @@ test("dimming preserves wide-gamut xy and the white point", () => {
   assert.deepEqual(chromaticity(warm), chromaticity(kelvin(2400)))
   const bulb = { ...lamp, xy: false, chromatic: false, kelvin: [2700, 6500] }
   assert.deepEqual(target(warm, bulb), { brightness: 128, color: 2700 })
+  const cool = (hue) => target(hsb(hue, 0.9), bulb).color
+  assert.ok(Math.abs(cool(207.4) - cool(207.5)) < 100)
   assert.equal(target(black, lamp).color, null)
 })
 
@@ -405,12 +407,27 @@ test("the renderer budgets one command for a short fade but two for a round trip
   almost(plan.seconds, 0.3)
   assert.deepEqual(plan.to, target(white, lamp))
 
-  const start = step(null, rig, 0, scene([black, white, black], 0.3))
+  // A color-only override must leave both legs of a brightness pulse intact.
+  const room = {
+    members: [{ id: "white", kind: "fade", on: false, kelvin: [2000, 6500] }],
+    circadian: false,
+  }
+  const motion = { type: "request", key: "motion", ttl: 3 }
+  const tint = step(null, room, 0, { ...motion, color: 3200 })
+  const start = step(tint.state, room, 1, scene([black, white, black], 0.3, 1))
   assert.equal(start.commands[0].brightness, 32)
+  assert.equal(start.commands[0].color, 3200)
   almost(start.commands[0].duration, 0.15)
-  const back = step(start.state, rig, start.state.wake, tick)
+  const back = step(start.state, room, start.state.wake, tick)
   assert.equal(back.commands[0].brightness, 0)
   almost(back.commands[0].duration, 0.15)
+  assert.equal(step(back.state, room, back.state.wake, tick).state.wake, 3)
+
+  // Conversely, a brightness override must keep the animated white point.
+  const sky = step(null, room, 0, scene([kelvin(2700), kelvin(6000)]))
+  const [cmd] = step(sky.state, room, 0.2, { ...motion, level: 0.6 }).commands
+  assert.equal(cmd.brightness, 153)
+  assert.ok(cmd.color > 2700)
 })
 
 test("returning to a curve during the command gap keeps the original join deadline", () => {

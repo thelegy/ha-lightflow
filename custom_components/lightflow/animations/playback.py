@@ -99,7 +99,6 @@ class Playback:
                         source=source,
                         label=f"{path.stem}/{animation}",
                         animation=animation,
-                        members=len(self.targets),
                         counts=[len(c.members) for c in self.targets],
                         elapsed=max(0, time() - epoch) if self.restoring else 0,
                     )

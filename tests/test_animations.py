@@ -79,7 +79,7 @@ async def test_console_limits_reset_and_preserve_logs_on_error(
         source=source,
         animation="test",
         label="demo/test",
-        members=1,
+        counts=[1],
         elapsed=2,
         until=10_000_000,
     )
@@ -103,7 +103,7 @@ async def test_worker_isolation_and_buffer_boundaries(hass, add_bulb, add_lamp):
     runtime = hass.data[LIBRARY].runtime
     vm = hass.data[ENGINE]._vm
     source = OCEAN.read_text()
-    args = {"source": source, "animation": "wave", "members": 3}
+    args = {"source": source, "animation": "wave", "counts": [1] * 3}
     whole, _ = await runtime.request("a", until=15000000, **args)
     # Each crest keeps its full duration, even as the next lamp starts.
     assert [(row[0], row[1], row[3]) for row in whole[:7]] == [
@@ -129,7 +129,7 @@ async def test_worker_isolation_and_buffer_boundaries(hass, add_bulb, add_lamp):
     ]:
         with pytest.raises(HomeAssistantError):
             await runtime.request(
-                "bad", source=program, animation="wave", members=3, until=15000000
+                "bad", source=program, animation="wave", counts=[1] * 3, until=15000000
             )
     rest, _ = await runtime.request("b", until=15000000)
     assert part + rest == whole
@@ -154,7 +154,7 @@ async def test_sparkle_shares_the_background_and_replays_across_windows(
     await add_lamp(await add_bulb("light.desk"))
     runtime = hass.data[LIBRARY].runtime
     source = (EXAMPLES / "aurora.ts").read_text()
-    args = {"source": source, "members": 32, "animation": "sparkle"}
+    args = {"source": source, "counts": [1] * 32, "animation": "sparkle"}
     batch = await runtime.request("fixed", until=10_000_000, **args)
     whole, _ = batch
     assert whole[0][1] == list(range(32))
@@ -400,6 +400,7 @@ async def test_notification_rejoins_script_in_phase(
         blocking=True,
     )
     assert bulb.color_temp_kelvin == pytest.approx(2000, abs=150)
+    assert hass.states.get("light.study").attributes["color_temp_kelvin"] == 2000
     await advance(1)
     assert 102 < bulb.brightness < 180
     assert 0 < bulb.calls[-1][1]["transition"] <= 10

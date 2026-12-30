@@ -89,17 +89,15 @@ function logs() {
   return JSON.stringify(records.splice(0))
 }
 
-function start(id: string, count: number, elapsed = 0, members?: number[], seed?: number) {
+function start(id: string, counts: number[], elapsed: number, seed: number) {
   // QuickJS has no ambient entropy in the guest. Seed once per run so
   // changing the playback window never changes the random sequence.
-  if (seed !== undefined) {
-    let state = seed || 1
-    Math.random = () => {
-      state ^= state << 13
-      state ^= state >>> 17
-      state ^= state << 5
-      return (state >>> 0) / 4294967296
-    }
+  let state = seed || 1
+  Math.random = () => {
+    state ^= state << 13
+    state ^= state >>> 17
+    state ^= state << 5
+    return (state >>> 0) / 4294967296
   }
   const def = definitions.get(id)
   if (!def) throw new RangeError("Unknown animation " + id)
@@ -108,7 +106,7 @@ function start(id: string, count: number, elapsed = 0, members?: number[], seed?
   due = 0
   done = false
   const run = elapsed && def.resume ? def.resume(elapsed) : def.run
-  stream = schedule(run, members ?? Array(count).fill(1), elapsed)
+  stream = schedule(run, counts, elapsed)
 }
 
 function advance(horizon: number) {
