@@ -423,9 +423,15 @@ test("the renderer budgets one command for a short fade but two for a round trip
   almost(back.commands[0].duration, 0.15)
   assert.equal(step(back.state, room, back.state.wake, tick).state.wake, 3)
 
-  // Conversely, a brightness override must keep the animated white point.
-  const sky = step(null, room, 0, scene([kelvin(2700), kelvin(6000)]))
-  const [cmd] = step(sky.state, room, 0.2, { ...motion, level: 0.6 }).commands
+  // A manual fade crosses the lamp's 50% threshold halfway through, with tint still moving.
+  const mapped = { ...room, members: [{ ...room.members[0], mapping: { start: 50 } }] }
+  const sky = step(null, mapped, 0, scene([kelvin(2700), kelvin(6000)]))
+  const dim = step(sky.state, mapped, 0.2, { ...motion, level: 0.2 })
+  const rise = step(dim.state, mapped, 1, { type: "manual", level: 0.8, transition: 0.3 })
+  assert.equal(rise.state.sent[0].brightness, 0)
+  almost(rise.state.wake, 1.15)
+  const [cmd] = step(rise.state, mapped, rise.state.wake, tick).commands
+  almost(cmd.duration, 0.15)
   assert.equal(cmd.brightness, 153)
   assert.ok(cmd.color > 2700)
 })

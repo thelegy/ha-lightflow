@@ -174,7 +174,13 @@ function curveTargets(
     const pending = continuing ? old?.deferred?.joinEnd : undefined
     const remaining = pending === undefined ? join : Math.max(0, pending - now)
     if (old?.deferred) sent.set(member.id, { ...old, deferred: undefined })
-    const plan = planCurve(curve, now, Math.min(remaining || limit, limit), shift, member, override)
+    let horizon = Math.min(remaining || limit, limit)
+    // A manual fade still follows this member's calibration while the scene supplies tint.
+    if (typeof override?.level === "object" && member.mapping && state.frame.animated) {
+      const knots = boundaries(ramp(member.mapping))
+      horizon = segment(now, owners, state.frame, knots, horizon).end - now
+    }
+    const plan = planCurve(curve, now, horizon, shift, member, override)
     const { from, to, seconds } = plan
     // A discontinuity belongs to the new interval. Leave the logical clock
     // running during the device gap and replan the remainder on the next tick.
