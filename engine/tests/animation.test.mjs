@@ -25,6 +25,7 @@ import { at, blend, split } from "../animation/bernstein.ts"
 import { intensity, chromaticity } from "../animation/color.ts"
 import { planCurve, redshift, target } from "../animation/render.ts"
 import { colorAt, notify } from "../animation/scene.ts"
+import { asXY } from "../color.ts"
 import { adjustments } from "../output.ts"
 import { estimate, step } from "../index.ts"
 
@@ -513,7 +514,7 @@ test("manual tint reaches its deadline across a scene's shorter brightness fades
   const rising = step(null, adaptive, 0, { ...scene([black, white], 2), transition: 0 })
   const set = step(rising.state, adaptive, 0.4, green)
   const repeated = step(set.state, adaptive, 0.6, { ...green, transition: 1 })
-  assert.deepEqual(repeated.commands[0].color, green.color)
+  assert.deepEqual(repeated.commands[0].color, asXY(green.color))
 
   // A cue boundary 100 ms into a fade from red to warm white still needs color.
   const held = step(null, adaptive, 0, { ...scene([red], 1), transition: 0 })
@@ -530,6 +531,17 @@ test("manual tint reaches its deadline across a scene's shorter brightness fades
   const warming = step(initial.state, night, 0.3, { type: "manual", color: 3500, transition: 1 })
   const changed = step(warming.state, night, 0.9, { type: "manual", color: 3000, transition: 1 })
   assert.deepEqual(changed.commands, [])
+})
+
+test("interrupting a manual hue fade on an xy lamp uses the midpoint in xy", () => {
+  const manual = { type: "manual", level: 1, color: [0, 100], transition: 0 }
+  const start = step(null, rig, 0, manual)
+  const fade = step(start.state, rig, 1, { ...manual, color: [200, 100], transition: 10 })
+  const entry = step(fade.state, rig, 6, { ...scene([red], 20, 6), transition: 1 })
+  const { x, y } = entry.state.sent[0].from.color
+  // Home Assistant sends (0.701, 0.299) and (0.144, 0.203) to an xy-only lamp.
+  almost(x, 0.4225)
+  almost(y, 0.251)
 })
 
 test("retarget a split chromatic fade from the last native command, including mid-flight", () => {

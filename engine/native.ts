@@ -3,7 +3,7 @@ import { chromaticity, hueSaturation } from "./animation/color.ts"
 import { tintColor } from "./animation/scene.ts"
 import type { Color } from "./color.ts"
 import { mod } from "./math.ts"
-import type { Command, Member } from "./output.ts"
+import { memberColor, type Command, type Member } from "./output.ts"
 
 export type Target = Pick<Command, "brightness" | "color">
 export interface Transition extends Target {
@@ -18,8 +18,6 @@ const arc = (a: number, b: number) => mod(b - a + 180, 360) - 180
 // mode, project both endpoints onto the lamp's chromatic controls.
 function coordinates(member: Member, a: Color, b: Color) {
   if (typeof a === "number" && typeof b === "number") return ["white", a, b] as const
-  if (typeof a === "object" && !("x" in a) && typeof b === "object" && !("x" in b))
-    return ["hs", a, b] as const
   if (member.xy) {
     const xy = (c: Color) => (typeof c === "object" && "x" in c ? c : chromaticity(tintColor(c)))
     return ["xy", xy(a), xy(b)] as const
@@ -54,7 +52,7 @@ export function currentTarget(member: Member, last: Transition | undefined, now:
   if (!last)
     return {
       brightness: member.on ? (member.brightness ?? 255) : 0,
-      color: member.on ? (member.color ?? null) : null,
+      color: member.on ? memberColor(member, member.color ?? null) : null,
     }
   const { from, at, end, brightness, color } = last
   const to = { brightness, color: color ?? (brightness ? from.color : null) }

@@ -1,4 +1,4 @@
-import { adjustColor, evaluate, type Color, type Curve } from "./color.ts"
+import { adjustColor, asXY, evaluate, type Color, type Curve } from "./color.ts"
 import { clamp } from "./math.ts"
 import type { Mapping } from "./layout.ts"
 
@@ -36,9 +36,11 @@ export interface Command {
 }
 
 export function memberColor(member: Member, color: Color | null): Color | null {
-  if (member.kind === "binary") return null
+  if (member.kind === "binary" || color === null) return null
   if (typeof color === "number" && member.kelvin) return clamp(color, ...member.kelvin)
-  return member.chromatic || member.xy ? color : null
+  // Dispatch in the same coordinates used to predict and interrupt the fade.
+  if (member.xy) return asXY(color)
+  return member.chromatic ? color : null
 }
 
 function elevation(sun: Lamp["sun"], at: number): number | undefined {
