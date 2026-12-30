@@ -11,7 +11,7 @@ export interface SceneCurve {
   readonly points: Points<Color>
   readonly mapping?: Mapping
   // A nonlinear composite mapping must precede entry and any overlaid pulse.
-  readonly mappedEntry?: { mapping: Mapping; entry: Entry; pulse?: Points<number> }
+  readonly composite?: { mapping: Mapping; entry?: Entry; pulse?: Points<number> }
   readonly continuous?: boolean
 }
 
@@ -23,10 +23,10 @@ export function levelOf(color: Color, mapping?: Mapping) {
 export function colorAt(c: SceneCurve, now: number) {
   const t = c.duration ? (now - c.start) / c.duration : 1
   const color = at(c.points, t)
-  if (!c.mappedEntry) return color
-  const { mapping, entry, pulse } = c.mappedEntry
+  if (!c.composite) return color
+  const { mapping, entry, pulse } = c.composite
   const target = atLevel(color, levelOf(color, mapping))
-  const mixed = interpolate(entry.from, target, weightAt(entry, now))
+  const mixed = entry ? interpolate(entry.from, target, weightAt(entry, now)) : target
   return pulse ? interpolate(mixed, kelvin(2700), at(pulse, t)) : mixed
 }
 
@@ -58,7 +58,11 @@ function atLevel(c: Color, level: number): Color {
 }
 
 /** Freeze the unadjusted light once, before replacing the outgoing request. */
-export function currentColor({ sceneColor, color, level }: Frame): Color {
+export function currentColor({
+  sceneColor,
+  color,
+  level,
+}: Pick<Frame, "sceneColor" | "color" | "level">): Color {
   if (!level) return black
   if (sceneColor && peak(sceneColor) > 0) return atLevel(sceneColor, level)
   if (typeof color === "number") return kelvin(clamp(color, 1000, 10000), level)
@@ -72,8 +76,7 @@ export function crossfade(base: SceneCurve, entry: Entry, now: number): SceneCur
   const end = stop > now ? Math.min(stop, entry.end) : entry.end
   const target = portion(base, now, end)
   const curve = { start: now, duration: end - now, continuous: true }
-  if (base.mapping)
-    return { ...curve, points: target, mappedEntry: { mapping: base.mapping, entry } }
+  if (base.mapping) return { ...curve, points: target, composite: { mapping: base.mapping, entry } }
   const points = blend([entry.from], target, [weightAt(entry, now), weightAt(entry, end)])
   return { ...curve, points }
 }
@@ -92,7 +95,8 @@ export function notify(base: SceneCurve, start: number, now: number): SceneCurve
     weights[i]! + (weights[i + 1]! - weights[i]!) * clamp((t - start) / interval - i)
   const pulse: Points<number> = [weight(now), weight(end)]
   const points = portion(base, now, end)
-  const curve = { start: now, duration: end - now, mapping: base.mapping }
-  if (base.mappedEntry) return { ...curve, points, mappedEntry: { ...base.mappedEntry, pulse } }
+  const curve = { start: now, duration: end - now }
+  const composite = base.composite ?? (base.mapping && { mapping: base.mapping })
+  if (composite) return { ...curve, points, composite: { ...composite, pulse } }
   return { ...curve, points: blend(points, [kelvin(2700)], pulse) }
 }

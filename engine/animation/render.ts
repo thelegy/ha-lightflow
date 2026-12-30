@@ -139,20 +139,30 @@ export function planCurve(
   const stop = curve.start + curve.duration
   const level = override?.level
   const levelEnd = level === undefined ? Infinity : sample(level, now)[1]
-  const end = Math.min(now < stop ? stop : Infinity, levelEnd)
+  const fade = override?.colorFade
+  const tintEnd = fade ? fade.start + fade.duration : Infinity
+  const end = Math.min(now < stop ? stop : Infinity, levelEnd, now < tintEnd ? tintEnd : Infinity)
   const horizon = Math.min(limit, Number.isFinite(end) ? end - now : shift.circadian ? 300 : 0)
   const levelAt = (c: Color, dt: number) =>
     level === undefined ? levelOf(c, curve.mapping) : sample(level, now + dt)[0]
   const points = portion(curve, now, now + horizon)
   const adjust = override?.color === undefined && shift.adaptive
-  const p = adjust && !curve.mappedEntry ? redshift(points, horizon, shift, levelAt) : points
+  const p = adjust && !curve.composite ? redshift(points, horizon, shift, levelAt) : points
   function device(t: number): Target {
     const dt = t * horizon
-    const c = curve.mappedEntry ? colorAt(curve, now + dt) : at(p, t)
+    const c = curve.composite ? colorAt(curve, now + dt) : at(p, t)
     const value = levelAt(c, dt)
+    if (fade && now + dt < tintEnd) {
+      const tint = colorAt(fade, now + dt)
+      return target(
+        shift.adaptive ? shiftColor(tint, shift.whiteAt(value, dt)) : tint,
+        member,
+        value,
+      )
+    }
     const tint = override?.color
     return target(
-      adjust && curve.mappedEntry ? shiftColor(c, shift.whiteAt(value, dt)) : c,
+      adjust && curve.composite ? shiftColor(c, shift.whiteAt(value, dt)) : c,
       member,
       value,
       tint !== undefined && shift.adaptive ? shift.colorAt(tint, value, dt) : tint,
@@ -166,7 +176,7 @@ export function planCurve(
   let budget = Math.max(1, Math.floor(horizon * APPROXIMATIONS_PER_SECOND + 1e-8))
   // A short flash whose endpoints match would disappear as one command.
   // Reserve two legs when the device gap allows a visible turning point.
-  if (budget === 1 && horizon >= 2 * COMMAND_GAP && (p.length > 2 || curve.mappedEntry)) {
+  if (budget === 1 && horizon >= 2 * COMMAND_GAP && (p.length > 2 || curve.composite)) {
     const end = device(1)
     if (error(from, end, end, 0) < 0.025 && error(device(0.5), from, end, 0.5) > 0.025) budget = 2
   }

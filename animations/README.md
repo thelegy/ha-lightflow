@@ -25,7 +25,9 @@ animation({
 
 Playback starts the clock for all lamps together. Each lamp blends from its current color into the running animation over the requested `transition` in seconds. The default is **Default transition duration** (1 second). Playback speed only changes the animation clock.
 
-For example, a 300 ms fade from white to black with a 1 second transition reaches black at 300 ms while the animation has 30% weight. It holds black as the remaining 70% of the starting color fades out. These are Oklab mix weights, so displayed brightness can differ. Use `transition: 0` to see the opening color immediately. After an interruption the lamp rejoins the current phase using **Return fade duration** (0.5 seconds by default).
+For example, a 300 ms fade from white to black with a 1 second transition reaches black at 300 ms while the animation has 30% weight. It holds black as the remaining 70% of the starting color fades out. These are Oklab mix weights, so displayed brightness can differ. Use `transition: 0` to see the opening color immediately.
+
+**Maximum fade duration** limits each native command. A longer startup blend spans multiple commands. After an interruption the lamp rejoins the current phase using **Return fade duration** (0.5 seconds by default), capped by the remaining cue time and the maximum fade duration.
 
 ## Choose a color
 

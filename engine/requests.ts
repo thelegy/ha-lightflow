@@ -138,7 +138,12 @@ function resolvedLevel(demands: Demand[], now: number) {
 // Never freeze a temporary pulse into a new underlying scene or manual target.
 function underlying(demands: Demand[], now: number) {
   const base = demands.filter((d) => d.source !== "notification")
-  return resolve(winners(base, now), now)
+  const owners = winners(base, now)
+  const frame = resolve(owners, now)
+  const tint = owners.color?.colorFade
+  return tint && now < tint.start + tint.duration
+    ? { ...frame, sceneColor: colorAt(tint, now) }
+    : frame
 }
 
 function manual(
@@ -148,7 +153,8 @@ function manual(
   duration: number,
 ) {
   const demands = active(intent, now)
-  const current = underlying(demands, now).level
+  const frame = underlying(demands, now)
+  const current = frame.level
   const previous = find(intent, "manual")
   let level = edit.level
   if (edit.stopScene && intent.scene) {
@@ -182,6 +188,14 @@ function manual(
     target = fade(now, start, level, duration)
     fixed = duration && base !== start ? fade(now, base, level, duration) : undefined
   }
+  // Scene subdivisions must not shorten a color-only transition. Store
+  // unit-intensity endpoints so brightness continues to come from the scene.
+  let colorFade: Demand["colorFade"]
+  if (intent.scene && target === undefined && edit.color !== undefined && duration) {
+    const from = currentColor({ ...frame, level: 1 })
+    const to = currentColor({ sceneColor: undefined, color: edit.color, level: 1 })
+    colorFade = { start: now, duration, points: [from, to] }
+  }
   release(intent, "manual")
   intent.requests.push({
     key: "manual",
@@ -190,6 +204,7 @@ function manual(
     steadyLevel: fixed,
     switchAt: edit.switchAt ?? undefined,
     color: edit.color ?? previous?.color,
+    colorFade,
   })
 }
 

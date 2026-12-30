@@ -146,7 +146,7 @@ function curveTargets(
   owners: Winners,
   members: Member[],
   limit: number,
-  continuing: boolean,
+  change: Change["type"],
   join?: number,
 ) {
   const owner = owners.level?.curve ? owners.level : owners.color!
@@ -158,21 +158,23 @@ function curveTargets(
   limit = Math.min(limit, wake - now)
   for (const member of members) {
     const old = sent.get(member.id)
+    // A settings refresh can replan a return, but only a new owner or
+    // replacement scene can discard it without supplying another deadline.
+    const pending = change === "join" || change === "scene" ? undefined : old?.deferred?.joinEnd
     if (old && now < old.at + COMMAND_GAP) {
-      if (!continuing) {
-        const joinEnd = join === undefined ? undefined : now + join
+      if (change !== "tick") {
+        const joinEnd = join === undefined ? pending : now + Math.min(join, limit)
         sent.set(member.id, { ...old, deferred: { joinEnd } })
       }
       wake = Math.min(wake, old.at + COMMAND_GAP)
       continue
     }
-    if (continuing && old && !old.deferred && old.end > now) {
+    if (change === "tick" && old && !old.deferred && old.end > now) {
       wake = Math.min(wake, old.end)
       continue
     }
     // A postponed return still has to land at its original virtual time.
-    const pending = continuing ? old?.deferred?.joinEnd : undefined
-    const remaining = pending === undefined ? join : Math.max(0, pending - now)
+    const remaining = join ?? (pending === undefined ? undefined : Math.max(0, pending - now))
     if (old?.deferred) sent.set(member.id, { ...old, deferred: undefined })
     let horizon = Math.min(remaining || limit, limit)
     // A manual fade still follows this member's calibration while the scene supplies tint.
@@ -352,7 +354,7 @@ function plan(previous: State, output: Outputs, lamp: Lamp, change: Change): Pla
         (frame.animated || frame.level) &&
         fading.some((m) => m.chromatic || m.xy || m.kelvin)
       if (owners.level?.curve || sceneTint) {
-        curveTargets(output, owners, fading, limit, change.type === "tick" && !rejoin, join)
+        curveTargets(output, owners, fading, limit, rejoin ? "join" : change.type, join)
       } else nativeTargets(output, owners, fading, limit, join)
     }
     wake = state.nativeWake ?? Infinity

@@ -461,12 +461,15 @@ test("entry blends from an in-flight fade through the last held color unless exp
 
 test("entry maps the incoming brightness before mixing across a composite threshold", () => {
   const room = { ...rig, members: [{ ...lamp, on: true, brightness: 255, color: [0, 0] }] }
-  const clip = { ...scene([black, white], 1), mapping: { start: 50 } }
+  const clip = { ...scene([black, white], 1), mapping: { start: 50, maximum: 40 } }
   const first = step(null, room, 0, clip)
   // The target stays black below 50%, so only the outgoing white contributes.
   const [cmd] = first.commands
   assert.ok(cmd.duration > 0 && cmd.duration ** 3 < 0.5)
   assert.equal(cmd.brightness, Math.round(255 * (1 - cmd.duration) ** 3))
+  // The pulse peaks at the entry deadline, independently of the scene's cap.
+  const bell = step(first.state, room, 0.6, { type: "pulse", key: "bell" })
+  almost(estimate(bell.state.intent, 1).level, 1)
 })
 
 test("returning to a curve during the command gap keeps the original join deadline", () => {
@@ -475,8 +478,21 @@ test("returning to a curve during the command gap keeps the original join deadli
   const back = step(blocked.state, rig, 1.01, { type: "release", key: "dark" })
   assert.deepEqual(back.commands, [])
   almost(back.state.wake, 1.05)
-  const joined = step(JSON.parse(JSON.stringify(back.state)), rig, back.state.wake, tick)
+  const refresh = step(back.state, rig, 1.02, { type: "curves" })
+  const joined = step(JSON.parse(JSON.stringify(refresh.state)), rig, refresh.state.wake, tick)
   almost(joined.commands[0].duration, 0.46)
   almost(joined.state.wake, 1.51)
   assert.equal(joined.commands[0].brightness, Math.round(255 * (1.51 / 2) ** 3))
+})
+
+test("manual tint reaches its deadline across a scene's shorter brightness fades", () => {
+  const room = { ...rig, members: [{ id: "desk", kind: "fade", on: false, kelvin: [2000, 6500] }] }
+  const bg = step(null, room, 0, { ...scene([black, white], 2), transition: 0 })
+  let plan = step(bg.state, room, 0.6, { type: "manual", color: 3000, transition: 1 })
+  assert.ok(plan.commands[0].color > 3000)
+  for (let i = 0; i < 6 && plan.state.wake < 1.6; i++)
+    plan = step(plan.state, room, plan.state.wake, tick)
+  almost(plan.state.wake, 1.6)
+  assert.equal(plan.commands[0].color, 3000)
+  assert.equal(plan.commands[0].brightness, Math.round(255 * 0.8 ** 3))
 })
