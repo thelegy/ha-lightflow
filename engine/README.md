@@ -41,7 +41,7 @@ One state per wrapper or legacy multi-output lamp. Pass a complete, validated sn
 
 [The HA controller](../custom_components/lightflow/controller.py) sends whitelisted observations and settings. A queued step can supply an earlier edit time with `at` so delays count towards leases and fades. With a solar reading the host first collects the times sampled by the step using the optional `forecast` set. Those times depend on the requested tracks and hardware limits. HA calculates the exact elevations off the event loop and supplies them as ordered samples for the committed step. A missing reading needs one pass.
 
-The host keeps the serialized snapshot in memory and schedules the returned alarm. `preferences(state.intent)` returns HA’s durable fields directly. To resume a preset, send `restore` with `defer: true`, then send `scene` with `resume: true` and the first due cues. A restore without a preset can publish immediately. Python owns the wall-time epoch, selection and cancellation of runs, future cue timers, HA dispatch and Zigbee routing. See the [runtime architecture](../ARCHITECTURE.md) for VM lifetimes and restoration.
+The host keeps the serialized snapshot in memory and schedules the returned alarm. `preferences(state.intent)` returns the durable lamp settings. Home Assistant adds the key, effect and start time for animations it can resume. To resume one, send `restore` with `defer: true`, then send `scene` with `resume: true` and the first due cues. A restore without a scene can publish immediately. Python owns selection and cancellation of runs, future cue timers, HA dispatch and Zigbee routing. See the [runtime architecture](../ARCHITECTURE.md) for VM lifetimes and restoration.
 
 ## Checks
 

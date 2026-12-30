@@ -305,10 +305,11 @@ async def test_playback(hass, add_bulb, add_lamp, tmp_path, monkeypatch):
         await hass.async_block_till_done()
 
     await action("animate", collection="ocean", animation="tide", speed=2)
-    assert bulb.brightness == 51  # explicit starting color
-    await advance(0.05)
-    assert 51 < bulb.brightness <= 204
-    assert 0 < bulb.calls[-1][1]["transition"] <= 1.45
+    assert hass.states.get("light.study").attributes["brightness"] == 51
+    assert bulb.calls[-1][1]["transition"] == 0.5
+    assert bulb.brightness == 87  # One third of the way through the accelerated fade.
+    await advance(0.5)
+    assert 0 < bulb.calls[-1][1]["transition"] <= 1
     await advance(1.5)
     assert hass.states.get("light.study").attributes["brightness"] == 204
     assert 0 < bulb.calls[-1][1]["transition"] <= 2.5
@@ -519,10 +520,10 @@ async def test_animation_maps_explicit_start_independently_of_composite_level(
         {"entity_id": "light.room", "effect": "rise/up"},
         blocking=True,
     )
-    # The explicit 25% start maps to half power on the first lamp and black on the second.
-    assert first.brightness == pytest.approx(128, abs=1)
+    # The entry targets the mapped curve 0.5 seconds after its explicit 25% start.
+    assert first.brightness == pytest.approx(139, abs=1)
     assert not second.is_on
-    for delta in (0.05, 5, 5):
+    for delta in (0.5, 5, 5):
         now += delta
         await asyncio.sleep(0)
         await hass.async_block_till_done()
@@ -584,7 +585,7 @@ async def test_effect_picker_discovers_and_refreshes_collections(
         assert hass.states.get("light.study").attributes["effect"] == effect
 
     await select("ocean/tide")
-    assert bulb.brightness == 51
+    assert bulb.brightness == pytest.approx(67, abs=1)
     await select("off")
     await select("spectrum")
     path.unlink()

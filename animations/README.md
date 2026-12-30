@@ -23,6 +23,8 @@ animation({
 - `curve([control, end], seconds)` draws a quadratic Bézier curve from the inherited value to `end`. The curve bends toward `control` and need not pass through it. One entry gives a linear fade and an empty list gives a hold.
 - A `Step` stores a duration and the controls after the starting point. Playback prepends each lamp’s previous endpoint to form its full Bézier curve. Only holds can have zero duration. Both `hold(0)` and `curve([], 0)` resume immediately without scheduling a curve. To change colors quickly, use a short fade.
 
+Playback starts the clock for all lamps together. Each lamp fades from its current output to the point the animation will reach after **Return fade duration** (0.5 seconds by default). If that would skip the entire first step, the lamp applies the starting color immediately. Use an opening `hold` longer than the entry fade to give the lamp time to reach a specific color before the first movement.
+
 ## Choose a color
 
 Every helper returns an Oklab `Color` that includes intensity. Black is off. Hue wraps modulo 360°, so `hsb(-30)` and `hsb(330)` give the same color. Lightflow clamps RGB channels, saturation, HSL lightness, brightness and xy coordinates to 0–1. All inputs must be finite.

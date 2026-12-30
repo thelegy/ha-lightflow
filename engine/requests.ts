@@ -233,10 +233,6 @@ function applyCues(intent: Intent, now: number, batch: Batch) {
   }
 }
 
-function preset(effect: string) {
-  return effect === "breathe" || effect === "spectrum"
-}
-
 export type Change =
   | { type: "refresh" | "tick" | "join" }
   | { type: "edit"; transition?: number }
@@ -267,16 +263,13 @@ export function apply(intent: Intent, now: number, edit: Edit, defaultTransition
     throw new RangeError("Reserved manual key")
   }
   if (edit.type === "scene" || edit.type === "cues") {
-    const join = edit.type === "scene" && preset(edit.effect)
     if (edit.type === "scene") {
-      if (edit.key === "scene" && !join) throw new RangeError("Reserved scene key")
       const keep =
         edit.resume || edit.keepManual || (edit.key !== undefined && manualTarget(intent) === 0)
-      const mapping = join ? undefined : edit.mapping
-      startScene(intent, { key, effect: edit.effect, mapping }, keep)
+      startScene(intent, { key, effect: edit.effect, mapping: edit.mapping }, keep)
     }
     applyCues(intent, now, edit)
-    return join ? { type: "join" } : edit
+    return edit
   }
   if (key === "scene") throw new RangeError("Reserved scene key")
   if (edit.type === "request") {
@@ -338,10 +331,9 @@ export interface Preferences {
   manual?: SavedTarget
   steady?: SavedTarget
   blackouts?: string[]
-  scene?: { key: string; preset: string }
 }
 
-/** The host keeps the wall-time epoch of a resumable scene. */
+/** The host owns playback and decides which scenes can resume after a restart. */
 export function preferences(intent: Intent): Preferences {
   function durable(d?: Demand): SavedTarget | undefined {
     if (!d || d.until !== undefined) return
@@ -350,7 +342,6 @@ export function preferences(intent: Intent): Preferences {
       color: d.color ?? null,
     }
   }
-  const { scene } = intent
   return {
     last_level: intent.lastLevel,
     base: durable(find(intent, "base")),
@@ -359,7 +350,6 @@ export function preferences(intent: Intent): Preferences {
     blackouts: intent.requests
       .filter((d) => d.source === "blackout" && d.until === undefined)
       .map((d) => d.key),
-    scene: scene && preset(scene.effect) ? { key: scene.key, preset: scene.effect } : undefined,
   }
 }
 

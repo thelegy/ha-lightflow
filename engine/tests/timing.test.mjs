@@ -119,14 +119,10 @@ test("held target survives motion, replacement and restored manual off until rel
   const held = estimate(state.intent, 7, "steady")
   assert.deepEqual([held.level, held.color], [0.3, [30, 80]])
   state = step(state, lamp, 8, { type: "manual", level: 0 }).state
+  const { key, effect } = state.intent.scene
   const saved = JSON.parse(JSON.stringify(preferences(state.intent)))
   state = step(null, lamp, 0, { type: "restore", preferences: saved, defer: true }).state
-  state = step(state, lamp, 0, {
-    ...breathe,
-    key: saved.scene.key,
-    effect: saved.scene.preset,
-    resume: true,
-  }).state
+  state = step(state, lamp, 0, { type: "scene", key, effect, resume: true, cues: [] }).state
   assert.equal(estimate(state.intent, 0, "steady").level, 0)
   state = step(state, lamp, 1, { type: "manual" }).state
   assert.deepEqual(estimate(state.intent, 1, "steady"), held)

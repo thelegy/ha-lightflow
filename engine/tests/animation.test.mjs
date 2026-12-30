@@ -347,8 +347,9 @@ test("a notification blends with a moving curve and rejoins exactly", () => {
 
 test("curved hardware dispatch respects deadlines, minimum spacing and late ticks", () => {
   const first = step(null, rig, 0, scene([red, blue]))
-  assert.equal(first.commands[0].duration, 0)
-  assert.equal(first.state.wake, 0.05)
+  assert.equal(first.commands[0].duration, 0.5)
+  assert.equal(first.state.wake, 0.5)
+  assert.deepEqual(first.commands[0].color, chromaticity(at([red, blue], 0.5 / 4)))
   let p = first
   let previous = 0
   let sent = 1
@@ -436,14 +437,24 @@ test("the renderer budgets one command for a short fade but two for a round trip
   assert.ok(cmd.color > 2700)
 })
 
+test("a short flash starts at its peak even while a previous command is fading toward it", () => {
+  const dimmer = { ...rig, members: [{ id: "a", kind: "fade", on: false }] }
+  const rise = step(null, dimmer, 0, { type: "manual", level: 1, transition: 10 })
+  const flash = step(rise.state, dimmer, 1, scene([white, black], 0.3, 1))
+  assert.deepEqual(flash.commands, [{ id: "a", brightness: 255, color: null, duration: 0 }])
+  const down = step(flash.state, dimmer, flash.state.wake, tick)
+  assert.equal(down.commands[0].brightness, 0)
+  almost(down.state.wake, 1.3)
+})
+
 test("returning to a curve during the command gap keeps the original join deadline", () => {
-  const bg = step(null, rig, 0, scene([black, white], 10))
-  const blocked = step(bg.state, rig, 4, { type: "request", source: "blackout", key: "dark" })
-  const back = step(blocked.state, rig, 4.01, { type: "release", key: "dark" })
+  const bg = step(null, rig, 0, scene([black, white], 2))
+  const blocked = step(bg.state, rig, 1, { type: "request", source: "blackout", key: "dark" })
+  const back = step(blocked.state, rig, 1.01, { type: "release", key: "dark" })
   assert.deepEqual(back.commands, [])
-  almost(back.state.wake, 4.05)
+  almost(back.state.wake, 1.05)
   const joined = step(JSON.parse(JSON.stringify(back.state)), rig, back.state.wake, tick)
   almost(joined.commands[0].duration, 0.46)
-  almost(joined.state.wake, 4.51)
-  assert.equal(joined.commands[0].brightness, Math.round(255 * 0.451 ** 3))
+  almost(joined.state.wake, 1.51)
+  assert.equal(joined.commands[0].brightness, Math.round(255 * (1.51 / 2) ** 3))
 })

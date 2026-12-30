@@ -130,6 +130,7 @@ export function planCurve(
   shift: Adjustments,
   member: Member,
   override?: Demand,
+  joining = false,
 ) {
   const stop = curve.start + curve.duration
   const level = override?.level
@@ -153,6 +154,10 @@ export function planCurve(
     )
   }
   const from = device(0)
+  // The lamp fades from its actual state to the scene at the join deadline.
+  // Only approximate the intervening curve once the lamp is following it.
+  if (joining)
+    return { from, to: device(1), seconds: horizon, wake: horizon ? now + horizon : Infinity }
   let budget = Math.max(1, Math.floor(horizon * APPROXIMATIONS_PER_SECOND + 1e-8))
   // A short flash whose endpoints match would disappear as one command.
   // Reserve two legs when the device gap allows a visible turning point.

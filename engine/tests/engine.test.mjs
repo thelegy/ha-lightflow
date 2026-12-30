@@ -12,7 +12,7 @@ const rise = { at: 0, points: [black, oklab(Math.cbrt(0.8), 0, 0)], duration: 15
 const scene = { type: "scene", effect: "test", cues: [rise] }
 
 test("color subdivisions leave a dimmer on its original schedule across the fade limit", () => {
-  const rig = { ...lamp, members: [dimmer, desk], fadeLimit: 10 }
+  const rig = { ...lamp, members: [dimmer, desk], fadeLimit: 10, joinTime: 0 }
   const start = step(null, rig, 0, {
     ...scene,
     cues: [{ at: 0, points: [hsb(0), hsb(240)], duration: 15 }],

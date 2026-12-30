@@ -180,16 +180,17 @@ function curveTargets(
       const knots = boundaries(ramp(member.mapping))
       horizon = segment(now, owners, state.frame, knots, horizon).end - now
     }
-    const plan = planCurve(curve, now, horizon, shift, member, override)
+    const joining = owner.source === "scene" && !override && !!remaining
+    const plan = planCurve(curve, now, horizon, shift, member, override, joining)
     const { from, to, seconds } = plan
     // A discontinuity belongs to the new interval. Leave the logical clock
     // running during the device gap and replan the remainder on the next tick.
     const entering =
       owner.source === "scene" && (!old || (!curve.continuous && old.at < curve.start))
     const jump = old
-      ? old.brightness !== from.brightness || !sameColor(old.color, from.color)
+      ? old.end > now || old.brightness !== from.brightness || !sameColor(old.color, from.color)
       : member.on || from.brightness !== 0
-    if (remaining === 0 || (remaining === undefined && entering && jump)) {
+    if (jump && (remaining === 0 || (remaining === undefined && entering))) {
       send(member, from.brightness, from.color, 0, true)
       wake = Math.min(wake, seconds > 0 ? now + COMMAND_GAP : Infinity)
     } else {
@@ -306,11 +307,16 @@ function plan(previous: State, output: Outputs, lamp: Lamp, change: Change): Pla
     const rejoin =
       change.type === "join" || last.owner !== frame.owner || last.colorOwner !== frame.colorOwner
     const cues = "cues" in change ? change.cues : undefined
-    const key = intent.scene?.key
     // Only the visible scene can supply a transition.
-    const visible = cues && (key === frame.owner || key === frame.colorOwner)
+    const visible =
+      cues?.length && (owners.level?.source === "scene" || owners.color?.source === "scene")
     let join = change.type === "edit" ? change.transition : undefined
-    if (visible && cues.some((cue) => !cue.duration)) join = 0
+    if (visible && change.type === "scene") {
+      join = lamp.joinTime ?? 0.5
+      // Don't let the entry fade swallow a short opening flash.
+      const cue = cues.at(-1)!
+      if (!change.resume && cue.duration && cue.at + cue.duration <= now + join) join = 0
+    } else if (visible && cues.some((cue) => !cue.duration)) join = 0
 
     // A switch crossing or a renewal behind a solar fade must leave the
     // running native segment alone, including its original endpoint.
