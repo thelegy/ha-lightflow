@@ -303,6 +303,8 @@ function plan(previous: State, output: Outputs, lamp: Lamp, change: Change): Pla
   const fixed = ready.filter((m) => !native(m))
   let wake = Infinity
   if (fading.length) {
+    const limit = lamp.fadeLimit ?? 60
+    const joinTime = Math.min(lamp.joinTime ?? 0.5, limit)
     const last = previous.frame
     const rejoin =
       change.type === "join" || last.owner !== frame.owner || last.colorOwner !== frame.colorOwner
@@ -312,7 +314,7 @@ function plan(previous: State, output: Outputs, lamp: Lamp, change: Change): Pla
       cues?.length && (owners.level?.source === "scene" || owners.color?.source === "scene")
     let join = change.type === "edit" ? change.transition : undefined
     if (visible && change.type === "scene") {
-      join = lamp.joinTime ?? 0.5
+      join = joinTime
       // Don't let the entry fade swallow a short opening flash.
       const cue = cues.at(-1)!
       if (!change.resume && cue.duration && cue.at + cue.duration <= now + join) join = 0
@@ -336,8 +338,10 @@ function plan(previous: State, output: Outputs, lamp: Lamp, change: Change): Pla
       state.followingSun = previous.followingSun
     } else {
       if (blackout) join = 0
-      else if (!visible && join === undefined) {
-        if (rejoin) join = lamp.joinTime ?? 0.5
+      else if (join === undefined) {
+        // An override can expire on the same tick as a stitched scene cue.
+        const stitched = owners.level === owners.color && owners.level?.curve?.continuous
+        if (rejoin && (!visible || stitched)) join = joinTime
         else if (change.type === "edit" && !frame.animated) join = 0
       }
       // An off or brightness-only lamp has no scene tint to render.
@@ -346,15 +350,8 @@ function plan(previous: State, output: Outputs, lamp: Lamp, change: Change): Pla
         (frame.animated || frame.level) &&
         fading.some((m) => m.chromatic || m.xy || m.kelvin)
       if (owners.level?.curve || sceneTint) {
-        curveTargets(
-          output,
-          owners,
-          fading,
-          lamp.fadeLimit ?? 60,
-          change.type === "tick" && !rejoin,
-          join,
-        )
-      } else nativeTargets(output, owners, fading, lamp.fadeLimit ?? 60, join)
+        curveTargets(output, owners, fading, limit, change.type === "tick" && !rejoin, join)
+      } else nativeTargets(output, owners, fading, limit, join)
     }
     wake = state.nativeWake ?? Infinity
   }

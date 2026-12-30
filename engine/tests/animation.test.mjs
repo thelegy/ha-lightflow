@@ -346,7 +346,8 @@ test("a notification blends with a moving curve and rejoins exactly", () => {
 })
 
 test("curved hardware dispatch respects deadlines, minimum spacing and late ticks", () => {
-  const first = step(null, rig, 0, scene([red, blue]))
+  const limited = { ...rig, joinTime: 5, fadeLimit: 0.5 }
+  const first = step(null, limited, 0, scene([red, blue]))
   assert.equal(first.commands[0].duration, 0.5)
   assert.equal(first.state.wake, 0.5)
   assert.deepEqual(first.commands[0].color, chromaticity(at([red, blue], 0.5 / 4)))
@@ -356,7 +357,7 @@ test("curved hardware dispatch respects deadlines, minimum spacing and late tick
   while (p.state.wake !== null) {
     const t = p.state.wake
     assert.ok(t > previous && t <= 4)
-    p = step(structuredClone(p.state), rig, t, tick)
+    p = step(structuredClone(p.state), limited, t, tick)
     if (p.commands.length) {
       assert.ok(t - previous >= 0.05 - 1e-10)
       previous = t
@@ -365,7 +366,7 @@ test("curved hardware dispatch respects deadlines, minimum spacing and late tick
     assert.ok(sent < 30)
   }
   assert.deepEqual(p.state.sent[0].color, chromaticity(blue))
-  const late = step(first.state, rig, 7, tick)
+  const late = step(first.state, limited, 7, tick)
   assert.deepEqual(late.commands[0].color, chromaticity(blue))
   assert.equal(late.state.wake, null)
 })
