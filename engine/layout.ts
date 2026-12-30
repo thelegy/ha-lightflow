@@ -63,7 +63,17 @@ export function adopt(observed: { curve: Knot[]; brightness: number }[]): number
 
 /** Recover an input level for blending a previously calibrated output. */
 export function inputLevel(level: number, mapping?: Mapping) {
-  return mapping ? adopt([{ curve: ramp(mapping), brightness: level * 255 }]) : level
+  if (!mapping) return level
+  if (level <= 0) return 0
+  const curve = ramp(mapping)
+  // The first segment to reach a positive level is rising, even at a plateau.
+  for (let i = 1; i < curve.length; i++) {
+    const [end, high] = curve[i]!
+    if (level > high) continue
+    const [start, low] = curve[i - 1]!
+    return start + ((level - low) / (high - low)) * (end - start)
+  }
+  return curve.at(-1)![0]
 }
 
 export function binary(mapping: Mapping | undefined, now: number, level: Level): [number, number] {

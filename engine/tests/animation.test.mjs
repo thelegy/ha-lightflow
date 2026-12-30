@@ -460,6 +460,15 @@ test("entry blends from an in-flight fade through the last held color unless exp
   almost(down.state.wake, 1.3)
 })
 
+test("entering a scene at the same brightness stays steady even on a narrow ramp", () => {
+  const room = { ...rig, members: [{ id: "a", kind: "fade", on: false }] }
+  const level = 127 / 255
+  const manual = step(null, room, 0, { type: "manual", level, transition: 0 })
+  const color = oklab(Math.cbrt(0.99 + 0.01 * level), 0, 0)
+  const entry = step(manual.state, room, 1, { ...scene([color], 5, 1), mapping: { start: 99 } })
+  assert.deepEqual(entry.commands, [])
+})
+
 test("composite calibration follows the entry mix and notification", () => {
   const room = { ...rig, members: [{ ...lamp, on: true, brightness: 255, color: [0, 0] }] }
   const clip = { ...scene([black, white], 1), mapping: { start: 50, maximum: 40 } }
