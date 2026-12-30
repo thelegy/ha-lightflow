@@ -65,6 +65,13 @@ export function temperature(color: Color, range: readonly [number, number]) {
   return clamp(round(1000 + 100 * (i - 1 + (a - w) / (a - b))), ...range)
 }
 
+/** Sample a manual fade in its requested mode before adaptive correction. */
+export function manualTint(fade: SceneCurve, now: number, mode: LampColor): LampColor {
+  const point = colorAt(fade, now)
+  if (typeof mode === "number") return temperature(point, [1000, 10000])
+  return "x" in mode ? chromaticity(point) : hueSaturation(point)
+}
+
 export type Target = Pick<Command, "brightness" | "color">
 export function target(
   color: Color,
@@ -172,13 +179,7 @@ export function planCurve(
         const point = interpolate(start, adjusted(tint), (now + dt - fade.start) / fade.duration)
         return target(point, member, value)
       }
-      const point = colorAt(fade, now + dt)
-      tint =
-        typeof tint === "number"
-          ? temperature(point, [1000, 10000])
-          : "x" in tint
-            ? chromaticity(point)
-            : hueSaturation(point)
+      tint = manualTint(fade, now + dt, tint)
     }
     return target(
       adjust && curve.composite ? shiftColor(c, shift.whiteAt(value, dt)) : c,

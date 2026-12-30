@@ -1,5 +1,6 @@
 import { MAX_DEGREE, type Points } from "./animation/bernstein.ts"
 import type { Color as AnimationColor } from "./animation/color.ts"
+import { manualTint } from "./animation/render.ts"
 import { colorAt, crossfade, currentColor, tintColor, type Entry } from "./animation/scene.ts"
 import type { Color } from "./color.ts"
 import { type Mapping } from "./layout.ts"
@@ -141,9 +142,12 @@ function underlying(demands: Demand[], now: number) {
   const owners = winners(base, now)
   const frame = resolve(owners, now)
   const tint = owners.color?.colorFade
-  return tint && now < tint.start + tint.duration
-    ? { ...frame, sceneColor: colorAt(tint, now) }
-    : frame
+  if (!tint || now >= tint.start + tint.duration) return frame
+  // Retarget a manual white or chromatic fade in its own mode. A mixed
+  // transition can still contain colors its destination cannot represent.
+  if (typeof tint.manualFrom === typeof frame.color)
+    return { ...frame, color: manualTint(tint, now, frame.color) }
+  return { ...frame, sceneColor: colorAt(tint, now) }
 }
 
 function manual(

@@ -511,4 +511,12 @@ test("manual tint reaches its deadline across a scene's shorter brightness fades
   const finish = step(warm.state, adaptive, 1, tick)
   assert.equal(finish.commands[0].color, 2700)
   almost(finish.commands[0].duration, 0.9)
+
+  // All three whites hit the lamp's 2700 K floor. Retargeting must not flash orange.
+  const night = { ...adaptive, sun: -10 }
+  const dim = step(null, night, 0, { ...scene([oklab(0.5, 0, 0)], 1), transition: 0 })
+  const initial = step(dim.state, night, 0.1, { type: "manual", color: 4000, transition: 0 })
+  const warming = step(initial.state, night, 0.3, { type: "manual", color: 3500, transition: 1 })
+  const changed = step(warming.state, night, 0.9, { type: "manual", color: 3000, transition: 1 })
+  assert.deepEqual(changed.commands, [])
 })
