@@ -20,7 +20,7 @@ const next = step(plan.state, lamp, 14, { type: "tick" })
 One state per wrapper or legacy multi-output lamp. Pass a complete, validated snapshot and monotonic seconds on each call. Treat inputs and returned state as immutable. State survives a JSON round trip. Omit unspecified fields. Levels are 0–1, hardware brightness is 0–255, mappings use percent, and color is kelvin, `[degrees, percent]` or `{x, y}`. A member's `kelvin` range enables temperature and `chromatic` enables HA color conversion. Set `xy` to prefer direct CIE xy commands for animation curves.
 
 - Dispatch `commands` once. Zero brightness means off. Serialize updates per lamp and pass unsuccessful member IDs in the next step’s options, e.g. `step(state, lamp, now, event, { failed: ["desk"] })`. `observe` distinguishes device reports, direct user control and availability changes.
-- Replace the lamp timer with `state.wake` (absolute seconds, `null` for idle). Deliver `tick` at or after that deadline. `state.frame` holds unadjusted winners and their own boundary. `state.brightness` reports a manual destination throughout its fade.
+- Replace the lamp timer with `state.wake` (absolute seconds, `null` for idle). Deliver `tick` at or after that deadline. `state.frame` holds unadjusted winners and their own boundary. The host supplies a complete manual destination on each input edit. Use `changed` to identify edited channels during playback, and `stopScene: true` alone to remove the overlay.
 - Start a `scene` with its first due cues. Omit the key for dashboard selection. Its optional `transition` blends the current light into the running scene over that many seconds (otherwise `defaultTransition`, initially 1). Zero applies the opening color immediately. A restored scene uses `joinTime`. Feed subsequent `cues` for that key in timestamp order, batching missed cues before a simultaneous tick. The host schedules future cues, discards superseded runs even if keys repeat, and can set `keepManual` for edits during startup.
 - `estimate` evaluates the logical requests at a given time. The renderer separately estimates each member's physical output from the most recent transition in `state.sent`. An animation cue has the shape `{ at, duration, points }`. Its first Oklab control gives the explicit start, independently of any lamp state. A scene can provide a composite `mapping` that applies to the final mixed brightness, including notifications.
 - For dashboard groups, call `mapComposite({ mappings, now, from, to, duration, previous })`. Forward the returned hardware brightness and switch deadlines in mapping order. Reuse its ramp only while every wrapper still follows that command.
@@ -32,17 +32,17 @@ One state per wrapper or legacy multi-output lamp. Pass a complete, validated sn
 
 | Engine source | Responsibility |
 | --- | --- |
-| [requests](requests.ts) | Requests, masks, manual edits, held targets, due cues and durable preferences |
+| [requests](requests.ts) | Requests, masks, manual transition tracks, scene overrides and due cues |
 | [timing](timing.ts), [layout](layout.ts) | Arbitration, tracks, native segments, calibration, group ramps and switch crossings |
 | [color](color.ts), [output](output.ts) | Color interpolation, daylight, dimming, response curves and device adaptation |
 | [native](native.ts) | Estimating interrupted transitions and checking candidate hardware fades |
 | [animation](animation/index.ts), [render](animation/render.ts) | Virtual time, curve composition, white point adjustment and native transitions |
-| [controller](controller.ts) | Adoption, observations, command history, deadlines and logical brightness |
-| [host](host.ts) | Batched steps, group edits, published color mode and restore data |
+| [controller](controller.ts) | Adoption, observations, command history, deadlines and rendered frames |
+| [host](host.ts) | Batched steps, group edits, control projection and input binding |
 
 [The HA controller](../custom_components/lightflow/controller.py) sends whitelisted observations and settings. A queued step can supply an earlier edit time with `at` so delays count towards leases and fades. With a solar reading the host first collects the times sampled by the step using the optional `forecast` set. Those times depend on the requested tracks and hardware limits. HA calculates the exact elevations off the event loop and supplies them as ordered samples for the committed step. A missing reading needs one pass.
 
-The host keeps the serialized snapshot in memory and schedules the returned alarm. `preferences(state.intent)` returns the durable lamp settings. Home Assistant adds the key, effect and start time for animations it can resume. To resume one, send `restore` with `defer: true`, then send `scene` with `resume: true` and the first due cues. A restore without a scene can publish immediately. Python owns selection and cancellation of runs, future cue timers, HA dispatch and Zigbee routing. See the [runtime architecture](../ARCHITECTURE.md) for VM lifetimes and restoration.
+[Python](../custom_components/lightflow/controls.py) owns the adopted baseline, manual selection and remembered brightness. It sends this input with each job. The engine converts edits into timed demands and reports adoption from calibrated observations. The dashboard projection excludes scene and notification curves. The host keeps the serialized runtime snapshot in memory, schedules the returned alarm and saves its own input alongside untimed blackouts and resumable scene metadata. To resume one, send `restore` with the baseline, manual target, blackouts, saved channel overrides and `defer: true`. Edits during startup update those overrides. Send `scene` with `resume: true` and the first due cues to start rendering. A restore without a scene can publish immediately. Python owns selection and cancellation of runs, future cue timers, HA dispatch and Zigbee routing. See the [runtime architecture](../ARCHITECTURE.md) for VM lifetimes and restoration.
 
 ## Checks
 

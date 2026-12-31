@@ -60,6 +60,7 @@ async def test_cancelled_plan_and_vm_loss_preserve_last_commit(
     await call(hass, brightness=100, transition=30)
     await hass.async_block_till_done()
     vm, state, alarm = lamp.engine._vm, lamp.state, lamp._timer
+    controls = lamp.controls
     invoke = vm.invoke
 
     def cancel_during_plan(data):
@@ -78,6 +79,7 @@ async def test_cancelled_plan_and_vm_loss_preserve_last_commit(
     with pytest.raises(HomeAssistantError, match="engine failed"):
         await call(hass, brightness=190)
     assert lamp.state is state and lamp._timer is alarm and len(bulb.calls) == 1
+    assert lamp.controls is controls
     await call(hass, brightness=100, transition=0)
     assert lamp.engine._vm is not vm and alarm.cancelled()
     assert bulb.calls[-1] == ("turn_on", {"brightness": 100, "transition": 0})
@@ -245,7 +247,9 @@ async def test_same_key_replacement_and_lookahead_failure(
     assert old.timer.cancelled() and old.refill.cancelled()
     await lamp.async_update({"type": "release", "key": "shared"}, run=old)
     assert lamp.playback and lamp.playback is not old and bulb.brightness == 51
-    assert hass.states.get("light.study").attributes["hs_color"] == bulb.hs_color
+    assert (
+        bulb.hs_color and hass.states.get("light.study").attributes["hs_color"] is None
+    )
 
     now += 5
     await asyncio.sleep(0)
@@ -253,6 +257,11 @@ async def test_same_key_replacement_and_lookahead_failure(
     assert "failed in lookahead" in caplog.text
     assert lamp.playback is None and bulb.brightness == 100
     assert hass.states.get("light.study").attributes["effect"] == "off"
+    # A bulb may echo the script's last hue even after a power cycle.
+    await call(hass, "light.turn_off")
+    await call(hass)
+    await hass.async_block_till_done()
+    assert "color" not in lamp.stored["base"]
 
 
 async def test_restore_keeps_durable_targets_only(
@@ -273,11 +282,23 @@ async def test_restore_keeps_durable_targets_only(
     await hass.async_block_till_done()
     saved = entry.runtime_data.stored
     assert saved == {
-        "base": {"level": 0.2, "color": None},
-        "steady": {"level": 0.4, "color": [35, 65]},
+        "base": {"level": 0.2},
         "last_level": 0.4,
-        "manual": {"level": 0, "color": None},
+        "manual": {"level": 0, "color": (35, 65)},
         "blackouts": ["sleep"],
+        "scene": {
+            "key": "dusk",
+            "preset": "breathe",
+            "start": 1000000,
+            "overrides": ["level"],
+        },
+    }
+    # Reload the equivalent pre-refactor preferences, with the selection
+    # split between the former scene fallback and a newer manual off.
+    entry.runtime_data.stored = {
+        **saved,
+        "steady": {"level": 0.4, "color": (35, 65)},
+        "manual": {"level": 0, "color": None},
         "scene": {"key": "dusk", "preset": "breathe", "start": 1000000},
     }
     await hass.config_entries.async_reload(entry.entry_id)
@@ -301,3 +322,100 @@ async def test_restore_keeps_durable_targets_only(
     await asyncio.sleep(0)
     await hass.async_block_till_done()
     assert bulb.brightness == pytest.approx(53, abs=1)
+
+
+async def test_scene_leaves_dashboard_input_intact(
+    hass, add_bulb, add_lamp, monkeypatch
+):
+    bulb = await add_bulb("light.desk", modes={ColorMode.HS}, brightness=51)
+    entry = hass.config_entries.async_get_entry(
+        await add_lamp(bulb, default_transition=0, circadian=False, dim_to_warm=False)
+    )
+    now = round(hass.loop.time())
+    monkeypatch.setattr(hass.loop, "time", lambda: now)
+    await call(hass, brightness=102, hs_color=(35, 65))
+    now += 1
+    await call(hass, effect="spectrum")
+    await hass.async_block_till_done()
+    assert bulb.hs_color != (35, 65)
+    now += 1
+    await call(hass, "lightflow.play", key="bell", preset="warm_double_pulse")
+    controls = hass.states.get("light.study").attributes
+    assert (controls["brightness"], controls["hs_color"]) == (102, (35, 65))
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    await call(hass, effect="off")
+    assert (bulb.brightness, bulb.hs_color) == (102, (35, 65))
+
+
+@pytest.mark.parametrize("mode", ["pulse", "stop", "continue"])
+async def test_color_turn_on_over_an_off_selection(
+    hass, add_bulb, add_lamp, monkeypatch, mode
+):
+    bulb = await add_bulb("light.desk", modes={ColorMode.HS})
+    await add_lamp(bulb, default_transition=0, circadian=False, dim_to_warm=False)
+    now = round(hass.loop.time())
+    monkeypatch.setattr(hass.loop, "time", lambda: now)
+    await call(hass, brightness=102)
+    now += 1
+    await call(hass, "light.turn_off")
+    now += 1
+    if mode == "pulse":
+        await call(
+            hass, "lightflow.play", key="bell", preset="warm_double_pulse", wake=True
+        )
+    else:
+        await call(hass, effect="breathe")
+    assert hass.states.get("light.study").attributes["brightness"] == 102
+
+    now += 0.5
+    options = {"effect": "off"} if mode == "stop" else {}
+    await call(hass, hs_color=(35, 65), **options)
+    now += 2
+    await asyncio.sleep(0)
+    await hass.async_block_till_done()
+    if mode == "continue":
+        assert bulb.is_on and bulb.brightness != 102
+        assert bulb.hs_color == (35, 65)
+        await call(hass, effect="off")
+        assert not bulb.is_on
+    else:
+        assert bulb.is_on and (bulb.brightness, bulb.hs_color) == (102, (35, 65))
+        assert hass.states.get("light.study").attributes["effect"] == "off"
+
+
+@pytest.mark.parametrize("stage", ["async_restore", "_fill"])
+async def test_manual_edit_while_resuming_scene(
+    hass, add_bulb, add_lamp, monkeypatch, stage
+):
+    bulb = await add_bulb("light.desk", modes={ColorMode.HS})
+    entry = hass.config_entries.async_get_entry(
+        await add_lamp(bulb, default_transition=0, circadian=False, dim_to_warm=False)
+    )
+    now = round(hass.loop.time())
+    monkeypatch.setattr(hass.loop, "time", lambda: now)
+    await call(hass, brightness=102)
+    now += 1
+    await call(hass, effect="breathe")
+    original = getattr(playback.Playback, stage)
+
+    async def interrupt(run, *args, **kwargs):
+        nonlocal now
+        if stage == "async_restore":
+            await call(hass, "light.turn_off")
+        else:
+            await call(hass, hs_color=(35, 65))
+        now += 1
+        return await original(run, *args, **kwargs)
+
+    monkeypatch.setattr(playback.Playback, stage, interrupt)
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    scene = entry.runtime_data.stored["scene"]
+    if stage == "async_restore":
+        assert not bulb.is_on
+        assert scene["overrides"] == ["level"]
+    else:
+        assert bulb.hs_color == (35, 65)
+        assert scene["overrides"] == ["color"]
+        assert entry.runtime_data.state["frame"]["owner"] == "scene"

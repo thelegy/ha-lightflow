@@ -396,12 +396,12 @@ test("a slightly late stitched cue avoids a spurious jump and an explicit cut ge
   assert.ok(moving.commands[0].duration > 0)
 })
 
-test("a dimmer gets the level at the stop time and a finished curve holds its target", () => {
+test("stopping reveals the input and a finished curve holds its target", () => {
   const p = step(null, rig, 0, scene([black, white], 10))
   const stopped = step(p.state, rig, 5, { type: "manual", stopScene: true })
-  assert.equal(stopped.state.brightness, 32)
+  assert.equal(stopped.state.frame.level, 0)
   const last = step(p.state, rig, 12, tick)
-  assert.equal(last.state.brightness, 255)
+  assert.equal(last.state.frame.level, 1)
   assert.equal(last.state.wake, null)
 })
 

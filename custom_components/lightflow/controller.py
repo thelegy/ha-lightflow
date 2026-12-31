@@ -24,6 +24,7 @@ from .const import (
     DEFAULT_TRANSITION,
     SCENES,
 )
+from .controls import Controls
 from .curves import CURVES, FIELDS
 from .output import async_send, available, observe
 from .runtime import ENGINE, Engine
@@ -70,6 +71,7 @@ class Controller:
         }
         self.publish = publish
         self.state = self.stored = None
+        self.controls = Controls()
         self.faults: set[str] = set()
         self.pending_animation = self.playback = None
         self.manual_version = 0
@@ -80,7 +82,20 @@ class Controller:
     def observations(self):
         return observe(self.hass, self.members, self.mappings)
 
-    def _snapshot(self, event, now):
+    def restore(self, saved, resume):
+        """Load the steady input and seed arbitration before waiting for cues."""
+        self.controls, overrides = Controls.restore(
+            saved, self.circadian or self.settings["dimToWarm"]
+        )
+        return {
+            "type": "restore",
+            "overrides": overrides,
+            "blackouts": saved.get("blackouts", []),
+            "learnColor": saved.get("learn_color", False),
+            "defer": resume,
+        }
+
+    def _snapshot(self, event, now, controls):
         library = self.hass.data.get(CURVES, {})
         daylight, dimming = (
             library.get(k, {}).get("segments", []) for k in self.curve_ids
@@ -110,6 +125,7 @@ class Controller:
             "now": now,
             "event": event,
             "state": self.state,
+            "input": controls.snapshot(),
             "lamp": lamp,
             "failed": list(self.faults),
             "chromatic": ColorMode.HS in modes,
@@ -165,12 +181,13 @@ class Controller:
                 self.pending_animation if starting else self.playback
             ):
                 return
+            controls, event = self.controls.edit(event, self.state, at)
             planned = self.hass.loop.time() if delayed else at
             try:
                 # If evaluation crossed a deadline, replay from the uncommitted
                 # snapshot once. The normal alarm handles further late ticks.
                 for attempt in range(2):
-                    job, forecast = self._snapshot(event, planned)
+                    job, forecast = self._snapshot(event, planned, controls)
                     if planned != at:
                         job["at"] = at
                     result = await self.engine.request(job, forecast)
@@ -190,7 +207,22 @@ class Controller:
                     self._schedule(self.hass.loop.time() + 1)
                 raise
             self.state = state = result["state"]
-            self.stored = result.get("stored")
+            if result.get("recallLevel"):
+                controls = controls.recall_level()
+            if base := result.get("adoption"):
+                controls = controls.adopt(base)
+            self.controls = controls
+            if state["managed"]:
+                self.stored = {
+                    **controls.snapshot(),
+                    "blackouts": [
+                        d["key"]
+                        for d in state["intent"]["requests"]
+                        if d["source"] == "blackout" and "until" not in d
+                    ],
+                }
+                if state["learnColor"] and "color" not in controls.base:
+                    self.stored["learn_color"] = True
             scene = state["intent"]["scene"]
             if self.playback and (starting or not scene):
                 self.playback.detach(self)
@@ -202,6 +234,7 @@ class Controller:
                     "key": scene["key"],
                     "preset": scene["effect"],
                     "start": self.playback.epoch,
+                    "overrides": state["intent"]["overrides"],
                 }
             if display := result.get("display"):
                 self._schedule(state["wake"])

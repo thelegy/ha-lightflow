@@ -92,9 +92,9 @@ test("renewal keeps tie order and each inhibitor must be released", () => {
   state = step(state, lamp, 3, inhibit).state
   state = step(state, lamp, 4, { ...inhibit, key: "y" }).state
   state = step(state, lamp, 5, { type: "release", key: "x" }).state
-  assert.equal(state.brightness, 0)
+  assert.equal(state.frame.level, 0)
   const back = step(state, lamp, 6, { type: "release", key: "y" })
-  assert.equal(back.state.brightness, 76) // 30% rounds to even, as in HA.
+  assert.equal(back.commands[0].brightness, 76) // 30% rounds to even, as in HA.
   assert.equal(back.state.wake, 91)
   assert.equal(step(back.state, lamp, 91, tick).state.frame.owner, "a")
 })
@@ -116,8 +116,7 @@ test("deduplicate clamped targets until a new deadline or a conflicting report a
 
 test("a restored scene waits for offline capabilities and rejoins in phase", () => {
   const offline = { members: [{ id: "desk", kind: "binary", available: false, on: false }] }
-  const preferences = { last_level: 1, base: { level: 0 }, blackouts: [] }
-  const waiting = step(null, offline, 0, { type: "restore", preferences, defer: true })
+  const waiting = step(null, offline, 0, { type: "restore", base: { level: 0 }, defer: true })
   const restored = step(waiting.state, offline, 0, { ...scene, resume: true })
   assert.equal(restored.state.wake, null)
   assert.deepEqual(restored.commands, [])

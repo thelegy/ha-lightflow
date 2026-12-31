@@ -208,6 +208,10 @@ async def test_spectrum_combines_color_and_gain_and_restores_phase(
         blocking=True,
     )
 
+    def rendered():
+        frame = hass.config_entries.async_get_entry(entry).runtime_data.state["frame"]
+        return round(frame["level"] * 255), tuple(frame["color"])
+
     # Check the join, a full cycle and a restore partway through a fade.
     assert 0 < bulb.calls[-1][1]["transition"] <= 1
     assert 0 < bulb.hs_color[0] < 60
@@ -219,7 +223,7 @@ async def test_spectrum_combines_color_and_gain_and_restores_phase(
             # Capture an uninterrupted point inside a fade for the restore below.
             controller = hass.config_entries.async_get_entry(entry).runtime_data
             await controller.async_update({"type": "refresh"})
-            uninterrupted = hass.states.get("light.study").attributes
+            uninterrupted = rendered()
         assert len(bulb.calls) <= 1
         if bulb.calls:
             command = bulb.calls[0][1]
@@ -227,19 +231,19 @@ async def test_spectrum_combines_color_and_gain_and_restores_phase(
             bulb.calls.clear()
 
     wrapped = hass.states.get("light.study").attributes
-    assert (wrapped["brightness"], wrapped["hs_color"]) == (51, (0, 90))
+    assert (wrapped["brightness"], wrapped["hs_color"]) == (153, None)
+    assert rendered() == (51, (0, 90))
     await hass.config_entries.async_unload(entry)
     elapsed = 36627  # More than ten hours later, 27 seconds into the cycle.
     await hass.config_entries.async_setup(entry)
     await hass.async_block_till_done()
     state = hass.states.get("light.study")
-    assert state.attributes["brightness"] == uninterrupted["brightness"]
-    assert state.attributes["hs_color"] == uninterrupted["hs_color"]
+    assert state.attributes["brightness"] == 153
+    assert rendered() == uninterrupted
     elapsed += 3
     await asyncio.sleep(0)
     await hass.async_block_till_done()
-    peak = hass.states.get("light.study").attributes
-    assert (peak["brightness"], peak["hs_color"]) == (204, (180, 90))
+    assert rendered() == (204, (180, 90))
 
 
 async def test_bundled_animation_can_finish_after_a_long_wait(
@@ -314,7 +318,7 @@ async def test_playback(hass, add_bulb, add_lamp, tmp_path, monkeypatch):
     await advance(0.5)
     assert 0 < bulb.calls[-1][1]["transition"] <= 1
     await advance(1.5)
-    assert hass.states.get("light.study").attributes["brightness"] == 204
+    assert hass.states.get("light.study").attributes["brightness"] == 51
     assert 0 < bulb.calls[-1][1]["transition"] <= 2.5
     await advance(4)
     assert bulb.brightness == 51
@@ -322,7 +326,7 @@ async def test_playback(hass, add_bulb, add_lamp, tmp_path, monkeypatch):
     assert bulb.brightness > 51
     await advance(10)
     await advance(11.5)
-    assert hass.states.get("light.study").attributes["brightness"] == 204
+    assert hass.states.get("light.study").attributes["brightness"] == 51
     await action("release")
     bulb.calls.clear()
     await advance(20)
@@ -405,7 +409,7 @@ async def test_notification_rejoins_script_in_phase(
         blocking=True,
     )
     assert bulb.color_temp_kelvin == pytest.approx(2000, abs=150)
-    assert hass.states.get("light.study").attributes["color_temp_kelvin"] == 2000
+    assert hass.states.get("light.study").attributes["color_temp_kelvin"] is None
     await advance(1)
     assert 102 < bulb.brightness < 180
     assert 0 < bulb.calls[-1][1]["transition"] <= 10
@@ -500,7 +504,7 @@ async def test_animation_maps_explicit_start_independently_of_composite_level(
     )
     fid = form["flow_id"]
     await sub.async_configure(
-        fid, {"name": "Room", "members": members, "customize": True}
+        fid, {"name": "Room", "members": [*members, fixed.entity_id], "customize": True}
     )
     for member, limits in zip(members, [{"end": 50}, {"start": 50}], strict=True):
         await sub.async_configure(fid, {"member": member})
@@ -533,6 +537,10 @@ async def test_animation_maps_explicit_start_independently_of_composite_level(
         await asyncio.sleep(0)
         await hass.async_block_till_done()
     assert first.brightness == second.brightness == 255
+    await hass.services.async_call(
+        "light", "turn_on", {"entity_id": "light.room", "effect": "off"}, blocking=True
+    )
+    assert first.brightness == 255 and not second.is_on and not fixed.is_on
     now += 0.1
 
     # Built-ins use each wrapper's own brightness before and after reload.
@@ -592,10 +600,14 @@ async def test_effect_picker_discovers_and_refreshes_collections(
             blocking=True,
         )
         await hass.async_block_till_done()
-        assert hass.states.get("light.study").attributes["effect"] == effect
+        state = hass.states.get("light.study")
+        if effect == "off":
+            assert state.state == "off" and not bulb.is_on
+        else:
+            assert state.attributes["effect"] == effect
 
     await select("ocean/tide")
-    assert hass.states.get("light.study").attributes["brightness"] == 51
+    assert hass.states.get("light.study").attributes["brightness"] == 128
     await select("off")
     await select("spectrum")
     path.unlink()
