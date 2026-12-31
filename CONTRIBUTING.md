@@ -66,14 +66,14 @@ npm run build
 git status --short --untracked-files=all -- custom_components/lightflow/dist
 ```
 
-`npm test` runs the [engine tests](engine/tests). Run `./test` after rebuilding
+`npm test` runs the [engine tests](engine/tests) and [simulator tests](frontend/tests). Run `./test` after rebuilding
 to exercise the packaged engine and animation worker in Home Assistant.
 
 A full build deletes and recreates `custom_components/lightflow/dist/`. Keep
 handwritten files outside that directory. The two narrower builds preserve
 each other's outputs.
 
-- `npm run build:panel` type-checks the Lit panel and bundles it into `custom_components/lightflow/dist/panel.js` with its license notices.
+- `npm run build:panel` type-checks and packages the Lit panel, standalone simulator and browser worker in `custom_components/lightflow/dist/`. Both simulator views load the assets from the runtime build.
 - `npm run build:runtime` runs [the runtime build](scripts/build-runtime.js). It packages the [engine](engine/README.md), animation SDK, type stripper, QuickJS WASM and license notices.
 
 Commit changes to `dist/` alongside the source so installations work without

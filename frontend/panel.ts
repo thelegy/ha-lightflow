@@ -1,4 +1,5 @@
 import { LitElement, html, css } from "lit";
+import "./simulator";
 import { presets, path } from "./editor";
 
 type Curve = { name: string; segments: number[][]; revision?: string };
@@ -24,12 +25,12 @@ class LightflowPanel extends LitElement {
   private dirty = false;
   private busy = false;
   private message = "";
-  private usage = false;
+  private tab = "curves";
 
   private refresh = () => this.send("refresh");
 
   private reactivateHub(event: MouseEvent | KeyboardEvent) {
-    if (!this.usage) return;
+    if (this.tab !== "hub") return;
     if (event instanceof KeyboardEvent && !["Enter", " "].includes(event.key))
       return;
     this.refresh();
@@ -109,14 +110,17 @@ class LightflowPanel extends LitElement {
     return html`<header>
         <ha-menu-button .hass=${this.hass}></ha-menu-button>
         <ha-tab-group
-          .active=${this.usage ? "hub" : "curves"}
+          .active=${this.tab}
           @wa-tab-show=${(event: CustomEvent<{ name: string }>) => {
-            this.usage = event.detail.name === "hub";
-            if (this.usage) this.refresh();
+            this.tab = event.detail.name;
+            if (this.tab === "hub") this.refresh();
             this.requestUpdate();
           }}
         >
           <ha-tab-group-tab slot="nav" panel="curves">Curves</ha-tab-group-tab>
+          <ha-tab-group-tab slot="nav" panel="simulator"
+            >Simulator</ha-tab-group-tab
+          >
           <ha-tab-group-tab
             slot="nav"
             panel="hub"
@@ -127,7 +131,9 @@ class LightflowPanel extends LitElement {
         </ha-tab-group>
       </header>
       ${
-        this.usage
+        this.tab === "simulator"
+          ? html`<lightflow-simulator .hass=${this.hass}></lightflow-simulator>`
+          : this.tab === "hub"
           ? html`<article>
               <h2>Hub settings</h2>
               ${Object.entries(bindings).map(([field, id]) => html`<p>${labels[field]} · <strong>${curves[id]?.name ?? "Linear"}</strong></p>`)}
@@ -245,6 +251,7 @@ class LightflowPanel extends LitElement {
       padding-inline-end: var(--ha-tab-padding-end, var(--wa-space-l));
       padding-top: calc((var(--header-height, 56px) - 20px) / 2);
     }
+    lightflow-simulator,
     main,
     article {
       margin: 28px auto;

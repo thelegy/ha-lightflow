@@ -9,6 +9,7 @@ from homeassistant.components import frontend, panel_custom, websocket_api
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.core import HomeAssistant, callback
 
+from .animations.library import LIBRARY, read_collection
 from .const import DOMAIN, HUB
 
 CURVES = "lightflow.curves"
@@ -86,10 +87,10 @@ async def async_setup_curves(hass: HomeAssistant) -> None:
     icon_url = "/lightflow-static/icon.js"
     await hass.http.async_register_static_paths(
         [
-            StaticPathConfig(
-                url, str(Path(__file__).parent / "dist" / "panel.js"), False
-            ),
             StaticPathConfig(icon_url, str(Path(__file__).with_name("icon.js")), False),
+            StaticPathConfig(
+                "/lightflow-static", str(Path(__file__).with_name("dist")), False
+            ),
         ]
     )
     frontend.add_extra_js_url(hass, icon_url)
@@ -157,3 +158,29 @@ async def async_setup_curves(hass: HomeAssistant) -> None:
         )
 
     websocket_api.async_register_command(hass, handle)
+    websocket_api.async_register_command(hass, animations)
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        probatio.Required("type"): "lightflow/animations",
+        probatio.Optional("effect"): str,
+    }
+)
+@websocket_api.async_response
+async def animations(hass, connection, msg):
+    library = hass.data[LIBRARY]
+    if "effect" not in msg:
+        connection.send_result(msg["id"], list(library.effects))
+        return
+    # Resolve only known effects. Collection source never enters the static tree.
+    try:
+        collection, animation = library.effects[msg["effect"]]
+        source = await hass.async_add_executor_job(
+            read_collection, library.directory / f"{collection}.ts"
+        )
+    except (KeyError, OSError, ValueError):
+        connection.send_error(msg["id"], "unavailable", "Animation unavailable")
+        return
+    connection.send_result(msg["id"], {"source": source, "id": animation})

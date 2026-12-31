@@ -614,3 +614,43 @@ async def test_effect_picker_discovers_and_refreshes_collections(
     (directory / "new.ts").write_text(OCEAN.read_text())
     await hass.data[LIBRARY].scan()
     assert effects() == ["off", "breathe", "spectrum", "new/tide", "new/wave"]
+
+
+async def test_simulator_only_serves_discovered_collections_to_admins(
+    hass, add_bulb, add_lamp, tmp_path
+):
+    from unittest.mock import Mock
+
+    from homeassistant.exceptions import Unauthorized
+
+    from custom_components.lightflow.curves import animations
+
+    directory = tmp_path / "lightflow"
+    directory.mkdir()
+    path = directory / "coast.ts"
+    path.write_text(OCEAN.read_text())
+    await add_lamp(await add_bulb("light.desk"))
+    connection = Mock()
+    msg = {"id": 1, "type": "lightflow/animations"}
+    connection.user.is_admin = False
+    with pytest.raises(Unauthorized):
+        animations(hass, connection, msg)
+
+    connection.user.is_admin = True
+    animations(hass, connection, msg)
+    connection.send_result.assert_called_once_with(1, ["coast/tide", "coast/wave"])
+
+    selection = {**msg, "effect": "coast/wave"}
+    animations(hass, connection, selection)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    connection.send_result.assert_called_with(
+        1, {"id": "wave", "source": path.read_text()}
+    )
+
+    animations(hass, connection, {**msg, "effect": "../private/wave"})
+    path.unlink()
+    path.symlink_to(OCEAN)
+    animations(hass, connection, selection)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert connection.send_error.call_count == 2
+    assert connection.send_result.call_count == 2
