@@ -197,7 +197,7 @@ function manual(
         : undefined,
     switchAt: edit.switchAt ?? undefined,
     color,
-    colorEnd: sceneLevel && changed.includes("color") && duration ? now + duration : undefined,
+    colorEnd: changed.includes("color") && duration ? now + duration : undefined,
   })
 }
 
