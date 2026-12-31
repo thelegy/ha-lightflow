@@ -4,6 +4,7 @@
   "type": "module",
   "workspaces": ["engine", "frontend"],
   "scripts": {
+    "prebuild": "node -e \"require('node:fs').rmSync('custom_components/lightflow/dist', { recursive: true, force: true })\"",
     "build": "npm run build:panel && npm run build:runtime",
     "build:panel": "npm run build --workspace @lightflow/panel",
     "build:runtime": "node scripts/build-runtime.js",

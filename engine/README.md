@@ -28,7 +28,7 @@ One state per wrapper or legacy multi-output lamp. Pass a complete, validated sn
 
 ## Home Assistant host
 
-[host.ts](host.ts) is the private entry point of the [packaged bundle](../custom_components/lightflow/engine.js). The portable [engine](index.ts) and the isolated [animation SDK](animation/sdk.ts) share color and Bernstein math. Only the SDK executes user generators.
+[host.ts](host.ts) is the private entry point of the [packaged bundle](../custom_components/lightflow/dist/engine.js). The portable [engine](index.ts) and the isolated [animation SDK](animation/sdk.ts) share color and Bernstein math. Only the SDK executes user generators.
 
 | Engine source | Responsibility |
 | --- | --- |

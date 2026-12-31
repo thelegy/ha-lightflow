@@ -86,7 +86,9 @@ async def async_setup_curves(hass: HomeAssistant) -> None:
     icon_url = "/lightflow-static/icon.js"
     await hass.http.async_register_static_paths(
         [
-            StaticPathConfig(url, str(Path(__file__).with_name("panel.js")), False),
+            StaticPathConfig(
+                url, str(Path(__file__).parent / "dist" / "panel.js"), False
+            ),
             StaticPathConfig(icon_url, str(Path(__file__).with_name("icon.js")), False),
         ]
     )

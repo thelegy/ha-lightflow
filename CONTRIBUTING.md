@@ -63,19 +63,23 @@ npm run lint
 npm run typecheck
 npm test
 npm run build
-git diff --exit-code -- custom_components/lightflow
+git status --short --untracked-files=all -- custom_components/lightflow/dist
 ```
 
 `npm test` runs the [engine tests](engine/tests). Run `./test` after rebuilding
 to exercise the packaged engine and animation worker in Home Assistant.
 
-For a narrower build, use either command from the root.
+A full build deletes and recreates `custom_components/lightflow/dist/`. Keep
+handwritten files outside that directory. The two narrower builds preserve
+each other's outputs.
 
-- `npm run build:panel` type-checks the Lit panel and bundles it into `custom_components/lightflow/panel.js` with its license notices.
+- `npm run build:panel` type-checks the Lit panel and bundles it into `custom_components/lightflow/dist/panel.js` with its license notices.
 - `npm run build:runtime` runs [the runtime build](scripts/build-runtime.js). It packages the [engine](engine/README.md), animation SDK, type stripper, QuickJS WASM and license notices.
 
-Commit the regenerated files with the source changes so installations work without
-Node.js. CI runs both builds and checks for differences with the final Git command above.
+Commit changes to `dist/` alongside the source so installations work without
+Node.js. CI runs a clean build and fails if any outputs are modified, added or
+removed. The QuickJS license is copied from [its source](scripts/quickjs.LICENSE)
+during the runtime build.
 
 The [animation examples](animations/README.md) keep their own lockfile so authors
 can copy the directory and work independently. The root type check includes them.

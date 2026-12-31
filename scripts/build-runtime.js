@@ -1,7 +1,9 @@
 import { build } from "esbuild"
-import { copyFileSync, readFileSync, writeFileSync } from "node:fs"
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 
-const dir = "custom_components/lightflow/animations/"
+const dir = "custom_components/lightflow/dist/"
+mkdirSync(dir, { recursive: true })
+copyFileSync("scripts/quickjs.LICENSE", dir + "quickjs.LICENSE")
 copyFileSync("node_modules/quickjs-wasi/quickjs.wasm", dir + "quickjs.wasm")
 const { metafile } = await build({
   entryPoints: ["scripts/transpile.js"],
@@ -34,7 +36,7 @@ await build({
   format: "iife",
   globalName: "lightflow",
   target: "es2022",
-  outfile: "custom_components/lightflow/engine.js",
+  outfile: dir + "engine.js",
 })
 
 await build({
