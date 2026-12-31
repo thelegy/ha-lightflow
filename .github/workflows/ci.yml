@@ -52,7 +52,7 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: "24"
-      - run: npm ci --prefix frontend && npm ci --prefix animations
+      - run: npm ci && npm ci --prefix animations
       - name: Annotate Python, JavaScript and TypeScript findings with reviewdog
         shell: bash
         env:
@@ -64,21 +64,22 @@ jobs:
           status=0
           uv run ruff check custom_components tests | report Ruff || status=$?
           uv run ruff format --check custom_components tests | report Ruff || status=$?
-          frontend/node_modules/.bin/oxlint --deny-warnings -f unix \
-            engine frontend animations custom_components/lightflow \
-            --ignore-pattern 'custom_components/lightflow/engine.js' \
-            --ignore-pattern '**/panel.js' --ignore-pattern 'custom_components/lightflow/animations/{transpile,v1}.js' \
-            | report Oxlint || status=$?
-          for project in animations frontend engine; do
-            tools="$project"
-            if [[ "$project" == engine ]]; then tools=frontend; fi
-            "$tools/node_modules/.bin/tsc" --noEmit --pretty false -p "$project" \
+          npm run --silent lint -- -f unix | report Oxlint || status=$?
+          for project in engine frontend animations; do
+            compiler=node_modules/.bin/tsc
+            if [[ "$project" == animations ]]; then compiler=animations/$compiler; fi
+            "$compiler" --noEmit --pretty false -p "$project" \
               | report TypeScript '%f(%l,%c): error %m' || status=$?
           done
           exit "$status"
       - name: Test the TypeScript engine
-        run: node --test engine/tests/*.test.mjs
-      - name: Check packaged engine and animation runtime
+        run: npm test
+      - name: Check packaged panel, engine and animation runtime
         run: |
-          npm run runtime --prefix frontend
-          git diff --exit-code -- custom_components/lightflow/engine.js custom_components/lightflow/animations
+          npm run build
+          changes=$(git status --porcelain --untracked-files=all --ignored -- custom_components/lightflow/dist)
+          if [[ -n "$changes" ]]; then
+            echo "Run npm run build and commit the updated dist files."
+            echo "$changes"
+            exit 1
+          fi

@@ -7,7 +7,7 @@ export default defineConfig({
     },
     modulePreload: false,
     license: { fileName: "panel.LICENSE.md" },
-    outDir: "../custom_components/lightflow",
+    outDir: "../custom_components/lightflow/dist",
     emptyOutDir: false,
     minify: "oxc",
   },

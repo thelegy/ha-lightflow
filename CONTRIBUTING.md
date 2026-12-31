@@ -6,7 +6,7 @@ See the [runtime architecture](ARCHITECTURE.md) for how Lightflow controls a lam
 
 When opening a pull request, target `main` and give it a semantic title such as `fix: preserve brightness during a color change`. GitHub uses the title as the commit subject when you **Squash and merge**, the only merge method enabled for this repository.
 
-Wait for **Lightflow checks** to pass on the latest revision. Reviewdog annotates Ruff findings, Oxlint findings for handwritten JavaScript and TypeScript, and TypeScript diagnostics for the engine, panel and animation examples. Address review feedback before merging and explain any findings you decline. Passing checks alone do not authorize a merge.
+Wait for **Lightflow checks** to pass on the latest revision. Reviewdog annotates Ruff findings, Oxlint findings for handwritten JavaScript and TypeScript (including build scripts), and TypeScript diagnostics for the engine, panel and animation examples. Address review feedback before merging and explain any findings you decline. Passing checks alone do not authorize a merge.
 
 ## Versioning
 
@@ -52,27 +52,36 @@ Use this script to try the latest commit on `main` with an existing [Marketplace
 
 Run the script again to pick up later commits. If Marketplace cannot report the installed version before or after installation, the script skips the restart.
 
-## Build the Lightflow panel
+## Build and check the panel and engine
 
-Use Node.js 24 and run `npm ci` followed by `npm run build` in `frontend/`. The build type-checks the Lit components and writes the bundled module to `custom_components/lightflow/panel.js`. Commit it with frontend changes so manual and Marketplace installations work without Node.js.
-
-
-## Build and check the engine and animation runtime
-
-With Node.js 24, run these commands from the repository root.
+Use Node.js 24 and run these commands from the repository root. The private
+`@lightflow/engine` and `@lightflow/panel` workspaces share a lockfile and tooling.
 
 ```sh
-npm ci --prefix animations
-npm run check --prefix animations
-npm ci --prefix frontend
-frontend/node_modules/.bin/tsc --noEmit -p engine
-frontend/node_modules/.bin/tsc --noEmit -p frontend
-frontend/node_modules/.bin/oxlint --deny-warnings engine frontend animations custom_components/lightflow \
-  --ignore-pattern '**/panel.js' --ignore-pattern 'custom_components/lightflow/engine.js' \
-  --ignore-pattern 'custom_components/lightflow/animations/{transpile,v1}.js'
-npm run runtime --prefix frontend
-node --test engine/tests/*.test.mjs
-git diff --exit-code -- custom_components/lightflow/engine.js custom_components/lightflow/animations
+npm ci
+npm run lint
+npm run typecheck
+npm test
+npm run build
+git status --short --untracked-files=all -- custom_components/lightflow/dist
 ```
 
-Edit the [engine source](engine/README.md) and commit the regenerated `custom_components/lightflow/engine.js` with it. The same build bundles the [animation SDK](engine/animation/sdk.ts) into `custom_components/lightflow/animations/v1.js` and produces the type stripper, QuickJS WASM and license notices. Commit any changes to those assets alongside dependency changes. The final command checks a clean checkout for drift, as CI does. Run `./test` after rebuilding to exercise both the packaged engine and the isolated animation worker.
+`npm test` runs the [engine tests](engine/tests). Run `./test` after rebuilding
+to exercise the packaged engine and animation worker in Home Assistant.
+
+A full build deletes and recreates `custom_components/lightflow/dist/`. Keep
+handwritten files outside that directory. The two narrower builds preserve
+each other's outputs.
+
+- `npm run build:panel` type-checks the Lit panel and bundles it into `custom_components/lightflow/dist/panel.js` with its license notices.
+- `npm run build:runtime` runs [the runtime build](scripts/build-runtime.js). It packages the [engine](engine/README.md), animation SDK, type stripper, QuickJS WASM and license notices.
+
+Commit changes to `dist/` alongside the source so installations work without
+Node.js. CI runs a clean build and fails if any outputs are modified, added or
+removed. The QuickJS license is copied from [its source](scripts/quickjs.LICENSE)
+during the runtime build.
+
+The [animation examples](animations/README.md) keep their own lockfile so authors
+can copy the directory and work independently. The root type check includes them.
+CI uses their pinned compiler. To check that setup locally, run
+`npm ci --prefix animations` and `npm run check --prefix animations`.

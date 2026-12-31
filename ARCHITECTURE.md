@@ -22,7 +22,7 @@ light.turn_on / turn_off       lightflow.request / play / inhibit / release
 
 ## Home Assistant and the engine
 
-The [TypeScript engine](engine/README.md) runs every lamp, including lamps with no animations. The installation includes [its generated bundle](custom_components/lightflow/engine.js) and QuickJS WASM. Home Assistant needs Wasmtime, already in the integration requirements. Node.js is a build tool.
+The [TypeScript engine](engine/README.md) runs every lamp, including lamps with no animations. The installation includes [its generated bundle](custom_components/lightflow/dist/engine.js) and QuickJS WASM. Home Assistant needs Wasmtime, already in the integration requirements. Node.js is a build tool.
 
 [The Python host](custom_components/lightflow/controller.py) reads capabilities, member reports, selected curve segments and solar observations. It gives the engine member positions in place of entity IDs. [The runtime](custom_components/lightflow/runtime.py) batches simultaneous requests, including sibling wrappers that need to dispatch in the same event loop turn for Zigbee routing. One task owns the trusted QuickJS store. The HA executor imports Wasmtime, compiles the module once per process, loads the bundle once per store and runs the computations and JSON conversions. The trusted VM has no module loader. Its only entry point takes a JSON string as a function argument.
 

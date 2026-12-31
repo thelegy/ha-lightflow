@@ -1,0 +1,23 @@
+{
+  "name": "ha-lightflow",
+  "private": true,
+  "type": "module",
+  "workspaces": ["engine", "frontend"],
+  "scripts": {
+    "prebuild": "node -e \"require('node:fs').rmSync('custom_components/lightflow/dist', { recursive: true, force: true })\"",
+    "build": "npm run build:panel && npm run build:runtime",
+    "build:panel": "npm run build --workspace @lightflow/panel",
+    "build:runtime": "node scripts/build-runtime.js",
+    "typecheck": "tsc --noEmit -p engine && tsc --noEmit -p frontend && tsc --noEmit -p animations",
+    "lint": "oxlint --deny-warnings",
+    "test": "node --test engine/tests/*.test.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.1",
+    "oxlint": "1.99.0",
+    "prettier": "^3.10.3",
+    "quickjs-wasi": "3.10.0",
+    "sucrase": "3.35.1",
+    "typescript": "^7.1.2"
+  }
+}

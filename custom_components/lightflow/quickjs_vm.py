@@ -5,6 +5,7 @@ from pathlib import Path
 
 import wasmtime as wasm
 
+DIST = Path(__file__).parent / "dist"
 NAME = b"lightflow/v1\0"
 
 
@@ -15,7 +16,7 @@ def compiled():
     config.consume_fuel = True
     config.parallel_compilation = False
     engine = wasm.Engine(config)
-    path = Path(__file__).parent / "animations" / "quickjs.wasm"
+    path = DIST / "quickjs.wasm"
     return wasm.Module.from_file(engine, str(path)), engine
 
 
@@ -119,7 +120,7 @@ class Bundle(VM):
     def __init__(self):
         super().__init__()
         try:
-            code = Path(__file__).with_name("engine.js").read_text()
+            code = (DIST / "engine.js").read_text()
             self.function = self.evaluate_value(code + "\nlightflow.processBatch")
             self.undefined = self.call("qjs_get_undefined")
         except Exception:

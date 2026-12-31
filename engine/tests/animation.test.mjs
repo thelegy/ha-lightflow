@@ -27,7 +27,7 @@ import { planCurve, redshift, target } from "../animation/render.ts"
 import { colorAt, notify } from "../animation/scene.ts"
 import { asXY } from "../color.ts"
 import { adjustments } from "../output.ts"
-import { estimate, step } from "../index.ts"
+import { estimate, step } from "@lightflow/engine"
 
 const red = rgb(1, 0, 0),
   blue = rgb(0, 0, 1),

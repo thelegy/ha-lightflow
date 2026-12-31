@@ -10,11 +10,10 @@ if __name__ == "__main__":
     sys.path.extend((sys.argv[1], str(Path(__file__).resolve().parents[1])))
 
 import wasmtime as wasm
-from quickjs_vm import VM
+from quickjs_vm import DIST, VM
 
-ROOT = Path(__file__).parent
-SDK = (ROOT / "v1.js").read_bytes()
-TRANSPILE = (ROOT / "transpile.js").read_text()
+SDK = (DIST / "v1.js").read_bytes()
+TRANSPILE = (DIST / "transpile.js").read_text()
 GUEST_ERRORS = (
     ValueError,
     KeyError,

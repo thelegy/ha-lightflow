@@ -3,7 +3,7 @@ import test from "node:test"
 import { black, hsb, oklab } from "../animation/index.ts"
 import { hueSaturation } from "../animation/color.ts"
 import { colorAt } from "../animation/scene.ts"
-import { estimate, preferences, step } from "../index.ts"
+import { estimate, preferences, step } from "@lightflow/engine"
 import { boundaries, brightness, ramp } from "../layout.ts"
 import { resolve, segment, winners } from "../timing.ts"
 
