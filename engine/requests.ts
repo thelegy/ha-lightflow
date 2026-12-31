@@ -160,15 +160,13 @@ export function estimate(intent: Intent, at: number, mode: "active" | "steady" =
 
 function release(intent: Intent, key: string) {
   const request = find(intent, key)
-  const mask = intent.inhibitors.find((m) => m.key === key)
   intent.requests = intent.requests.filter((d) => d.key !== key)
   intent.inhibitors = intent.inhibitors.filter((m) => m.key !== key)
   if (key === intent.scene?.key) intent.scene = null
   if (key === "manual") intent.overrides = []
-  // Changing only the overlay leaves the regular plan on its existing clock.
-  return (request && !request.pulse) || mask?.sources.some((s) => s !== "notification")
-    ? "edit"
-    : "tick"
+  // A mask only changes which requests win. The renderer already rejoins
+  // on ownership changes, leaving unaffected transitions on their clock.
+  return request && !request.pulse ? "edit" : "tick"
 }
 
 function resolvedLevel(demands: Demand[], now: number) {
@@ -341,7 +339,7 @@ export function apply(intent: Intent, now: number, edit: Edit, defaultTransition
   } else if (edit.type === "inhibit") {
     const change = release(intent, key)
     intent.inhibitors.push({ key, sources: edit.sources.filter((s: Source) => s !== "blackout") })
-    return { type: edit.sources.every((s) => s === "notification") ? change : "edit" }
+    return { type: change }
   } else if (edit.type === "pulse") {
     const current = estimate(intent, now).level
     const manualOff =

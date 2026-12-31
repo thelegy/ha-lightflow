@@ -157,14 +157,17 @@ test("long manual fades keep their deadline through a pulse", () => {
 
 test("canceling a pulse honors the return time or the explicit Off transition", () => {
   const rig = { ...lamp, joinTime: 0.7 }
-  for (const initial of [manual(0.5, 3000), scene([kelvin(3000)]), manual(0)]) {
+  const quiet = { type: "inhibit", key: "quiet", sources: ["motion", "notification"] }
+  for (const [initial, cancel, duration] of [
+    [manual(0.5, 3000), { type: "release", key: "bell" }, 0.7],
+    [scene([kelvin(3000)]), quiet, 0.7],
+    [manual(0), manual(0, undefined, 1), 1],
+  ]) {
     const base = step(null, rig, 0, initial)
     const ringing = step(base.state, rig, 1, { ...bell, wake: true })
     const peak = advance(ringing.state, 1.4, rig)
-    const off = initial.level === 0
-    const cancel = off ? manual(0, undefined, 1) : { type: "release", key: "bell" }
     const back = step(peak, rig, 1.4, cancel)
-    assert.equal(back.commands[0].duration, off ? 1 : 0.7)
+    assert.equal(back.commands[0].duration, duration)
     assert.equal(back.commands[0].brightness, base.state.sent[0].brightness)
     assert.equal(back.state.wake, null)
   }
@@ -239,10 +242,10 @@ test("a brightness edit retimes the active white fade underneath the bell", () =
     const cool = step(advance(warm.state, 1), lamp, 1, manual(0.5, 6000, 6))
     const ringing = step(advance(cool.state, 2), lamp, 2, bell)
     const edited = step(advance(ringing.state, 3), lamp, 3, {
-      ...manual(0.7, 6000, 4),
+      ...manual(0.7, 6000, 2),
       changed: ["level"],
     })
-    assert.equal(advance(edited.state, 4).sent[0].color, 4000)
+    assert.equal(advance(edited.state, 4).sent[0].color, 4500)
   }
 })
 
