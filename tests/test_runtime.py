@@ -257,6 +257,11 @@ async def test_same_key_replacement_and_lookahead_failure(
     assert "failed in lookahead" in caplog.text
     assert lamp.playback is None and bulb.brightness == 100
     assert hass.states.get("light.study").attributes["effect"] == "off"
+    # A bulb may echo the script's last hue even after a power cycle.
+    await call(hass, "light.turn_off")
+    await call(hass)
+    await hass.async_block_till_done()
+    assert "color" not in lamp.stored["base"]
 
 
 async def test_restore_keeps_durable_targets_only(
@@ -333,6 +338,8 @@ async def test_scene_leaves_dashboard_input_intact(
     await call(hass, effect="spectrum")
     await hass.async_block_till_done()
     assert bulb.hs_color != (35, 65)
+    now += 1
+    await call(hass, "lightflow.play", key="bell", preset="warm_double_pulse")
     controls = hass.states.get("light.study").attributes
     assert (controls["brightness"], controls["hs_color"]) == (102, (35, 65))
     await hass.config_entries.async_reload(entry.entry_id)

@@ -42,6 +42,7 @@ type SteadyTarget = { level: number; base: Color | null; adjusted: Color | null 
 export interface State {
   managed: boolean
   adopted: boolean
+  learnColor: boolean
   yielded: readonly string[]
   nativeWake: number | null
   followingSun: boolean
@@ -104,6 +105,7 @@ function initial(
     frame,
     managed: !!saved,
     adopted: !saved,
+    learnColor: !saved && !shift.adaptive,
     yielded: [],
     nativeWake: null,
     wake: null,
@@ -134,6 +136,8 @@ function outputs(state: State, now: number, shift: Adjustments, sent: Map<string
       (!retime || old.end <= now || Math.abs(old.end - end) < 0.001)
     )
       return
+    // After any tint command even a later plain turn-on can echo it.
+    if (color !== null) state.learnColor = false
     commands.push({ id, brightness, color, duration })
     sent.set(id, { id, from: currentTarget(member, old, now), brightness, color, at: now, end })
   }
@@ -445,12 +449,10 @@ export function step(
         )
           sent.delete(member.id)
         // A first plain turn-on can reveal the bulb's previously unknown color.
-        // Never learn the final tint of an outgoing scene or notification.
         if (
-          !shift.adaptive &&
+          state.learnColor &&
           member.on &&
           !state.frame.colorOwner &&
-          !last?.from.color &&
           member.color !== undefined
         ) {
           rememberColor(intent, member.color)

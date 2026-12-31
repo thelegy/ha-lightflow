@@ -175,7 +175,7 @@ class Controller:
                 self.pending_animation if starting else self.playback
             ):
                 return
-            controls, event = self.controls.edit(event, self._is_on)
+            controls, event = self.controls.edit(event, self._is_on, self.state, at)
             if starting and event.get("resume"):
                 event = {**event, "overrides": self._resume_overrides}
             planned = self.hass.loop.time() if delayed else at

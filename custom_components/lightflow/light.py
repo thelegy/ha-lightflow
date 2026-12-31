@@ -306,6 +306,17 @@ class CompositeLight(LightGroup):
                     wrapper.async_set_context(self._context)
                     calls.append(wrapper.async_switch_at(brightness, crossing))
                     continue
+                # HA rewrites zero brightness as turn_off, dropping Effect Off.
+                if (
+                    not brightness
+                    and kwargs.get(Arg.EFFECT) == EFFECT_OFF
+                    and wrapper.hass
+                    and wrapper.available
+                    and wrapper.effect_list
+                ):
+                    wrapper.async_set_context(self._context)
+                    calls.append(wrapper.async_turn_on(**{**kwargs, Arg.BRIGHTNESS: 0}))
+                    continue
                 calls.append(
                     self.hass.services.async_call(
                         "light",

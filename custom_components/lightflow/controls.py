@@ -45,7 +45,7 @@ class Controls:
         level = self.manual.get("level", base.get("level"))
         return replace(self, base=base, last_level=level or self.last_level)
 
-    def edit(self, event, is_on):
+    def edit(self, event, is_on, state, at):
         """Stage a replacement and describe the channels to transition."""
         if event["type"] != "manual":
             if event.get("key") != "manual":
@@ -62,9 +62,17 @@ class Controls:
             event = {**event, "resumeScene": True}
         if not change or (not is_on and "level" not in change):
             change["level"] = self.last_level
-        target = {**self.manual, **change}
+        previous = self.manual
+        if not previous and state:
+            # An edit replaces the reserved manual lease. Carry forward its
+            # untouched channel from the request, never from a rendered frame.
+            for request in state["intent"]["requests"]:
+                if request["key"] == "manual" and request.get("until", at) > at:
+                    previous = _target(request)
+                    break
+        target = {**previous, **change}
         updated = replace(
-            self, manual=target, last_level=change.get("level") or self.last_level
+            self, manual=target, last_level=target.get("level") or self.last_level
         )
         timing = {k: v for k, v in event.items() if k not in ("level", "color")}
         return updated, {**timing, "changed": list(change)}

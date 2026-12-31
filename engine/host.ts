@@ -4,8 +4,8 @@ import { step, type Event, type State } from "./controller.ts"
 import { mapComposite, type GroupEdit } from "./layout.ts"
 import { clamp } from "./math.ts"
 import type { Lamp } from "./output.ts"
-import { active, type Target } from "./requests.ts"
-import { sample, winners } from "./timing.ts"
+import { active, steady, type Target } from "./requests.ts"
+import { destination, winners, type Demand } from "./timing.ts"
 
 type Input = { base: Target; manual?: Target; last_level: number }
 
@@ -41,29 +41,24 @@ function swatch(selected: Color | undefined, { lamp, kelvin, chromatic }: StepJo
   return { mode: "brightness" }
 }
 
-// Project automation onto the controls without sampling a scene curve.
-// A scene started from off shows the remembered on level so HA exposes its picker.
+// Keep motion and blackout visible. Scenes and pulses may wake the lamp,
+// but their animated values must never become the basis for a brightness step.
 function dashboard(state: State, job: StepJob, base: Target) {
   const { input, now } = job
-  const demands = active(state.intent, now).filter((d) => d.source !== "scene")
-  const { level, color } = winners(demands, now)
-  const manual = input.manual
-  const playing = state.intent.scene && state.frame.owner === state.intent.scene.key
-  const value =
-    level?.key === "manual" && manual
-      ? manual.level
-      : level?.key === "base"
-        ? base.level
-        : sample(level?.level ?? 0, now)[0]
-  const selected =
-    color?.key === "manual" && manual
-      ? manual.color
-      : color?.key === "base"
-        ? base.color
-        : color?.color
+  const demands = active(state.intent, now)
+  const { level, color } = winners(steady(demands), now)
+  const playing = demands.some(
+    (d) => d.key === state.frame.owner && (d.source === "scene" || d.source === "notification"),
+  )
+  function target(owner?: Demand) {
+    if (owner?.key === "manual" && input.manual) return input.manual
+    if (owner?.key === "base") return base
+    return owner
+  }
+  const value = destination(target(level)?.level ?? 0)
   return {
-    level: playing && !value ? input.last_level : (value ?? 0),
-    ...swatch(selected, job),
+    level: playing && !value ? input.last_level : value,
+    ...swatch(target(color)?.color, job),
   }
 }
 

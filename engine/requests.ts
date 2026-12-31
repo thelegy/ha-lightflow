@@ -319,10 +319,7 @@ export function apply(intent: Intent, now: number, edit: Edit, defaultTransition
       intent.scene = { ...intent.scene, overrides: ["level", "color"] }
   } else if (edit.type === "inhibit") {
     release(intent, key)
-    intent.inhibitors.push({
-      key,
-      sources: edit.sources.filter((s: Source) => s !== "blackout"),
-    })
+    intent.inhibitors.push({ key, sources: edit.sources.filter((s: Source) => s !== "blackout") })
   } else if (edit.type === "pulse") {
     const current = estimate(intent, now).level
     const manualOff =
