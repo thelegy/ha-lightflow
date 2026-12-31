@@ -425,7 +425,10 @@ function startTint(
   // Steady lamps send the final tint with their first brightness segment.
   // A scene instead splits a tint fade across its shorter commands.
   if (!owners.level?.curve) {
-    const knots = members.flatMap((m) => boundaries(ramp(m.mapping)))
+    const ramps = members.map((m) => ramp(m.mapping))
+    // A segment ending on the dark plateau sends no color to any bulb.
+    const firstLight = Math.min(...ramps.map((curve) => curve[0]![0]))
+    const knots = ramps.flatMap(boundaries).filter((level) => level > firstLight)
     const base = { ...owners, pulse: undefined }
     const limit = Math.min(tint.end - at, lamp.fadeLimit ?? 60)
     const first = segment(at, base, baseline(base, at), knots, limit)
@@ -440,6 +443,7 @@ function startTint(
   for (const member of members) {
     if (before.frame.pulseUntil === undefined)
       origins[member.id] = currentTarget(member, sent.get(member.id), at).color
+    else if (!brightness(ramp(member.mapping), frame.level)) origins[member.id] = null
     else if (frame.sceneColor)
       origins[member.id] = target(
         redshift([frame.sceneColor], 0, shift, old.level?.curve ? undefined : () => frame.level)[0],

@@ -4,6 +4,7 @@ import { estimate, step } from "@lightflow/engine"
 import { at, interpolate } from "../animation/bernstein.ts"
 import { black, hsb, kelvin } from "../animation/color.ts"
 import { adjustColor } from "../color.ts"
+import { currentTarget } from "../native.ts"
 
 const member = { id: "desk", kind: "fade", on: false, chromatic: true, kelvin: [2000, 6500] }
 const lamp = { members: [member], circadian: false, defaultTransition: 0 }
@@ -165,23 +166,27 @@ test("the last leg meets an interrupted tint fade in each bulb's native coordina
   assert.equal(advance(ringing.state, 6, white).sent[0].color, 4000)
 })
 
-test("the first tint edit during a pulse starts from the adjusted white at the winning level", () => {
+test("the first tint edit during a pulse follows the underlying bulb's native fade", () => {
   const rig = { ...lamp, dimToWarm: true, members: [{ ...member, chromatic: false }] }
   const sky = step(null, rig, 0, scene([kelvin(5000)]))
   for (const [initial, level, color] of [
+    [null, 0, 6000],
     [null, 0.8, 2500],
     [sky.state, 0.3, 6000],
   ]) {
     const on = step(initial, rig, 1, manual(level))
-    const ringing = step(on.state, rig, 2, bell)
-    const edited = step(advance(ringing.state, 3, rig), rig, 3, {
-      ...manual(level, color, 4),
-      changed: ["color"],
-    })
-    const from = on.state.sent[0].color
-    const to = adjustColor(color, 1, level)
+    const ringing = step(on.state, rig, 2, { ...bell, wake: true })
+    const edit = {
+      ...manual(level || 1, color, 4),
+      changed: level ? ["color"] : ["level", "color"],
+    }
+    const uninterrupted = step(on.state, rig, 3, edit).state.sent[0]
+    const edited = step(advance(ringing.state, 3, rig), rig, 3, edit)
     const last = advance(edited.state, 4, rig)
-    assert.equal(last.sent[0].color, Math.round(1 / (0.75 / from + 0.25 / to)))
+    assert.equal(
+      last.sent[0].color,
+      Math.round(currentTarget(rig.members[0], uninterrupted, 4).color),
+    )
     assert.equal(step(last, rig, 4, tick).commands[0].duration, 3)
   }
 })
