@@ -67,9 +67,7 @@ function dashboard(state: State, job: StepJob, base: Target) {
 function needsLevel(state: State | null, at: number, stopScene?: boolean) {
   if (!state) return true
   const { intent } = state
-  const demands = stopScene
-    ? steady(active({ ...intent, scene: null }, at))
-    : active(intent, at).filter((d) => d.source !== "notification")
+  const demands = stopScene ? steady(active({ ...intent, scene: null }, at)) : active(intent, at)
   const { level } = winners(demands, at)
   return !level?.curve && !destination(level?.level ?? 0)
 }

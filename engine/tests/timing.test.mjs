@@ -27,9 +27,9 @@ function plan(at, demands, knots = [], limit = 60) {
   return segment(at, owners, resolve(owners, at), knots, limit)
 }
 
-test("a held alert hides motion expiry, then returns to the current scene level", () => {
-  const bell = { key: "bell", source: "notification", level: 1, color: 4500, until: 27 }
-  const demands = [scene, { ...motion, until: 25 }, bell]
+test("a held manual lease hides motion expiry, then returns to the current scene level", () => {
+  const manual = { key: "reading", source: "manual", level: 1, color: 4500, until: 27 }
+  const demands = [scene, { ...motion, until: 25 }, manual]
   assert.deepEqual(plan(24, demands, [], 1), { end: 27, color: 4500, level: 1 })
   const frame = resolve(winners(demands, 27), 27)
   assert.deepEqual(frame, resolve(winners([scene], 27), 27))
@@ -53,18 +53,18 @@ test("independent owners inherit wrapping hue until explicit white or off", () =
   assert.deepEqual([dark.level, dark.owner, dark.animated, dark.wake], [0, "quiet", false, null])
 })
 
-test("a finite pulse targets its last point at the instant of expiry", () => {
-  const level = {
+test("a pulse targets the live baseline at the instant of expiry", () => {
+  const pulse = {
     start: 1000,
     points: [
-      [0, 0.5],
+      [0, 0],
       [0.4, 1],
-      [0.8, 0.5],
+      [0.8, 0],
     ],
   }
-  const demands = [scene, { key: "bell", source: "notification", level, until: 1000.8 }]
+  const demands = [scene, { key: "bell", source: "notification", pulse, until: 1000.8 }]
   const end = plan(plan(1000, demands).end, demands)
-  assert.deepEqual([end.end, end.level], [1000.8, 0.5])
+  assert.deepEqual([end.end, end.level], [1000.8, 0.2])
   assert.equal(resolve(winners(demands, end.end), end.end).owner, "dusk")
 })
 

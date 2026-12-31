@@ -164,10 +164,8 @@ function curveTargets(
   change: Change["type"],
   join?: number,
 ) {
-  const owner = owners.level?.curve ? owners.level : owners.color!
-  const curve = owner.curve!
-  const other = owner === owners.level ? owners.color : owners.level
-  const override = other === owner ? undefined : other
+  const curve = owners.level?.curve ?? owners.color?.curve
+  const sceneOnly = !owners.pulse && owners.level === owners.color
   // The other channel can change owners before the curve ends.
   let wake = state.frame.wake ?? Infinity
   limit = Math.min(limit, wake - now)
@@ -175,7 +173,8 @@ function curveTargets(
     const old = sent.get(member.id)
     // A settings refresh can replan a return, but only a new owner or
     // replacement scene can discard it without supplying another deadline.
-    const pending = change === "join" || change === "scene" ? undefined : old?.deferred?.joinEnd
+    const pending =
+      owners.pulse || change === "join" || change === "scene" ? undefined : old?.deferred?.joinEnd
     if (old && now < old.at + COMMAND_GAP) {
       if (change !== "tick") {
         const joinEnd = join === undefined ? pending : now + Math.min(join, limit)
@@ -193,25 +192,29 @@ function curveTargets(
     if (old?.deferred) sent.set(member.id, { ...old, deferred: undefined })
     let horizon = Math.min(remaining || limit, limit)
     // A manual fade still follows this member's calibration while the scene supplies tint.
-    if (typeof override?.level === "object" && member.mapping && state.frame.animated) {
+    if (
+      !owners.pulse &&
+      typeof owners.level?.level === "object" &&
+      member.mapping &&
+      state.frame.animated
+    ) {
       const knots = boundaries(ramp(member.mapping))
       horizon = segment(now, owners, state.frame, knots, horizon).end - now
     }
-    const joining = owner.source === "scene" && !override && !!remaining
+    const joining = sceneOnly && !!remaining
     const plan = planCurve(
-      curve,
+      owners,
       now,
       horizon,
       shift,
       member,
       currentTarget(member, old, now),
-      override,
       joining,
     )
     const { from, to, seconds } = plan
     // A discontinuity belongs to the new interval. Leave the logical clock
     // running during the device gap and replan the remainder on the next tick.
-    const entering = owner.source === "scene" && !curve.continuous && (!old || old.at < curve.start)
+    const entering = !owners.pulse && curve && !curve.continuous && (!old || old.at < curve.start)
     const jump = old
       ? old.end > now || old.brightness !== from.brightness || !sameColor(old.color, from.color)
       : member.on || from.brightness !== 0
@@ -237,6 +240,9 @@ function nativeTargets(
   const { frame } = state
   const ramps = members.map((m) => ramp(m.mapping))
   const knots = ramps.flatMap(boundaries)
+  // A tint can outlast an interruption even when brightness is already steady.
+  const tintEnd = owners.color?.tint?.end
+  if (!frame.animated && tintEnd !== undefined && tintEnd > now) join ??= tintEnd - now
   const immediate = frame.animated && join === 0
   // Leave one command interval after a hard join before starting a fade.
   const fade = immediate
@@ -330,13 +336,19 @@ function plan(previous: State, output: Outputs, lamp: Lamp, change: Change): Pla
     const limit = lamp.fadeLimit ?? 60
     const joinTime = Math.min(lamp.joinTime ?? 0.5, limit)
     const last = previous.frame
+    // A natural pulse endpoint already lands on the running baseline.
+    const finished = last.pulseUntil !== undefined && last.pulseUntil <= now
     const rejoin =
-      change.type === "join" || last.owner !== frame.owner || last.colorOwner !== frame.colorOwner
+      !owners.pulse &&
+      (change.type === "join" ||
+        (!finished && (last.owner !== frame.owner || last.colorOwner !== frame.colorOwner)))
     const cues = "cues" in change ? change.cues : undefined
     // Only the visible scene can supply a transition.
     const visible =
-      cues?.length && (owners.level?.source === "scene" || owners.color?.source === "scene")
-    let join = change.type === "edit" ? change.transition : undefined
+      !owners.pulse &&
+      cues?.length &&
+      (owners.level?.source === "scene" || owners.color?.source === "scene")
+    let join = !owners.pulse && change.type === "edit" ? change.transition : undefined
     if (visible) {
       if (change.type === "scene") {
         if (change.resume) join = joinTime
@@ -376,7 +388,7 @@ function plan(previous: State, output: Outputs, lamp: Lamp, change: Change): Pla
         owners.color?.curve &&
         (frame.animated || frame.level) &&
         fading.some((m) => m.chromatic || m.xy || m.kelvin)
-      if (owners.level?.curve || sceneTint) {
+      if (owners.pulse || owners.level?.curve || sceneTint) {
         curveTargets(output, owners, fading, limit, rejoin ? "join" : change.type, join)
       } else nativeTargets(output, owners, fading, limit, join)
     }
@@ -398,10 +410,7 @@ function entryOrigins(
   mapping?: Mapping,
 ) {
   const origins: Record<string, AnimationColor> = {}
-  if (
-    before.intent.requests.some((r) => r.source === "notification" && r.key === before.frame.owner)
-  )
-    return origins
+  if (before.frame.pulseUntil !== undefined) return origins
   for (const member of lamp.members) {
     if (!native(member) || !available(member)) continue
     const { color, brightness } = currentTarget(member, sent.get(member.id), at)

@@ -117,7 +117,7 @@ function choose(n: number, k: number) {
 export function blend<A extends Value>(a: Points<A>, b: Points<A>, w: Points<number>): Points<A> {
   const n = Math.max(a.length, b.length) - 1,
     m = w.length - 1
-  // The engine can add one linear weight each for entry and notification.
+  // Allow extra degrees for trusted composition above the authored curve limit.
   if (n + m > MAX_DEGREE + 2) throw new RangeError("Mix exceeds maximum Bernstein degree")
   if (w.every((x) => x === 0)) return elevate(a, n + m)
   if (w.every((x) => x === 1)) return elevate(b, n + m)

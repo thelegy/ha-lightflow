@@ -4,8 +4,10 @@ import { colorAt, crossfade, currentColor, type Entry } from "./animation/scene.
 import type { Color } from "./color.ts"
 import { type Mapping } from "./layout.ts"
 import {
+  baseline,
   destination,
   fade,
+  liveColor,
   resolve,
   winners,
   type Demand,
@@ -132,12 +134,12 @@ export function active(intent: Intent, now: number): Demand[] {
       const { overrides } = intent
       // Only a channel edited during playback can compete with the scene.
       // Keep that override in the original slot for ties with other requests.
-      const { level, steadyLevel, switchAt, color, colorEnd } = manual
+      const { level, steadyLevel, switchAt, color, tint } = manual
       demands[index] = {
         key: "manual",
         source: "manual",
         ...(overrides.includes("level") && { level, steadyLevel, switchAt }),
-        ...(overrides.includes("color") && { color, colorEnd }),
+        ...(overrides.includes("color") && { color, tint }),
       }
       demands.push({ ...manual, source: "base" })
     }
@@ -164,14 +166,10 @@ function release(intent: Intent, key: string) {
   if (key === "manual") intent.overrides = []
 }
 
-function resolvedLevel(demands: Demand[], now: number) {
-  return resolve(winners(demands, now), now).level
-}
-
-// Never freeze a temporary pulse into a new underlying scene or manual target.
 function underlying(demands: Demand[], now: number) {
-  const base = demands.filter((d) => d.source !== "notification")
-  return resolve(winners(base, now), now)
+  const owners = winners(demands, now)
+  const frame = baseline(owners, now)
+  return { ...frame, color: liveColor(owners.color, frame.color, now) }
 }
 
 function manual(
@@ -197,9 +195,10 @@ function manual(
     intent.requests = intent.requests.filter((d) => d.source !== "notification")
 
   // A color edit retimes the existing manual fade, never a pulse or other overlay.
-  const levels = previous && !changed.includes("level") ? [previous] : demands
-  const start = resolvedLevel(levels, now)
-  const base = resolvedLevel(steady(levels), now)
+  const retime = previous && !changed.includes("level")
+  const from = underlying(demands, now)
+  const start = retime ? baseline({ level: previous }, now).level : from.level
+  const base = baseline(winners(steady(retime ? [previous] : demands), now), now).level
   // The scene already transitions to the scaled output. On release the
   // bulb needs the destination, while fixed members still need their ramp.
   const sceneLevel = intent.scene && !intent.overrides.includes("level")
@@ -213,7 +212,10 @@ function manual(
         : undefined,
     switchAt: edit.switchAt ?? undefined,
     color,
-    colorEnd: changed.includes("color") && duration ? now + duration : undefined,
+    tint:
+      changed.includes("color") && duration
+        ? { start: now, end: now + duration, from: from.color }
+        : undefined,
   })
 }
 
@@ -349,18 +351,17 @@ export function apply(intent: Intent, now: number, edit: Edit, defaultTransition
     if (edit.wake || (current && !manualOff)) {
       release(intent, key)
       const points = [
-        [0, current],
+        [0, 0],
         [0.4, 1],
         [0.8, 0.25],
         [1.2, 1],
         [1.6, 0.25],
-        [2, current],
+        [2, 0],
       ] as const
       intent.requests.push({
         key,
         source: "notification",
-        level: { start: now, points },
-        color: 2700,
+        pulse: { start: now, points },
         until: now + points.at(-1)![0],
       })
     }

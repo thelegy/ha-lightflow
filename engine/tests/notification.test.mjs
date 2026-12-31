@@ -1,0 +1,182 @@
+import assert from "node:assert/strict"
+import test from "node:test"
+import { estimate, step } from "@lightflow/engine"
+import { at, interpolate } from "../animation/bernstein.ts"
+import { black, hsb, kelvin } from "../animation/color.ts"
+import { adjustColor } from "../color.ts"
+
+const member = { id: "desk", kind: "fade", on: false, chromatic: true, kelvin: [2000, 6500] }
+const lamp = { members: [member], circadian: false, defaultTransition: 0 }
+const bell = { type: "pulse", key: "bell" }
+const tick = { type: "tick" }
+const manual = (level, color, transition = 0) => ({ type: "manual", level, color, transition })
+const scene = (points, duration = 0) => ({
+  type: "scene",
+  effect: "test",
+  cues: [{ at: 0, points, duration }],
+})
+
+function close(a, b) {
+  assert.ok(Math.abs(a - b) < 1e-7, `${a} vs ${b}`)
+}
+
+// Deliver the same alarms the host sees, including short approximation legs.
+function advance(state, until, rig = lamp) {
+  for (let i = 0; state.wake !== null && state.wake < until; i++) {
+    assert.ok(i < 50)
+    const at = state.wake
+    state = step(JSON.parse(JSON.stringify(state)), rig, at, tick).state
+    assert.ok(state.wake === null || state.wake > at)
+  }
+  return state
+}
+
+test("a manual fade under the bell starts from the baseline and lands on the new blue", () => {
+  const start = 123456.7
+  const on = step(null, lamp, start - 1, manual(0.3, 2700))
+  const ringing = step(on.state, lamp, start, bell)
+  const before = advance(ringing.state, start + 1)
+  const edit = step(before, lamp, start + 1, manual(0.6, [240, 100], 1))
+  close(estimate(edit.state.intent, start + 1.5, "steady").level, 0.45)
+  const last = advance(edit.state, start + 2)
+  const [leg] = last.sent
+  assert.ok(leg.at < start + 2)
+  assert.deepEqual([leg.end, leg.brightness, leg.color], [start + 2, 153, [240, 100]])
+  const done = step(last, lamp, start + 2, tick)
+  assert.deepEqual(done.commands, [])
+  assert.equal(done.state.wake, null)
+})
+
+test("a constant animation and the same steady light produce identical native pulse legs", () => {
+  const blue = [240, 100]
+  for (const [level, value] of [
+    [0.6, hsb(240, 1, 0.6)],
+    [0, black],
+  ]) {
+    const trace = (edit) => {
+      const initial = step(null, lamp, 0, edit)
+      let plan = step(initial.state, lamp, 1, { ...bell, wake: true })
+      const commands = []
+      while (plan.state.wake !== null) {
+        commands.push(...plan.commands)
+        assert.ok(commands.length < 20)
+        plan = step(plan.state, lamp, plan.state.wake, tick)
+      }
+      assert.deepEqual(plan.commands, [])
+      return commands
+    }
+    const steady = trace(manual(level, blue))
+    assert.ok(steady.length >= 5)
+    assert.deepEqual(steady, trace(scene([value])))
+  }
+})
+
+test("the bell mixes independent scene and manual channels at the current phase", () => {
+  const points = [hsb(15, 1, 0.1), hsb(90, 1, 0.8)]
+  const playing = step(null, lamp, 0, scene(points, 5))
+  for (const edit of [manual(0.42), manual(undefined, [210, 100])]) {
+    const overridden = step(playing.state, lamp, 0.5, edit)
+    const ringing = step(overridden.state, lamp, 1, bell)
+    const base = estimate(overridden.state.intent, 1.8)
+    const value = edit.color
+      ? hsb(210, 1, base.level)
+      : interpolate(
+          black,
+          base.sceneColor,
+          Math.cbrt(0.42 / estimate(playing.state.intent, 1.8).level),
+        )
+    const expected = at([value, kelvin(2700)], 0.25)
+    const actual = estimate(ringing.state.intent, 1.8).sceneColor
+    for (const k of ["L", "a", "b"]) close(actual[k], expected[k])
+    const last = advance(ringing.state, 3)
+    const end = estimate(overridden.state.intent, 3)
+    assert.equal(last.sent[0].end, 3)
+    assert.equal(last.sent[0].brightness, Math.round(255 * end.level))
+    assert.deepEqual(last.sent[0].color, end.color)
+  }
+})
+
+test("a short motion lease expires during the final pulse leg", () => {
+  const initial = step(null, lamp, 0, { type: "restore", base: { level: 0.4, color: 3654 } })
+  const motion = step(initial.state, lamp, 0.5, {
+    type: "request",
+    key: "pir",
+    level: 0.9,
+    color: 5000,
+    ttl: 2.25,
+  })
+  const ringing = step(motion.state, lamp, 1, bell)
+  const due = advance(ringing.state, 2.75)
+  assert.equal(due.wake, 2.75)
+  const released = step(due, lamp, due.wake, tick)
+  assert.equal(released.state.frame.owner, "bell")
+  const last = advance(released.state, 3)
+  assert.deepEqual([last.sent[0].end, last.sent[0].brightness, last.sent[0].color], [3, 102, 3654])
+  assert.deepEqual(step(last, lamp, 3, tick).commands, [])
+})
+
+test("the last leg keeps native xy, calibrated brightness and adjusted white exact", () => {
+  for (const color of [4137, { x: 0.41, y: 0.36 }]) {
+    const rig = {
+      ...lamp,
+      members: [{ ...member, xy: true, mapping: { maximum: 60 } }],
+      dimToWarm: typeof color === "number",
+    }
+    const on = step(null, rig, 0, manual(0.5, color))
+    const ringing = step(on.state, rig, 1, bell)
+    const last = advance(ringing.state, 3, rig)
+    const expected = rig.dimToWarm ? adjustColor(color, 1, 0.5) : color
+    assert.deepEqual([last.sent[0].brightness, last.sent[0].color], [76, expected])
+    assert.deepEqual(step(last, rig, 3, tick).commands, [])
+  }
+})
+
+test("long manual fades keep their deadline through a pulse", () => {
+  const on = step(null, lamp, 0, manual(0.3, 3000))
+  const ringing = step(on.state, lamp, 1, bell)
+  for (const [level, atExpiry] of [
+    [0.3, 76],
+    [0.9, 128],
+  ]) {
+    const edited = step(advance(ringing.state, 2), lamp, 2, manual(level, 6000, 3))
+    const last = advance(edited.state, 3)
+    const [leg] = last.sent
+    assert.equal(leg.end, 3)
+    close(leg.color, 3600) // One third of the reciprocal-temperature fade.
+    assert.equal(leg.brightness, atExpiry)
+    const next = step(last, lamp, 3, tick)
+    assert.equal(next.commands[0].duration, 2)
+    assert.equal(next.commands[0].color, 6000)
+  }
+})
+
+test("blackout masks even a waking pulse without restarting its clock", () => {
+  const dark = step(null, lamp, 0, { type: "request", key: "quiet", source: "blackout", ttl: 1.8 })
+  const ringing = step(dark.state, lamp, 1, { ...bell, wake: true })
+  assert.equal(ringing.state.frame.owner, "quiet")
+  assert.equal(ringing.state.wake, 1.8)
+  const back = step(ringing.state, lamp, 1.8, tick)
+  assert.equal(back.state.frame.owner, "bell")
+  close(back.state.frame.level, 0.25 ** 3)
+  const last = advance(back.state, 3)
+  assert.equal(last.sent[0].brightness, 0)
+  assert.equal(last.sent[0].end, 3)
+})
+
+test("a replacement scene enters from the running manual fade underneath the pulse", () => {
+  const initial = step(null, lamp, 0, manual(0.2, [240, 100]))
+  const fading = step(initial.state, lamp, 1, manual(0.8, [240, 100], 3))
+  const ringing = step(fading.state, lamp, 1.6, bell)
+  const entry = step(advance(ringing.state, 2), lamp, 2, {
+    ...scene([hsb(120)]),
+    transition: 2,
+  })
+  // At the first peak the baseline is 40% blue. The scene entry lasts
+  // longer than the bell, so its original source is still visible at expiry.
+  const expected = at([hsb(240, 1, 0.4), hsb(120)], 0.8)
+  const last = advance(entry.state, 3.6)
+  const actual = estimate(last.intent, 3.6).sceneColor
+  for (const k of ["L", "a", "b"]) close(actual[k], expected[k])
+  assert.equal(last.sent[0].end, 3.6)
+  assert.deepEqual(last.sent[0].color, estimate(last.intent, 3.6).color)
+})

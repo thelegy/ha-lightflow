@@ -2,10 +2,10 @@ import { brightness, ramp } from "../layout.ts"
 import { clamp, round } from "../math.ts"
 import { nativeAt, nativeColor, targetError, type Target } from "../native.ts"
 import { memberColor, type Adjustments, type Command, type Member } from "../output.ts"
-import { sample, type Demand } from "../timing.ts"
+import { NOTIFICATION_WHITE, resolve, sample, type Winners } from "../timing.ts"
 import { at, interpolate, type Points } from "./bernstein.ts"
 import { chromaticity, hueSaturation, kelvin, normalize, peak, black, type Color } from "./color.ts"
-import { compose, levelOf, portion, type SceneCurve } from "./scene.ts"
+import { compose, levelOf, portion } from "./scene.ts"
 
 export const COMMAND_GAP = 0.05
 // Keep some bandwidth for interruptions. Short authored transitions can be
@@ -65,17 +65,11 @@ export function temperature(color: Color, range: readonly [number, number]) {
   return clamp(round(1000 + 100 * (i - 1 + (a - w) / (a - b))), ...range)
 }
 
-export function target(
-  color: Color,
-  member: Member,
-  level = levelOf(color),
-  override?: Command["color"],
-): Target {
+export function target(color: Color, member: Member, level = levelOf(color)): Target {
   const value = brightness(ramp(member.mapping), level)
   if (!value) return { brightness: 0, color: null }
   let tint: Command["color"] = null
-  if (override !== undefined) tint = memberColor(member, override)
-  else if (member.xy) tint = chromaticity(color)
+  if (member.xy) tint = chromaticity(color)
   else if (member.chromatic) tint = hueSaturation(color)
   else if (member.kelvin) tint = temperature(color, member.kelvin)
   return { brightness: value, color: tint }
@@ -101,45 +95,72 @@ function pieces(p: Points<Color>) {
 
 /** Return only the next command. Later edits can invalidate the rest. */
 export function planCurve(
-  curve: SceneCurve,
+  owners: Winners,
   now: number,
   limit: number,
   shift: Adjustments,
   member: Member,
   current: Target,
-  override?: Demand,
   joining = false,
 ) {
-  const stop = curve.start + curve.duration
-  const level = override?.level
+  const { pulse } = owners
+  const curve = owners.level?.curve ?? owners.color?.curve
+  const stop = curve ? curve.start + curve.duration : Infinity
+  const level = owners.level?.level
   const levelEnd = level === undefined ? Infinity : sample(level, now)[1]
-  const tintEnd = override?.colorEnd ?? Infinity
-  const end = Math.min(now < stop ? stop : Infinity, levelEnd, now < tintEnd ? tintEnd : Infinity)
+  const tintEnd = owners.color?.tint?.end ?? Infinity
+  const end = Math.min(
+    now < stop ? stop : Infinity,
+    levelEnd,
+    now < tintEnd ? tintEnd : Infinity,
+    pulse ? sample(pulse.weight, now)[1] : Infinity,
+  )
   const horizon = Math.min(limit, Number.isFinite(end) ? end - now : shift.circadian ? 300 : 0)
   const levelAt = (c: Color, dt: number) =>
     level === undefined ? levelOf(c) : sample(level, now + dt)[0]
-  const clipped = portion(curve, now, now + horizon)
-  const adjust = override?.color === undefined && shift.adaptive
-  const p = compose(
-    clipped,
-    adjust ? (points) => redshift(points, horizon, shift, levelAt) : undefined,
-    curve.entry?.origins?.[member.id],
-  )
+  const origin = curve?.entry?.origins?.[member.id]
+  // An entry from physical output has already been adjusted. Otherwise
+  // shift the mixed light once, at its own intensity.
+  const adjust = shift.adaptive && owners.color?.color === undefined
+  const adjustedEntry = origin && adjust
+  const p =
+    curve &&
+    compose(
+      portion(curve, now, now + horizon),
+      adjust && (!pulse || origin)
+        ? (points) => redshift(points, horizon, shift, levelAt)
+        : undefined,
+      origin,
+    )
   function device(t: number): Target {
     const dt = t * horizon
-    const c = at(p, t)
-    const value = level === undefined ? levelOf(c, curve.mapping) : levelAt(c, dt)
-    const tint = override?.color
-    if (tint === undefined) return target(c, member, value)
-    const adjusted = shift.adaptive ? shift.colorAt(tint, levelAt(c, dt), dt) : tint
-    let color = memberColor(member, adjusted)
-    if (color && Number.isFinite(tintEnd) && now + dt < tintEnd) {
+    const c = p && at(p, t)
+    const white =
+      pulse && adjustedEntry ? shiftColor(NOTIFICATION_WHITE, shift.whiteAt(1, dt)) : undefined
+    const frame = resolve(owners, now + dt, c, white)
+    if (frame.sceneColor) {
+      let value = frame.sceneColor
+      if (pulse && shift.adaptive && !adjustedEntry) {
+        const input = frame.sceneColor === c ? levelAt(c, dt) : levelOf(value)
+        value = shiftColor(value, shift.whiteAt(input, dt))
+      }
+      return target(value, member, frame.level)
+    }
+    const input = c ? levelAt(c, dt) : frame.level
+    const tint = shift.adaptive
+      ? shift.colorAt(frame.color, input, dt)
+      : owners.color
+        ? frame.color
+        : null
+    let color = memberColor(member, tint)
+    if (!pulse && color && Number.isFinite(tintEnd) && now + dt < tintEnd) {
       // Divide the same native transition at brightness deadlines. The
       // source has already been adjusted and limited for this member.
       color = nativeColor(member, current.color, color, dt / (tintEnd - now))
-      if (typeof color === "number") color = round(color)
     }
-    return target(c, member, value, color)
+    if (typeof color === "number") color = round(color)
+    const value = brightness(ramp(member.mapping), frame.level)
+    return { brightness: value, color: value ? color : null }
   }
   const from = device(0)
   // The lamp fades from its actual state to the scene at the join deadline.
@@ -149,7 +170,7 @@ export function planCurve(
   let budget = Math.max(1, Math.floor(horizon * APPROXIMATIONS_PER_SECOND + 1e-8))
   // A short flash whose endpoints match would disappear as one command.
   // Reserve two legs when the device gap allows a visible turning point.
-  if (budget === 1 && horizon >= 2 * COMMAND_GAP && p.length > 2) {
+  if (budget === 1 && horizon >= 2 * COMMAND_GAP && (pulse || (p && p.length > 2))) {
     const end = device(1)
     if (
       targetError(member, from, end) < 0.025 &&
@@ -157,7 +178,7 @@ export function planCurve(
     )
       budget = 2
   }
-  let count = Math.min(budget, pieces(p))
+  let count = Math.min(budget, p ? pieces(p) : 1)
   // Check the additional nonlinear device conversion on this candidate only.
   // The host commits one command and can replan after any intervening event.
   for (;;) {

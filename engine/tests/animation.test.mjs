@@ -24,9 +24,11 @@ import {
 import { at, blend, split } from "../animation/bernstein.ts"
 import { intensity, chromaticity } from "../animation/color.ts"
 import { planCurve, redshift, target } from "../animation/render.ts"
-import { colorAt, notify } from "../animation/scene.ts"
+import { colorAt } from "../animation/scene.ts"
 import { asXY } from "../color.ts"
 import { adjustments } from "../output.ts"
+import { active } from "../requests.ts"
+import { winners } from "../timing.ts"
 import { estimate, step } from "@lightflow/engine"
 
 const red = rgb(1, 0, 0),
@@ -337,13 +339,20 @@ test("a held branch keeps its own initial point, including across nested mixes",
 
 test("a notification blends with a moving curve and rejoins exactly", () => {
   const bg = { start: 0, duration: 12, points: [blue, red, white] }
-  const pulse = notify(bg, 5, 5)
-  const finish = notify(bg, 5, 6.6)
-  for (const channel of ["L", "a", "b"]) {
-    almost(colorAt(pulse, 5)[channel], colorAt(bg, 5)[channel])
-    almost(colorAt(finish, 7)[channel], colorAt(bg, 7)[channel])
+  const first = step(null, rig, 0, { ...scene(bg.points, 12), transition: 0 })
+  const { intent } = step(first.state, rig, 5, { type: "pulse", key: "bell" }).state
+  for (const [t, weight] of [
+    [5, 0],
+    [5.2, 0.5],
+    [5.4, 1],
+    [5.8, 0.25],
+    [6.8, 0.125],
+    [7, 0],
+  ]) {
+    const expected = at([colorAt(bg, t), kelvin(2700)], weight)
+    const actual = estimate(intent, t).sceneColor
+    for (const channel of ["L", "a", "b"]) almost(actual[channel], expected[channel])
   }
-  almost(colorAt(pulse, 5.4).L, kelvin(2700).L)
 })
 
 test("curved hardware dispatch respects deadlines, minimum spacing and late ticks", () => {
@@ -407,7 +416,15 @@ test("stopping reveals the input and a finished curve holds its target", () => {
 
 test("the renderer budgets one command for a short fade but two for a round trip", () => {
   const c = { start: 0, duration: 0.3, points: [blue, red, white] }
-  const plan = planCurve(c, 0, 60, adjustments(rig, 0), lamp, target(blue, lamp))
+  const owner = { key: "scene", source: "scene", curve: c }
+  const plan = planCurve(
+    { level: owner, color: owner },
+    0,
+    60,
+    adjustments(rig, 0),
+    lamp,
+    target(blue, lamp),
+  )
   almost(plan.seconds, 0.3)
   assert.deepEqual(plan.to, target(white, lamp))
 
@@ -488,8 +505,16 @@ test("composite calibration follows the entry mix and notification", () => {
   almost(estimate(ringing.state.intent, 2.4).level, 0.4)
 
   const high = oklab(1.5, 0.1, -0.2)
-  const pulsing = notify({ start: 0, duration: 4, points: [high], mapping: { maximum: 50 } }, 1, 1)
-  const output = planCurve(pulsing, 1, 1, adjustments(rig, 1), lamp, target(white, lamp))
+  const mapped = step(null, rig, 0, { ...scene([high]), transition: 0, mapping: { maximum: 50 } })
+  const { intent } = step(mapped.state, rig, 1, { type: "pulse", key: "bell" }).state
+  const output = planCurve(
+    winners(active(intent, 1), 1),
+    1,
+    0.4,
+    adjustments(rig, 1),
+    lamp,
+    target(white, lamp),
+  )
   assert.deepEqual(output.from, { brightness: 128, color: chromaticity(high) })
 })
 

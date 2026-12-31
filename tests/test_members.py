@@ -270,3 +270,32 @@ async def test_composite_switch_crossing(hass, add_bulb, advance_to, monkeypatch
     assert not relay.is_on
     await advance_to(42.2)
     assert relay.is_on
+
+
+async def test_notification_lands_on_edited_dashboard_target(
+    hass, add_bulb, add_lamp, advance_to
+):
+    bulb = await add_bulb("light.desk", modes={ColorMode.COLOR_TEMP, ColorMode.HS})
+    await add_lamp(bulb, circadian=False, dim_to_warm=False)
+    await command(
+        hass, "light.turn_on", brightness=76, color_temp_kelvin=2700, transition=0
+    )
+    await advance_to(1)
+    await command(hass, "lightflow.play", key="bell", preset="warm_double_pulse")
+    for t in (1.2, 1.4, 1.6, 1.8):
+        await advance_to(t)
+    await advance_to(2)
+    await command(
+        hass, "light.turn_on", brightness=153, hs_color=(240, 100), transition=1
+    )
+    controls = hass.states.get("light.study").attributes
+    assert (controls["brightness"], controls["hs_color"]) == (153, (240, 100))
+    assert bulb.hs_color != (240, 100)
+    for t in (2.2, 2.4, 2.6, 2.8):
+        await advance_to(t)
+    assert (bulb.brightness, bulb.hs_color) == (153, (240, 100))
+    assert bulb.calls[-1][1]["transition"] == pytest.approx(0.2)
+    bulb.calls.clear()
+    await advance_to(3)
+    await advance_to(3.5)
+    assert not bulb.calls

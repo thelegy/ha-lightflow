@@ -106,7 +106,8 @@ test("a new backdrop during a pulse leaves its expiry unchanged", () => {
   assert.equal(hidden.state.intent.requests.find((d) => d.key === "bell").until, 3)
   const back = step(hidden.state, lamp, 3, tick)
   assert.equal(back.state.frame.owner, "scene")
-  assert.equal(back.commands[0].duration, 0.5)
+  // A missed final leg catches up immediately.
+  assert.equal(back.commands[0].duration, 0)
   assert.ok(Math.abs(back.commands[0].brightness - 229.5) <= 0.5)
 })
 

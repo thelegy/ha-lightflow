@@ -16,7 +16,7 @@ const arc = (a: number, b: number) => mod(b - a + 180, 360) - 180
 
 // Keep white-to-white fades in reciprocal temperature. For a change of
 // mode, project both endpoints onto the lamp's chromatic controls.
-function coordinates(member: Member, a: Color, b: Color) {
+function coordinates(member: Pick<Member, "xy">, a: Color, b: Color) {
   if (typeof a === "number" && typeof b === "number") return ["white", a, b] as const
   if (member.xy) {
     const xy = (c: Color) => (typeof c === "object" && "x" in c ? c : chromaticity(tintColor(c)))
@@ -27,7 +27,7 @@ function coordinates(member: Member, a: Color, b: Color) {
 }
 
 export function nativeColor(
-  member: Member,
+  member: Pick<Member, "xy">,
   a: Color | null,
   b: Color | null,
   t: number,
