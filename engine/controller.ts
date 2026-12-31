@@ -31,7 +31,14 @@ export type Event =
   | Edit
   | { type: "refresh" | "tick" | "sun" | "curves" }
   | { type: "observe"; id: string; reason: "report" | "direct" | "availability" }
-  | { type: "restore"; base: Target; manual?: Target; blackouts?: string[]; defer?: boolean }
+  | {
+      type: "restore"
+      base: Target
+      manual?: Target
+      blackouts?: string[]
+      defer?: boolean
+      learnColor?: boolean
+    }
 
 interface Sent extends Transition {
   readonly id: string
@@ -105,7 +112,7 @@ function initial(
     frame,
     managed: !!saved,
     adopted: !saved,
-    learnColor: !saved && !shift.adaptive,
+    learnColor: (!saved || !!saved.learnColor) && !shift.adaptive,
     yielded: [],
     nativeWake: null,
     wake: null,

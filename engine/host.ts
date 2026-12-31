@@ -18,7 +18,7 @@ type Job =
       now: number
       event:
         | Exclude<Event, { type: "restore" }>
-        | { type: "restore"; blackouts?: string[]; defer?: boolean }
+        | Omit<Extract<Event, { type: "restore" }>, "base" | "manual">
       at?: number
       failed?: string[]
       kelvin?: [number, number]

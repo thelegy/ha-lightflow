@@ -215,6 +215,8 @@ class Controller:
                         if d["source"] == "blackout" and "until" not in d
                     ],
                 }
+                if state["learnColor"] and "color" not in controls.base:
+                    self.stored["learn_color"] = True
             scene = state["intent"]["scene"]
             if self.playback and (starting or not scene):
                 self.playback.detach(self)

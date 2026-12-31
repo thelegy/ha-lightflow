@@ -386,6 +386,7 @@ class LightflowLight(LightEntity, RestoreEntity):
                 event = {
                     "type": "restore",
                     "blackouts": data.get("blackouts", []),
+                    "learnColor": data.get("learn_color", False),
                     "defer": resume,
                 }
             await controller.async_update(event)
