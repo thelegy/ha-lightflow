@@ -112,7 +112,7 @@ Keep each ID (here, `evening`) stable when renaming a curve. Each segment lists 
 
 ## Control the lamp
 
-Use the new `light` entity for power, brightness, color and transitions. Select **breathe** for a minute-long loop from 20% to 80% and back, or **spectrum** to add cycling hues. During playback the controls keep your selected brightness and color while the physical lights follow the animation. If you start an effect from off, the controls show the remembered brightness. Selecting the **off** effect reveals the underlying setting, including off. Switching the lamp off keeps it dark until you turn it back on, even if motion fires.
+Use the new `light` entity for power, brightness, color and transitions. Select **breathe** for a minute-long loop from 20% to 80% and back, or **spectrum** to add cycling hues. During playback the controls keep your selected brightness and color while the physical lights follow the animation. If you start an effect from off, the controls show the remembered brightness. Selecting the **off** effect reveals the underlying setting, including off. If you also choose a color in the same turn-on command, a dark lamp comes on at its remembered brightness. Switching the lamp off keeps it dark until you turn it back on, even if motion fires.
 
 Set **Default transition duration** under **Reconfigure** to choose the fade time for power, brightness, color and animation changes. It defaults to 1 second. A command’s `transition` overrides this setting, including `transition: 0` for an immediate change.
 

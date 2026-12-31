@@ -45,7 +45,11 @@ class Controls:
         level = self.manual.get("level", base.get("level"))
         return replace(self, base=base, last_level=level or self.last_level)
 
-    def edit(self, event, is_on, state, at):
+    def recall_level(self):
+        """Commit a color turn-on when arbitration found no underlying power."""
+        return replace(self, manual={**self.manual, "level": self.last_level})
+
+    def edit(self, event, state, at):
         """Stage a replacement and describe the channels to transition."""
         if event["type"] != "manual":
             if event.get("key") != "manual":
@@ -60,7 +64,6 @@ class Controls:
             return self, event
         if not change:
             event = {**event, "resumeScene": True}
-        if not change or (not is_on and "level" not in change):
             change["level"] = self.last_level
         previous = self.manual
         if not previous and state:

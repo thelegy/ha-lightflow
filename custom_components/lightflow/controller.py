@@ -72,7 +72,6 @@ class Controller:
         self.publish = publish
         self.state = self.stored = None
         self.controls = Controls()
-        self._is_on = False
         self.faults: set[str] = set()
         self.pending_animation = self.playback = None
         self.manual_version = 0
@@ -182,7 +181,7 @@ class Controller:
                 self.pending_animation if starting else self.playback
             ):
                 return
-            controls, event = self.controls.edit(event, self._is_on, self.state, at)
+            controls, event = self.controls.edit(event, self.state, at)
             planned = self.hass.loop.time() if delayed else at
             try:
                 # If evaluation crossed a deadline, replay from the uncommitted
@@ -208,6 +207,8 @@ class Controller:
                     self._schedule(self.hass.loop.time() + 1)
                 raise
             self.state = state = result["state"]
+            if result.get("recallLevel"):
+                controls = controls.recall_level()
             if base := result.get("adoption"):
                 controls = controls.adopt(base)
             self.controls = controls
@@ -236,7 +237,6 @@ class Controller:
                     "overrides": state["intent"]["overrides"],
                 }
             if display := result.get("display"):
-                self._is_on = bool(display["level"])
                 self._schedule(state["wake"])
                 self.publish(display, context)
             if commands := result["commands"]:

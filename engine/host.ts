@@ -62,15 +62,30 @@ function dashboard(state: State, job: StepJob, base: Target) {
   }
 }
 
+// A color-only turn-on needs brightness only if the lamp would otherwise be off.
+// Ignore pulses. Stopping a scene also restores the manual request's usual priority.
+function needsLevel(state: State | null, at: number, stopScene?: boolean) {
+  if (!state) return true
+  const { intent } = state
+  const demands = stopScene
+    ? steady(active({ ...intent, scene: null }, at))
+    : active(intent, at).filter((d) => d.source !== "notification")
+  const { level } = winners(demands, at)
+  return !level?.curve && !destination(level?.level ?? 0)
+}
+
 function run(job: Job) {
   if (job.type === "map") return mapComposite(job)
   const { lamp, now, event, state: before, at, failed, input } = job
-  const edit =
-    event.type === "manual" && event.changed
-      ? { ...event, ...input.manual }
-      : event.type === "restore"
-        ? { ...event, base: input.base, manual: input.manual }
-        : event
+  let edit: Event
+  let recallLevel = false
+  if (event.type === "manual" && event.changed) {
+    recallLevel = !event.changed.includes("level") && needsLevel(before, at ?? now, event.stopScene)
+    if (recallLevel) input.manual = { ...input.manual, level: input.last_level }
+    edit = { ...event, ...input.manual, changed: recallLevel ? ["color", "level"] : event.changed }
+  } else if (event.type === "restore") {
+    edit = { ...event, base: input.base, manual: input.manual }
+  } else edit = event
   // Endpoint times depend on the winning tracks, never on the sun's angle.
   // Ask for exactly those samples before committing this pure computation.
   const forecast = typeof lamp.sun === "number" ? new Set<number>() : undefined
@@ -85,6 +100,7 @@ function run(job: Job) {
   return {
     state,
     commands,
+    recallLevel,
     display:
       state.frame === before?.frame ? undefined : dashboard(state, job, adoption ?? input.base),
     adoption,

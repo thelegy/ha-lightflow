@@ -348,6 +348,42 @@ async def test_scene_leaves_dashboard_input_intact(
     assert (bulb.brightness, bulb.hs_color) == (102, (35, 65))
 
 
+@pytest.mark.parametrize("mode", ["pulse", "stop", "continue"])
+async def test_color_turn_on_over_an_off_selection(
+    hass, add_bulb, add_lamp, monkeypatch, mode
+):
+    bulb = await add_bulb("light.desk", modes={ColorMode.HS})
+    await add_lamp(bulb, default_transition=0, circadian=False, dim_to_warm=False)
+    now = round(hass.loop.time())
+    monkeypatch.setattr(hass.loop, "time", lambda: now)
+    await call(hass, brightness=102)
+    now += 1
+    await call(hass, "light.turn_off")
+    now += 1
+    if mode == "pulse":
+        await call(
+            hass, "lightflow.play", key="bell", preset="warm_double_pulse", wake=True
+        )
+    else:
+        await call(hass, effect="breathe")
+    assert hass.states.get("light.study").attributes["brightness"] == 102
+
+    now += 0.5
+    options = {"effect": "off"} if mode == "stop" else {}
+    await call(hass, hs_color=(35, 65), **options)
+    now += 2
+    await asyncio.sleep(0)
+    await hass.async_block_till_done()
+    if mode == "continue":
+        assert bulb.is_on and bulb.brightness != 102
+        assert bulb.hs_color == (35, 65)
+        await call(hass, effect="off")
+        assert not bulb.is_on
+    else:
+        assert bulb.is_on and (bulb.brightness, bulb.hs_color) == (102, (35, 65))
+        assert hass.states.get("light.study").attributes["effect"] == "off"
+
+
 @pytest.mark.parametrize("stage", ["async_restore", "_fill"])
 async def test_manual_edit_while_resuming_scene(
     hass, add_bulb, add_lamp, monkeypatch, stage
