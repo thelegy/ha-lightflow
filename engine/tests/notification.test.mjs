@@ -167,12 +167,16 @@ test("the last leg meets an interrupted tint fade in each bulb's native coordina
 })
 
 test("the first tint edit during a pulse follows the underlying bulb's native fade", () => {
-  const rig = { ...lamp, dimToWarm: true, members: [{ ...member, chromatic: false }] }
-  const sky = step(null, rig, 0, scene([kelvin(5000)]))
-  for (const [initial, level, color] of [
-    [null, 0, 6000],
-    [null, 0.8, 2500],
-    [sky.state, 0.3, 6000],
+  const bulb = { ...member, chromatic: false }
+  const delayed = { ...bulb, id: "shelf", mapping: { start: 20 } }
+  const white = { ...lamp, dimToWarm: true, members: [bulb] }
+  const sky = step(null, white, 0, scene([kelvin(5000)]))
+  for (const [rig, initial, level, color] of [
+    [white, null, 0, 6000],
+    [white, null, 0.8, 2500],
+    [white, sky.state, 0.3, 6000],
+    [{ ...white, members: [delayed], fadeLimit: 2 }, null, 0, 6000],
+    [{ ...white, members: [bulb, delayed] }, null, 0, 6000],
   ]) {
     const on = step(initial, rig, 1, manual(level))
     const ringing = step(on.state, rig, 2, { ...bell, wake: true })
@@ -180,14 +184,16 @@ test("the first tint edit during a pulse follows the underlying bulb's native fa
       ...manual(level || 1, color, 4),
       changed: level ? ["color"] : ["level", "color"],
     }
-    const uninterrupted = step(on.state, rig, 3, edit).state.sent[0]
+    const uninterrupted = advance(step(on.state, rig, 3, edit).state, 4, rig)
     const edited = step(advance(ringing.state, 3, rig), rig, 3, edit)
     const last = advance(edited.state, 4, rig)
-    assert.equal(
-      last.sent[0].color,
-      Math.round(currentTarget(rig.members[0], uninterrupted, 4).color),
-    )
-    assert.equal(step(last, rig, 4, tick).commands[0].duration, 3)
+    const resumed = step(last, rig, 4, tick)
+    for (const [i, light] of rig.members.entries()) {
+      const expected = uninterrupted.sent[i]
+      assert.equal(last.sent[i].color, Math.round(currentTarget(light, expected, 4).color))
+      close(resumed.state.sent[i].end, expected.end)
+      assert.equal(resumed.state.sent[i].color, expected.color)
+    }
   }
 })
 

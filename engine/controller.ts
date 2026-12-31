@@ -29,6 +29,7 @@ import {
   baseline,
   destination,
   resolve,
+  sample,
   segment,
   winners,
   type Frame,
@@ -248,9 +249,9 @@ function nativeTargets(
   const { frame } = state
   const ramps = members.map((m) => ramp(m.mapping))
   const knots = ramps.flatMap(boundaries)
-  // A tint can outlast an interruption even when brightness is already steady.
+  // An interruption must not restart the duration cap on a running tint segment.
   const tintEnd = owners.color?.tint?.end
-  if (!frame.animated && tintEnd !== undefined && tintEnd > now) join ??= tintEnd - now
+  if (tintEnd !== undefined && tintEnd > now) join ??= tintEnd - now
   const immediate = frame.animated && join === 0
   // Leave one command interval after a hard join before starting a fade.
   const fade = immediate
@@ -408,27 +409,33 @@ function plan(previous: State, output: Outputs, lamp: Lamp, change: Change): Pla
   return { state, commands: output.commands }
 }
 
-// Record the native tint transition before a pulse can replace command history.
-function startTint(
+// Follow the same native segments under a pulse. At a calibration boundary
+// the next fade starts from the preceding destination, or no tint for bulbs
+// that were still dark. Never use an in-flight pulse as that origin.
+function trackTint(
   before: State,
   intent: Intent,
   lamp: Lamp,
   sent: Map<string, Sent>,
-  at: number,
+  now: number,
   shift: Adjustments,
 ) {
-  const manual = intent.requests.find((d) => d.key === "manual")
-  const tint = manual?.tint
-  if (!tint || manual.color === undefined || before.intent.requests.includes(manual)) return
-  const members = lamp.members.filter((m) => native(m) && available(m))
+  const index = intent.requests.findIndex((d) => d.key === "manual")
+  const manual = intent.requests[index]
+  if (!manual?.tint || manual.color === undefined) return
+  const previous = manual.tint
+  const starting = !before.intent.requests.includes(manual)
+  const at = starting ? previous.start : now
+  if (!starting && (now < previous.end || previous.destination === undefined)) return
+  const end = starting ? previous.end : sample(manual.level ?? 0, now)[1]
+  if (!Number.isFinite(end)) return
   const owners = winners(active(intent, at), at)
-  // Steady lamps send the final tint with their first brightness segment.
-  // A scene instead splits a tint fade across its shorter commands.
+  if (!starting && (owners.level?.level !== manual.level || owners.color?.tint !== previous)) return
+  const tint = { ...previous, start: at, end, from: starting ? previous.from : manual.color }
+  const members = lamp.members.filter((m) => native(m) && available(m))
+  // Scene overrides keep their full tint deadline across shorter commands.
   if (!owners.level?.curve) {
-    const ramps = members.map((m) => ramp(m.mapping))
-    // A segment ending on the dark plateau sends no color to any bulb.
-    const firstLight = Math.min(...ramps.map((curve) => curve[0]![0]))
-    const knots = ramps.flatMap(boundaries).filter((level) => level > firstLight)
+    const knots = members.flatMap((m) => boundaries(ramp(m.mapping)))
     const base = { ...owners, pulse: undefined }
     const limit = Math.min(tint.end - at, lamp.fadeLimit ?? 60)
     const first = segment(at, base, baseline(base, at), knots, limit)
@@ -437,13 +444,15 @@ function startTint(
       ? shift.colorAt(manual.color, first.level, tint.end - at)
       : manual.color
   }
-  const old = winners(active(before.intent, at), at)
-  const frame = baseline(old, at)
+  const old = starting ? winners(active(before.intent, at), at) : owners
+  // A late tick does not change the endpoint of the preceding command.
+  const frame = baseline(old, starting ? at : previous.end)
   const origins: Record<string, Color | null> = {}
   for (const member of members) {
     if (before.frame.pulseUntil === undefined)
       origins[member.id] = currentTarget(member, sent.get(member.id), at).color
     else if (!brightness(ramp(member.mapping), frame.level)) origins[member.id] = null
+    else if (!starting) origins[member.id] = memberColor(member, previous.destination!)
     else if (frame.sceneColor)
       origins[member.id] = target(
         redshift([frame.sceneColor], 0, shift, old.level?.curve ? undefined : () => frame.level)[0],
@@ -452,7 +461,7 @@ function startTint(
       ).color
     else origins[member.id] = manualTint(old.color, member, shift, frame.level, at, 0)
   }
-  tint.origins = origins
+  intent.requests[index] = { ...manual, tint: { ...tint, origins } }
 }
 
 // Freeze an interrupted transition once, across subsequent cue boundaries.
@@ -569,7 +578,6 @@ export function step(
         return unchanged
       if (event.type === "cues" && event.key !== intent.scene?.key) return unchanged
       change = apply(intent, at, event, lamp.defaultTransition ?? 1)
-      if (event.type === "manual") startTint(before, intent, lamp, sent, at, shift)
       if (event.type === "scene" && intent.scene?.entry) {
         intent.scene.entry = {
           ...intent.scene.entry,
@@ -585,5 +593,6 @@ export function step(
   }
   if (at < now) intent.requests = intent.requests.filter((d) => now < (d.until ?? Infinity))
   if (!state.managed && previous) observeBase(intent, lamp.members, shift.adaptive)
+  trackTint(before, intent, lamp, sent, now, shift)
   return plan(before, outputs(state, now, shift, sent), lamp, change)
 }
