@@ -3,7 +3,7 @@
 [Public types and functions](index.ts) · [Events and state](controller.ts) · [Inputs and commands](output.ts)
 
 ```ts
-import { step, estimate, type Lamp, type Plan } from "./index.ts"
+import { step, estimate, type Lamp, type Plan } from "@lightflow/engine"
 
 const lamp: Lamp = {
   members: [{ id: "desk", kind: "fade", on: false, kelvin: [2200, 6500] }],
@@ -46,13 +46,13 @@ The host keeps the serialized snapshot in memory and schedules the returned alar
 
 ## Checks
 
-From the repository root with Node 24 and uv, run `npm ci --prefix frontend` once, then
+From the repository root with Node 24 and uv, run `npm ci` once, then
 
 ```sh
-frontend/node_modules/.bin/tsc -p engine
-frontend/node_modules/.bin/oxlint --deny-warnings engine
-npm run runtime --prefix frontend
-node --test engine/tests/*.test.mjs
+npm run typecheck
+npm run lint
+npm run build:runtime
+npm test
 ./test
 ```
 
@@ -73,4 +73,4 @@ JS
 
 The inspector aligns curves at each deadline. The worker dispatches each original transition once, even when other lamps have shorter curves.
 
-The [collection examples](../animations/aurora.ts) use the same evaluator inside QuickJS. Rebuild the guest and trusted bundles together with `npm run runtime --prefix frontend`.
+The [collection examples](../animations/aurora.ts) use the same evaluator inside QuickJS. Rebuild the guest and trusted bundles together with `npm run build:runtime`.

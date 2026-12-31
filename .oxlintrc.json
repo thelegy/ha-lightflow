@@ -1,0 +1,7 @@
+{
+  "ignorePatterns": [
+    "custom_components/lightflow/engine.js",
+    "custom_components/lightflow/panel.js",
+    "custom_components/lightflow/animations/{transpile,v1}.js"
+  ]
+}

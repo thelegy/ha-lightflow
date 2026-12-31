@@ -1,3 +1,5 @@
+"use strict"
+
 import { transform } from "sucrase"
 
 globalThis.stripTypes = (code) =>

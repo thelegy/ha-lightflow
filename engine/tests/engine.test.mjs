@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { adjustColor, asXY, evaluate } from "../color.ts"
 import { black, hsb, oklab } from "../animation/index.ts"
-import { step } from "../index.ts"
+import { step } from "@lightflow/engine"
 
 const desk = { id: "desk", kind: "fade", on: false, kelvin: [2700, 6500], chromatic: true }
 const dimmer = { id: "dim", kind: "fade", on: true, brightness: 51 }
