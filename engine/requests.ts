@@ -200,13 +200,15 @@ function manual(
   const levels = previous && !changed.includes("level") ? [previous] : demands
   const start = resolvedLevel(levels, now)
   const base = resolvedLevel(steady(levels), now)
+  // The scene already transitions to the scaled output. On release the
+  // bulb needs the destination, while fixed members still need their ramp.
   const sceneLevel = intent.scene && !intent.overrides.includes("level")
   intent.requests.push({
     key: "manual",
     source: "manual",
-    level: level === undefined ? undefined : fade(now, sceneLevel ? base : start, level, duration),
+    level: level === undefined || sceneLevel ? level : fade(now, start, level, duration),
     steadyLevel:
-      level !== undefined && !sceneLevel && duration && base !== start
+      level !== undefined && duration && (sceneLevel || base !== start)
         ? fade(now, base, level, duration)
         : undefined,
     switchAt: edit.switchAt ?? undefined,

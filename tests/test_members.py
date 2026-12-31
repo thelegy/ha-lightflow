@@ -130,6 +130,15 @@ async def test_only_fader_wakes_for_pulse_or_follows_scene(
     await advance_to(34)
     assert not dimmer.calls and relay.is_on
 
+    # Stopping mid-fade must reveal the slider destination immediately.
+    # The relay still follows the original threshold crossing.
+    await command(hass, "light.turn_on", brightness=51, transition=1)
+    await advance_to(34.1)
+    await command(hass, "light.turn_on", effect="off")
+    assert fader.brightness == dimmer.brightness == 51 and relay.is_on
+    await advance_to(34.3)
+    assert not relay.is_on
+
 
 async def test_binary_light_follows_motion_expiry_and_blackout(
     hass, add_bulb, add_lamp, advance_to
