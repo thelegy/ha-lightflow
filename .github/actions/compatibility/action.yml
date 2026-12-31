@@ -44,6 +44,6 @@ runs:
         VERSION: ${{ steps.release.outputs.version }}
       run: |
         uv venv --managed-python
-        uv pip install --group dev --overrides <(echo "homeassistant==$VERSION")
+        uv pip install --group dev "homeassistant==$VERSION"
         .venv/bin/python -m pytest
         touch .ha-passed
