@@ -28,7 +28,7 @@ One state per wrapper or legacy multi-output lamp. Pass a complete, validated sn
 
 ## Home Assistant host
 
-[host.ts](host.ts) is the private entry point of the [packaged bundle](../custom_components/lightflow/dist/engine.js). The portable [engine](index.ts) and the isolated [animation SDK](animation/sdk.ts) share color and Bernstein math. Only the SDK executes user generators.
+[host.ts](host.ts) is the private entry point of the [packaged bundle](../custom_components/lightflow/dist/engine.js). The planner and [animation SDK](animation/sdk.ts) run in the same QuickJS instance. Home Assistant and the browser simulator use the same bundle.
 
 | Engine source | Responsibility |
 | --- | --- |
@@ -38,11 +38,14 @@ One state per wrapper or legacy multi-output lamp. Pass a complete, validated sn
 | [native](native.ts) | Estimating interrupted transitions and checking candidate hardware fades |
 | [animation](animation/index.ts), [render](animation/render.ts) | Virtual time, curve composition, white point adjustment and native transitions |
 | [controller](controller.ts) | Adoption, observations, command history, deadlines and rendered frames |
+| [playback](animation/playback.ts) | Shared generator, per-lamp cue queues and refill deadlines |
 | [host](host.ts) | Batched steps, group edits, control projection and input binding |
 
 [The HA controller](../custom_components/lightflow/controller.py) sends whitelisted observations and settings. A queued step can supply an earlier edit time with `at` so delays count towards leases and fades. With a solar reading the host first collects the times sampled by the step using the optional `forecast` set. Those times depend on the requested tracks and hardware limits. HA calculates the exact elevations off the event loop and supplies them as ordered samples for the committed step. A missing reading needs one pass.
 
-[Python](../custom_components/lightflow/controls.py) owns the adopted baseline, manual selection and remembered brightness. It sends this input with each job. The engine converts edits into timed demands and reports adoption from calibrated observations. The dashboard projection excludes scene and notification curves. The host keeps the serialized runtime snapshot in memory, schedules the returned alarm and saves its own input alongside untimed blackouts and resumable scene metadata. To resume one, send `restore` with the baseline, manual target, blackouts, saved channel overrides and `defer: true`. Edits during startup update those overrides. Send `scene` with `resume: true` and the first due cues to start rendering. A restore without a scene can publish immediately. Python owns selection and cancellation of runs, future cue timers, HA dispatch and Zigbee routing. See the [runtime architecture](../ARCHITECTURE.md) for VM lifetimes and restoration.
+[Python](../custom_components/lightflow/controls.py) owns the adopted baseline, manual selection and remembered brightness. It sends this input with each job. The engine converts edits into timed demands and reports adoption from calibrated observations. The dashboard projection excludes scene and notification curves. The host keeps the serialized runtime snapshot in memory, schedules the returned alarm and saves its own input alongside untimed blackouts and resumable scene metadata. To resume one, send `restore` with the baseline, manual target, blackouts, saved channel overrides and `defer: true`. Edits during startup update those overrides. A restore without a scene can publish immediately.
+
+For collections the host sends `start` with the source and ordered member counts, then a `scene` event per lamp with the run ID, index and common start time. A restored preset also sets `resume: true`. The engine supplies the cues to `step` internally, combines their deadlines with `state.wake` and keeps the curves in memory until the host acknowledges its new position. Python handles selection, cancellation, HA dispatch and Zigbee routing. See the [runtime architecture](../ARCHITECTURE.md) for VM lifetimes and restoration.
 
 ## Checks
 
@@ -71,6 +74,6 @@ console.dir([...play(run, [1, 1, 1])], {depth: null})
 JS
 ```
 
-The inspector aligns curves at each deadline. The worker dispatches each original transition once, even when other lamps have shorter curves.
+The inspector aligns curves at each deadline. Playback dispatches each original transition once, even when other lamps have shorter curves.
 
-The [collection examples](../animations/aurora.ts) use the same evaluator inside QuickJS. Rebuild the guest and trusted bundles together with `npm run build:runtime`.
+The [collection examples](../animations/aurora.ts) use the same evaluator inside QuickJS. Rebuild the engine with `npm run build:runtime`.

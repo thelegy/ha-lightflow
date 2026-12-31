@@ -390,11 +390,11 @@ async def test_power_off_cancels_playback_and_preserves_steady_color(
     assert bulb.brightness == 20
     attrs = hass.states.get("light.study").attributes
     assert (attrs["brightness"], attrs["hs_color"]) == (100, (210, 80))
-    run = lamp.playback
+    alarm = lamp._timer
     await command(hass, "turn_off")
     assert not bulb.is_on
     assert lamp.playback is None and "scene" not in lamp.stored
-    assert run.timer.cancelled() and run.refill.cancelled()
+    assert alarm.cancelled() and lamp._timer is None
     await command(hass, "turn_on")
     assert hass.states.get("light.study").attributes["effect"] == "off"
     assert (bulb.brightness, bulb.hs_color) == (100, (210, 80))

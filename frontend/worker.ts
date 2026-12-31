@@ -7,15 +7,13 @@ async function asset(file: string) {
 }
 
 async function loadRuntime() {
-  const [wasm, transpile, sdk, engine] = await Promise.all([
+  const [wasm, engine] = await Promise.all([
     asset("quickjs.wasm")
       .then((r) => r.arrayBuffer())
       .then((bytes) => WebAssembly.compile(bytes)),
-    asset("transpile.js").then((r) => r.text()),
-    asset("v1.js").then((r) => r.text()),
     asset("engine.js").then((r) => r.text()),
   ]);
-  return { wasm, transpile, sdk, engine };
+  return { wasm, engine };
 }
 
 function message(error: unknown) {

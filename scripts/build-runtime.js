@@ -6,10 +6,19 @@ mkdirSync(dir, { recursive: true })
 copyFileSync("scripts/quickjs.LICENSE", dir + "quickjs.LICENSE")
 copyFileSync("node_modules/quickjs-wasi/quickjs.wasm", dir + "quickjs.wasm")
 const { metafile } = await build({
-  entryPoints: ["scripts/transpile.js"],
+  entryPoints: ["engine/host.ts"],
   bundle: true,
   minify: true,
-  outfile: dir + "transpile.js",
+  platform: "neutral",
+  mainFields: ["module", "main"],
+  format: "iife",
+  globalName: "lightflow",
+  target: "es2022",
+  banner: {
+    js: "(() => { delete globalThis.Date; delete globalThis.performance; delete globalThis.Atomics; delete globalThis.SharedArrayBuffer;",
+  },
+  footer: { js: "return lightflow.processBatch })()" },
+  outfile: dir + "engine.js",
   metafile: true,
 })
 const dependencies = new Set(["quickjs-wasi"])
@@ -21,30 +30,6 @@ const licenses = [...dependencies]
   .sort()
   .map(
     (name) =>
-      "## " +
-      name +
-      "\n\n" +
-      readFileSync("node_modules/" + name + "/LICENSE", "utf8").trim(),
+      "## " + name + "\n\n" + readFileSync("node_modules/" + name + "/LICENSE", "utf8").trim(),
   )
 writeFileSync(dir + "vendor.LICENSE.md", licenses.join("\n\n") + "\n")
-
-await build({
-  entryPoints: ["engine/host.ts"],
-  bundle: true,
-  minify: true,
-  platform: "neutral",
-  format: "iife",
-  globalName: "lightflow",
-  target: "es2022",
-  outfile: dir + "engine.js",
-})
-
-await build({
-  entryPoints: ["engine/animation/sdk.ts"],
-  bundle: true,
-  minify: true,
-  platform: "neutral",
-  format: "esm",
-  target: "es2022",
-  outfile: dir + "v1.js",
-})

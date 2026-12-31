@@ -1,8 +1,10 @@
-"""One trusted VM per HA instance, separate from the animation subprocess."""
+"""One bounded lighting engine per HA instance."""
 
 import asyncio
 import json
 import logging
+from collections import deque
+from itertools import batched
 
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant
@@ -10,6 +12,13 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
 ENGINE = "lightflow.engine"
 _LOGGER = logging.getLogger(__name__)
+_CONSOLE = logging.getLogger(f"{__package__}.animations.console")
+_LEVELS = {
+    "debug": logging.DEBUG,
+    "info": logging.INFO,
+    "warn": logging.WARNING,
+    "error": logging.ERROR,
+}
 
 
 class Engine:
@@ -18,7 +27,7 @@ class Engine:
     def __init__(self, hass: HomeAssistant):
         self.hass = hass
         self.controllers = set()
-        self._pending = []
+        self._pending = deque()
         self._task = None
         self._vm = None
         self._closed = False
@@ -41,38 +50,57 @@ class Engine:
             vm, self._vm = self._vm, None
             await self.hass.async_add_executor_job(vm.store.close)
 
+    def detach(self, run, index):
+        if not self._closed:
+            self._enqueue({"type": "detach", "run": run, "index": index}, None, None)
+
     async def request(self, job, forecast=None):
         if self._closed:
             raise HomeAssistantError("Lightflow is shutting down")
         future = self.hass.loop.create_future()
+        self._enqueue(job, forecast, future)
+        return await future
+
+    def _enqueue(self, job, forecast, future):
         self._pending.append((job, forecast, future))
         if self._task is None:
             self._task = self.hass.async_create_task(
                 self._drain(), "Plan Lightflow commands", eager_start=False
             )
-        return await future
 
     async def _drain(self):
         # This task owns the store. A cancelled service cannot interrupt a
         # sibling or let another thread enter Wasmtime while this call runs.
         try:
             while self._pending:
-                batch, self._pending = self._pending, []
+                # Give each collection load its own fuel budget so a bad
+                # file cannot fail sibling plans arriving on the same turn.
+                batch = [self._pending.popleft()]
+                if "source" not in batch[0][0]:
+                    while self._pending and "source" not in self._pending[0][0]:
+                        batch.append(self._pending.popleft())
+                had_vm = self._vm is not None
                 try:
                     replies = await self.hass.async_add_executor_job(
-                        self._run, [(job, sun) for job, sun, _ in batch]
+                        self._plan, [(job, sun) for job, sun, _ in batch]
                     )
                 except Exception as err:  # noqa: BLE001 - resolve every waiting service
                     # Do not log serialized state, entity IDs or custom keys.
                     _LOGGER.error("Lightflow engine failed (%s)", type(err).__name__)
+                    if had_vm and self._vm is None and not self._closed:
+                        # Even a finished animation holds its curve inside the VM.
+                        for run in {c.playback for c in self.controllers} - {None}:
+                            self.hass.async_create_task(
+                                run.stop(), "Release interrupted Lightflow scene"
+                            )
                     for _, _, future in batch:
-                        if not future.done():
+                        if future and not future.done():
                             future.set_exception(
                                 HomeAssistantError("Lightflow engine failed")
                             )
                     continue
                 for (_, _, future), reply in zip(batch, replies, strict=True):
-                    if future.done():
+                    if not future or future.done():
                         continue
                     if "error" in reply:
                         future.set_exception(ServiceValidationError(reply["error"]))
@@ -82,6 +110,10 @@ class Engine:
             self._task = None
 
     def _invoke(self, jobs):
+        # Bound each VM call, then resolve all siblings on the same loop turn.
+        return [reply for group in batched(jobs, 32) for reply in self._batch(group)]
+
+    def _batch(self, jobs):
         from .quickjs_vm import Bundle
 
         data = json.dumps(jobs, allow_nan=False, separators=(",", ":")).encode()
@@ -93,27 +125,20 @@ class Engine:
             replies = json.loads(self._vm.invoke(data))
             if len(replies) != len(jobs):
                 raise ValueError("Incomplete engine response")
+            for reply in replies:
+                for label, level, at, message in reply.pop("logs", ()):
+                    _CONSOLE.log(
+                        _LEVELS[level],
+                        "[%s @ %.6fs] %s",
+                        label,
+                        at,
+                        " ".join(message.splitlines()),
+                    )
             return replies
         except Exception:
             self._vm.store.close()
             self._vm = None
             raise
-
-    def _run(self, batch):
-        """Bound each Wasm call even for a full window of cues on many bulbs."""
-        replies = []
-        group = []
-        cues = 0
-        for job, sun in batch:
-            count = len(job.get("event", {}).get("cues", ()))
-            if group and (len(group) == 32 or cues + count > 512):
-                replies.extend(self._plan(group))
-                group = []
-                cues = 0
-            group.append((job, sun))
-            cues += count
-        replies.extend(self._plan(group))
-        return replies
 
     def _plan(self, batch):
         """Compile, serialize, plan and calculate solar positions off the loop."""

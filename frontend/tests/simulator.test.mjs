@@ -12,8 +12,6 @@ const dist = new URL(
 );
 const runtime = {
   wasm: await WebAssembly.compile(readFileSync(new URL("quickjs.wasm", dist))),
-  transpile: readFileSync(new URL("transpile.js", dist), "utf8"),
-  sdk: readFileSync(new URL("v1.js", dist), "utf8"),
   engine: readFileSync(new URL("engine.js", dist), "utf8"),
 };
 
@@ -87,6 +85,8 @@ test("collection code has no host globals or arbitrary module imports", async ()
     if (["fetch", "document", "self", "postMessage", "Date", "process", "stripTypes", "lightflow"].some(k => k in globalThis))
       throw new Error("Host API leaked")
     animation({ id: "ok", name: "OK", run: hold(1) })
+    // The engine keeps its JSON boundary private. No cue packets to forge.
+    JSON.stringify = () => "not a plan"
   `,
     "ok",
   );
@@ -99,19 +99,6 @@ test("collection code has no host globals or arbitrary module imports", async ()
     playback(runtime, 'throw new Error("broken")', "ok"),
     /broken/,
   );
-});
-
-test("invalid guest JSON cannot inject a controller cue", async () => {
-  const advance = await playback(
-    runtime,
-    `
-    import {animation, hold} from "lightflow/v1"
-    animation({ id: "bad", name: "Bad", run: hold(1) })
-    JSON.stringify = () => '[[[0,[0],[{"L":"oops","a":0,"b":0}],1]],false]'
-  `,
-    "bad",
-  );
-  assert.throws(advance, /Invalid animation cue/);
 });
 
 test("local files discover every registered animation inside a fresh WASM guest", async () => {

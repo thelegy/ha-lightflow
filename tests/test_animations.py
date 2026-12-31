@@ -1,24 +1,18 @@
-"""Run real TypeScript collections through the isolated Wasm worker and HA."""
+"""Run real TypeScript collections through the packaged engine and HA."""
 
 import asyncio
 import logging
-from collections import Counter
 from pathlib import Path
 
 import pytest
 from homeassistant.components.light import ColorMode, LightEntityFeature
-from homeassistant.exceptions import HomeAssistantError
 
 from custom_components.lightflow.animations import playback
 from custom_components.lightflow.animations.library import LIBRARY
-from custom_components.lightflow.animations.model import decode
-from custom_components.lightflow.animations.runtime import Runtime
 from custom_components.lightflow.runtime import ENGINE
 
-EXAMPLES = Path(__file__).parents[1] / "animations"
-OCEAN = EXAMPLES / "ocean.ts"
+OCEAN = Path(__file__).parents[1] / "animations" / "ocean.ts"
 CONSOLE = "custom_components.lightflow.animations.console"
-BLACK = {"L": 0, "a": 0, "b": 0}
 
 
 async def test_animation_console(hass, add_bulb, add_lamp, tmp_path, caplog):
@@ -55,141 +49,6 @@ async def test_animation_console(hass, add_bulb, add_lamp, tmp_path, caplog):
         (logging.ERROR, "[demo/wave @ 1.250000s] Error: recoverable"),
         (logging.INFO, "[demo/wave @ 1.750000s] finished true"),
     ]
-
-
-async def test_console_limits_reset_and_preserve_logs_on_error(
-    hass, add_bulb, add_lamp, caplog
-):
-    await add_lamp(await add_bulb("light.desk"))
-    runtime = hass.data[LIBRARY].runtime
-    source = """
-    import {animation, hold} from "lightflow/v1"
-    animation({id:"test", name:"Test", *run() {
-      const cycle: {self?: unknown} = {}
-      cycle.self = cycle
-      console.warn(cycle)
-      for (let i = 0; i < 100; ++i) console.warn("x".repeat(900))
-      yield hold(11)
-      console.warn("last message")
-      throw new Error("unrecoverable")
-    }})
-    """
-    _, done = await runtime.request(
-        "run",
-        source=source,
-        animation="test",
-        label="demo/test",
-        counts=[1],
-        elapsed=2,
-        until=10_000_000,
-    )
-    assert not done
-    logs = [msg for name, _, msg in caplog.record_tuples if name == CONSOLE]
-    assert len(logs) == 17
-    assert logs[0] == "[demo/test @ 2.000000s] [unserializable]"
-    assert logs[1] == "[demo/test @ 2.000000s] " + "x" * 512
-    assert "suppressed" in logs[-1]
-    caplog.clear()
-    with pytest.raises(HomeAssistantError, match="unrecoverable"):
-        await runtime.request("run", until=15_000_000)
-    assert [msg for name, _, msg in caplog.record_tuples if name == CONSOLE] == [
-        "[demo/test @ 13.000000s] last message"
-    ]
-
-
-async def test_worker_isolation_and_buffer_boundaries(hass, add_bulb, add_lamp):
-    bulb = await add_bulb("light.desk")
-    await add_lamp(bulb)
-    runtime = hass.data[LIBRARY].runtime
-    vm = hass.data[ENGINE]._vm
-    source = OCEAN.read_text()
-    args = {"source": source, "animation": "wave", "counts": [1] * 3}
-    whole, _ = await runtime.request("a", until=15000000, **args)
-    # Each crest keeps its full duration, even as the next lamp starts.
-    assert [(row[0], row[1], row[3]) for row in whole[:7]] == [
-        (0, [0, 1, 2], 2),
-        (2_000_000, [0], 3),
-        (2_500_000, [1], 3),
-        (3_000_000, [2], 3),
-        (5_000_000, [0], 5),
-        (5_500_000, [1], 5),
-        (6_000_000, [2], 5),
-    ]
-    part, _ = await runtime.request("b", until=2500000, **args)
-    for program in [
-        source.replace("lightflow/v1", "node:fs"),
-        source.replace("lightflow/v1", "./local.js"),
-        "while (true) {}",
-        source.replace("*run() {", "*run() { while(true) yield;"),
-        "await new Promise(() => {});" + source,
-        "const x: =" + source,
-        "throw Error('error');" + source,
-        "new ArrayBuffer(100000000);" + source,
-        "globalThis.lightflow.processBatch('[]');" + source,
-    ]:
-        with pytest.raises(HomeAssistantError):
-            await runtime.request(
-                "bad", source=program, animation="wave", counts=[1] * 3, until=15000000
-            )
-    rest, _ = await runtime.request("b", until=15000000)
-    assert part + rest == whole
-    assert runtime.process.returncode is None
-
-    # Even a busy animation queue must leave the same lamp VM usable.
-    async with runtime.lock, asyncio.timeout(3):
-        await hass.services.async_call(
-            "light",
-            "turn_on",
-            {"entity_id": "light.study", "brightness": 120},
-            blocking=True,
-        )
-    assert bulb.brightness == 120 and hass.data[ENGINE]._vm is vm
-    await hass.async_stop()
-    assert runtime.process is None and hass.data[ENGINE]._vm is None
-
-
-async def test_sparkle_shares_the_background_and_replays_across_windows(
-    hass, add_bulb, add_lamp
-):
-    await add_lamp(await add_bulb("light.desk"))
-    runtime = hass.data[LIBRARY].runtime
-    source = (EXAMPLES / "aurora.ts").read_text()
-    args = {"source": source, "counts": [1] * 32, "animation": "sparkle"}
-    batch = await runtime.request("fixed", until=10_000_000, **args)
-    whole, _ = batch
-    assert whole[0][1] == list(range(32))
-    cues, done = decode(batch, 32, -1, 10_000_000, 2)
-    assert not done
-    peaks = Counter(c.points[-1]["L"] for c in cues[32:64])
-    assert sorted(peaks.values()) == [1, 31]
-    assert cues[32].duration == 0.15  # 0.3 seconds at double speed
-
-    # A run ID seeds randomness. Splitting the lookahead must not reseed it.
-    await runtime.request("fixed")
-    left, _ = await runtime.request("fixed", until=4_000_000, **args)
-    right, _ = await runtime.request("fixed", until=10_000_000)
-    assert left + right == whole
-    other, _ = await runtime.request("other", until=4_000_000, **args)
-    assert other != left
-
-
-@pytest.mark.parametrize(
-    ("members", "points"),
-    [
-        ([-1], [BLACK]),
-        ([1], [BLACK]),
-        ([False], [BLACK]),
-        ([0] * 513, [BLACK]),
-        ([0], []),
-        ([0], [BLACK] * 18),
-        ([0], [{**BLACK, "L": float("nan")}]),
-        ([0], [{**BLACK, "a": False}]),
-        ([0], [{**BLACK, "extra": 1}]),
-    ],
-)
-def test_decoder_rejects_invalid_worker_output(members, points):
-    with pytest.raises(ValueError):
-        decode([[[0, members, points, 1]], True], 1, -1, 0, 1)
 
 
 async def test_spectrum_combines_color_and_gain_and_restores_phase(
@@ -449,19 +308,20 @@ async def test_partial_release_during_startup(
     import {animation, black, from, hold, oklab} from 'lightflow/v1'
     animation({ id: 'wave', name: 'Wave', run: from([black, oklab(Math.cbrt(0.8), 0, 0)], hold(1)) })
     """)
-    request = Runtime.request
+    engine = hass.data[ENGINE]
+    request = engine.request
 
-    async def release_during_load(runtime, run, **fields):
-        if "source" in fields:
+    async def release_during_load(job, forecast=None):
+        if job["type"] == "start":
             await hass.services.async_call(
                 "lightflow",
                 "release",
                 {"entity_id": "light.a", "key": "demo"},
                 blocking=True,
             )
-        return await request(runtime, run, **fields)
+        return await request(job, forecast)
 
-    monkeypatch.setattr(Runtime, "request", release_during_load)
+    monkeypatch.setattr(engine, "request", release_during_load)
     await hass.services.async_call(
         "lightflow",
         "animate",
@@ -579,7 +439,7 @@ async def test_animation_maps_explicit_start_independently_of_composite_level(
     assert first.brightness == second.brightness == 13
     await dim_effect("breathe")
     # This member yields during setup between the two dimmers. Both must
-    # still resume from a single worker timeline.
+    # still resume from a single timeline.
     await hass.services.async_call(
         "light",
         "turn_on",

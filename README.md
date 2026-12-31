@@ -146,7 +146,7 @@ Collections import `lightflow/v1`. Each animation describes a sequence of Oklab 
 2. Open a Lightflow lamp with at least one dimmer that supports native transitions. In **Effect**, choose **ocean/wave** for a staggered wave across the members or **ocean/tide** to fade them together. Choose **Off** to stop.
 3. Add, edit or remove `.ts` files in that folder at any time. Lightflow checks for changes every five seconds. Each effect uses the filename without `.ts` and the registered ID, so two files can safely use the same ID. Edits take effect the next time you start playback.
 
-Discovery evaluates each changed collection in the isolated worker to read its registrations. Only install files you trust. If a collection fails to load, check the Home Assistant logs and correct the file. The first scan or playback can take a few extra seconds while the worker starts.
+Discovery runs the top level of each changed file. Only install collections you trust. They share the lighting engine’s WebAssembly sandbox and can affect other lamps. A runaway script can reset the engine and stop all playing effects. If a collection fails to load, check the Home Assistant logs and correct the file.
 
 To set a speed or release an animation by key, use **Developer tools → Actions** with your own Lightflow entity.
 
