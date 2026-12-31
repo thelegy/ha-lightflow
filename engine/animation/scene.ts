@@ -14,7 +14,6 @@ export interface SceneCurve {
   readonly level?: number
   readonly continuous?: boolean
   readonly entry?: Entry
-  readonly pulse?: readonly [number, number]
 }
 
 export function levelOf(color: Color, mapping?: Mapping) {
@@ -38,14 +37,11 @@ function controls(c: SceneCurve, start: number, end: number): Points<Color> {
 }
 
 export function portion(c: SceneCurve, start: number, end: number): SceneCurve {
-  const pulse = c.pulse
-  const weight = (t: number) => (t - c.start) / c.duration
   return {
     ...c,
     start,
     duration: end - start,
     points: controls(c, start, end),
-    pulse: pulse && [at(pulse, weight(start)), at(pulse, weight(end))],
   }
 }
 
@@ -67,7 +63,7 @@ export function compose(
   adjust: (points: Points<Color>) => Points<Color> = (p) => p,
   origin?: Color,
 ): Points<Color> {
-  const { entry, pulse, start, duration } = curve
+  const { entry, start, duration } = curve
   let points = curve.points
   // Scale only the incoming cue. Linear intensity is cubic in Oklab.
   if (curve.level !== undefined && curve.level !== 1)
@@ -78,10 +74,6 @@ export function compose(
       weightAt(entry, start),
       weightAt(entry, start + duration),
     ])
-  }
-  if (pulse) {
-    const white: Points<Color> = [kelvin(2700)]
-    points = blend(points, origin ? adjust(white) : white, pulse)
   }
   return origin ? points : adjust(points)
 }
@@ -94,7 +86,7 @@ function atLevel(c: Color, level: number): Color {
   return level && value > 0 ? interpolate(black, c, Math.cbrt(level / value)) : black
 }
 
-/** Freeze the unadjusted light once, before replacing the outgoing request. */
+/** Recover the unadjusted light in the input space of a mix. */
 export function currentColor({ sceneColor, color, level }: Frame, mapping?: Mapping): Color {
   // Entry is mixed before the composite ramp. Recover its input level so
   // switching between two mapped scenes does not dim the source twice.
@@ -115,19 +107,4 @@ export function crossfade(base: SceneCurve, entry: Entry, now: number): SceneCur
   const stop = base.start + base.duration
   const end = stop > now ? Math.min(stop, entry.end) : entry.end
   return { ...portion(base, now, end), continuous: true, entry }
-}
-
-// The default two-second pulse overlays warm white on the still-running scene.
-export function notify(base: SceneCurve, start: number, now: number): SceneCurve {
-  const weights = [0, 1, 0.25, 1, 0.25, 0]
-  const interval = 0.4
-  let i = 0
-  while (i < 4 && start + (i + 1) * interval <= now) i++
-  const end = Math.min(
-    start + (i + 1) * interval,
-    base.start + base.duration > now ? base.start + base.duration : Infinity,
-  )
-  const weight = (t: number) =>
-    weights[i]! + (weights[i + 1]! - weights[i]!) * clamp((t - start) / interval - i)
-  return { ...portion(base, now, end), pulse: [weight(now), weight(end)] }
 }

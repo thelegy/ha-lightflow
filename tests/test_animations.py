@@ -421,15 +421,19 @@ async def test_notification_rejoins_script_in_phase(
         blocking=True,
     )
     assert 2000 < bulb.color_temp_kelvin < 3000
-    await advance(5.5)
-    assert bulb.calls[-1][1]["transition"] == 0.5
-    # The command lands five seconds into the color fade, one quarter
-    # of the way through the independent Oklab gain curve.
+    for t in (3.9, 4.3, 4.7, 5.1, 5.3):
+        await advance(t)
+    # The last pulse leg lands 4.5 seconds into both independent curves.
     gain = 0.4 ** (1 / 3)
-    assert bulb.brightness == pytest.approx(102 * (gain + (1 - gain) / 4) ** 3, abs=6)
+    assert bulb.brightness == pytest.approx(
+        102 * (gain + (1 - gain) * 4.5 / 20) ** 3, abs=6
+    )
     assert 3000 < bulb.color_temp_kelvin < 4500
+    await advance(5.5)
+    # Resume the same native segment that was already heading to second six.
+    assert bulb.calls[-1][1]["transition"] == 0.5
     await advance(6)
-    assert 0 < bulb.calls[-1][1]["transition"] <= 5
+    assert bulb.calls[-1][1]["transition"] == 5
     await advance(11)
     assert bulb.color_temp_kelvin == pytest.approx(6000, abs=250)
     assert bulb.brightness == 102

@@ -50,12 +50,14 @@ async def test_motion_and_doorbell_rejoin_uninterrupted_lamp(
     assert study.brightness == 255
 
     await advance_to(25)  # Motion expires underneath the pulse.
+    for t in (25.2, 25.4, 25.6, 25.8):
+        await advance_to(t)
+    # The final native leg meets the running scene at second 26.
+    assert study.brightness == 175
     await advance_to(26)
     assert hass.states.get("light.study").attributes["brightness"] == 255
-    assert study.brightness == 179  # Join 70% at t=26.5.
-    await advance_to(26.5)
     assert study.brightness == hall.brightness == 204
-    assert study.calls[-1][1]["transition"] == 3.5
+    assert study.calls[-1][1]["transition"] == 4
 
 
 async def test_blackout_overrides_individual_control(hass, add_bulb, add_lamp):

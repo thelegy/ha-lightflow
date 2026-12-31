@@ -1,6 +1,6 @@
 import { oklab, type Color as AnimationColor } from "./animation/color.ts"
 import { tintColor } from "./animation/scene.ts"
-import { COMMAND_GAP, planCurve } from "./animation/render.ts"
+import { COMMAND_GAP, planCurve, planMix } from "./animation/render.ts"
 import { sameColor, type Color } from "./color.ts"
 import { adopt, binary, boundaries, brightness, inputLevel, ramp, type Mapping } from "./layout.ts"
 import { deadline } from "./math.ts"
@@ -25,7 +25,15 @@ import {
   type Intent,
   type Target,
 } from "./requests.ts"
-import { destination, resolve, segment, winners, type Frame, type Winners } from "./timing.ts"
+import {
+  destination,
+  preview,
+  resolve,
+  segment,
+  winners,
+  type Frame,
+  type Winners,
+} from "./timing.ts"
 
 export type Event =
   | Edit
@@ -58,6 +66,8 @@ export interface State {
   intent: Intent
   frame: Frame
   sunAvailable: boolean
+  // Only needed while the physical commands differ from the regular plan.
+  baseline?: { frame: Frame; sent: readonly Sent[] }
   sent: readonly Sent[]
   wake: number | null
 }
@@ -310,12 +320,18 @@ function steadyTargets(
   return wake
 }
 
-function plan(previous: State, output: Outputs, lamp: Lamp, change: Change): Plan {
-  const { state, now, sent } = output
+function plan(previous: State, devices: Outputs, lamp: Lamp, change: Change): Plan {
+  const { state, now, shift } = devices
   const { intent } = state
   const demands = active(intent, now)
   const fixedOwners = winners(steady(demands), now)
   const owners = winners(demands, now)
+  // Normally the regular plan goes straight to the devices. During a pulse
+  // its per-member transitions advance independently of the physical writes.
+  const mixing = owners.pulse || previous.baseline
+  const output = mixing ? outputs(state, now, shift, new Map(devices.sent)) : devices
+  const { sent } = output
+  for (const segment of previous.baseline?.sent ?? []) sent.set(segment.id, segment)
   const frame = resolve(lamp.members.some(native) ? owners : fixedOwners, now)
   state.frame = frame
   state.followingSun = false
@@ -326,10 +342,11 @@ function plan(previous: State, output: Outputs, lamp: Lamp, change: Change): Pla
   const fading = ready.filter(native)
   const fixed = ready.filter((m) => !native(m))
   let wake = Infinity
+  const limit = lamp.fadeLimit ?? 60
+  let mixLimit = limit
   if (fading.length) {
-    const limit = lamp.fadeLimit ?? 60
     const joinTime = Math.min(lamp.joinTime ?? 0.5, limit)
-    const last = previous.frame
+    const last = previous.baseline?.frame ?? previous.frame
     const rejoin =
       change.type === "join" || last.owner !== frame.owner || last.colorOwner !== frame.colorOwner
     const cues = "cues" in change ? change.cues : undefined
@@ -363,7 +380,8 @@ function plan(previous: State, output: Outputs, lamp: Lamp, change: Change): Pla
       last.level === frame.level &&
       sameColor(last.color, frame.color) &&
       nativeWake <= (frame.wake ?? Infinity)
-    if (now < nativeWake && (change.type === "tick" || renewal)) {
+    const earlyTick = change.type === "tick" && !rejoin && fading.every((m) => sent.has(m.id))
+    if (now < nativeWake && (earlyTick || renewal)) {
       state.followingSun = previous.followingSun
     } else {
       if (blackout) join = 0
@@ -381,27 +399,67 @@ function plan(previous: State, output: Outputs, lamp: Lamp, change: Change): Pla
       } else nativeTargets(output, owners, fading, limit, join)
     }
     wake = state.nativeWake ?? Infinity
+    if (mixing && !owners.pulse) {
+      // Only a cancellation needs a return fade. A late alarm must catch up now.
+      const interrupted = previous.intent.requests.some(
+        (d) => d.pulse && d.key === previous.frame.owner && now < (d.until ?? Infinity),
+      )
+      mixLimit = interrupted ? Math.min(limit, join ?? joinTime) : 0
+    }
   }
-  if (fixed.length) wake = Math.min(wake, steadyTargets(output, fixedOwners, fixed))
+  if (mixing) wake = mixOutput(devices, sent, owners, fading, mixLimit, wake)
+  if (fixed.length) wake = Math.min(wake, steadyTargets(devices, fixedOwners, fixed))
   state.wake = deadline(wake)
-  state.sent = [...sent.values()]
-  return { state, commands: output.commands }
+  state.sent = [...devices.sent.values()]
+  return { state, commands: devices.commands }
+}
+
+// The regular plan owns all transitions and deadlines. Keep its segments
+// while the device is following the mix, so no edit starts from a pulse.
+function mixOutput(
+  { state, now, shift, sent, send }: Outputs,
+  regular: Map<string, Sent>,
+  owners: Winners,
+  members: Member[],
+  limit: number,
+  wake: number,
+) {
+  const { pulse } = owners
+  const segments: Sent[] = []
+  const horizon = Math.min(limit, wake - now)
+  for (const member of members) {
+    const base = regular.get(member.id)
+    if (!base) continue
+    const old = sent.get(member.id)
+    if (pulse && old && now < old.at + COMMAND_GAP) {
+      segments.push(base)
+      wake = Math.min(wake, old.at + COMMAND_GAP)
+      continue
+    }
+    const plan = planMix(pulse, base, now, horizon, shift, member, currentTarget(member, old, now))
+    if (!plan) {
+      // A settled target has no remaining fade of its own. If the mix
+      // was interrupted, use the same return time as an ordinary edit.
+      const duration = base.at < now && base.end <= now ? horizon : base.end - now
+      send(member, base.brightness, base.color, duration, true)
+      continue
+    }
+    segments.push(base)
+    send(member, plan.to.brightness, plan.to.color, plan.seconds, true)
+    wake = Math.min(wake, plan.wake)
+  }
+  if (pulse || segments.length) {
+    state.baseline = { frame: state.frame, sent: segments }
+    state.frame = preview(owners, now, state.frame)
+  } else delete state.baseline
+  return wake
 }
 
 // Freeze an interrupted transition once, across subsequent cue boundaries.
 // A notification is temporary and must never become part of its own backdrop.
-function entryOrigins(
-  before: State,
-  lamp: Lamp,
-  sent: Map<string, Sent>,
-  at: number,
-  mapping?: Mapping,
-) {
+function entryOrigins(lamp: Lamp, history: readonly Sent[], at: number, mapping?: Mapping) {
+  const sent = new Map(history.map((item) => [item.id, item]))
   const origins: Record<string, AnimationColor> = {}
-  if (
-    before.intent.requests.some((r) => r.source === "notification" && r.key === before.frame.owner)
-  )
-    return origins
   for (const member of lamp.members) {
     if (!native(member) || !available(member)) continue
     const { color, brightness } = currentTarget(member, sent.get(member.id), at)
@@ -508,7 +566,7 @@ export function step(
       if (event.type === "scene" && intent.scene?.entry) {
         intent.scene.entry = {
           ...intent.scene.entry,
-          origins: entryOrigins(before, lamp, sent, at, event.mapping),
+          origins: entryOrigins(lamp, before.baseline?.sent ?? before.sent, at, event.mapping),
         }
       }
       if (change.type === "edit" && change.transition !== undefined)

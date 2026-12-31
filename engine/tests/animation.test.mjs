@@ -24,7 +24,7 @@ import {
 import { at, blend, split } from "../animation/bernstein.ts"
 import { intensity, chromaticity } from "../animation/color.ts"
 import { planCurve, redshift, target } from "../animation/render.ts"
-import { colorAt, notify } from "../animation/scene.ts"
+import { colorAt } from "../animation/scene.ts"
 import { asXY } from "../color.ts"
 import { adjustments } from "../output.ts"
 import { estimate, step } from "@lightflow/engine"
@@ -337,13 +337,20 @@ test("a held branch keeps its own initial point, including across nested mixes",
 
 test("a notification blends with a moving curve and rejoins exactly", () => {
   const bg = { start: 0, duration: 12, points: [blue, red, white] }
-  const pulse = notify(bg, 5, 5)
-  const finish = notify(bg, 5, 6.6)
-  for (const channel of ["L", "a", "b"]) {
-    almost(colorAt(pulse, 5)[channel], colorAt(bg, 5)[channel])
-    almost(colorAt(finish, 7)[channel], colorAt(bg, 7)[channel])
+  const first = step(null, rig, 0, { ...scene(bg.points, 12), transition: 0 })
+  const { intent } = step(first.state, rig, 5, { type: "pulse", key: "bell" }).state
+  for (const [t, weight] of [
+    [5, 0],
+    [5.2, 0.5],
+    [5.4, 1],
+    [5.8, 0.25],
+    [6.8, 0.125],
+    [7, 0],
+  ]) {
+    const expected = at([colorAt(bg, t), kelvin(2700)], weight)
+    const actual = estimate(intent, t).sceneColor
+    for (const channel of ["L", "a", "b"]) almost(actual[channel], expected[channel])
   }
-  almost(colorAt(pulse, 5.4).L, kelvin(2700).L)
 })
 
 test("curved hardware dispatch respects deadlines, minimum spacing and late ticks", () => {
@@ -480,17 +487,20 @@ test("composite calibration follows the entry mix and notification", () => {
   assert.equal(cmd.brightness, Math.round(102 * Math.max(0, 2 * mixed - 1)))
   const bell = step(first.state, room, 0.1, { type: "pulse", key: "bell" })
   almost(estimate(bell.state.intent, 0.5).level, 0.4)
-  const peak = step(bell.state, room, bell.state.wake, tick)
-  assert.equal(peak.commands[0].brightness, 102)
+  let peak = bell
+  while (peak.state.wake !== null && peak.state.wake < 0.5)
+    peak = step(peak.state, room, peak.state.wake, tick)
+  assert.equal(peak.state.sent[0].end, 0.5)
+  assert.equal(peak.state.sent[0].brightness, 102)
 
   const override = step(first.state, room, 1, { type: "manual", color: [120, 100], transition: 0 })
   const ringing = step(override.state, room, 2, { type: "pulse", key: "bell" })
   almost(estimate(ringing.state.intent, 2.4).level, 0.4)
 
   const high = oklab(1.5, 0.1, -0.2)
-  const pulsing = notify({ start: 0, duration: 4, points: [high], mapping: { maximum: 50 } }, 1, 1)
-  const output = planCurve(pulsing, 1, 1, adjustments(rig, 1), lamp, target(white, lamp))
-  assert.deepEqual(output.from, { brightness: 128, color: chromaticity(high) })
+  const mapped = step(null, rig, 0, { ...scene([high]), transition: 0, mapping: { maximum: 50 } })
+  const overlay = step(mapped.state, rig, 1, { type: "pulse", key: "bell" })
+  assert.deepEqual(overlay.state.sent[0].from, { brightness: 128, color: chromaticity(high) })
 })
 
 test("returning to a curve during the command gap keeps the original join deadline", () => {

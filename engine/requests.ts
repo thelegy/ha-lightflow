@@ -6,6 +6,7 @@ import { type Mapping } from "./layout.ts"
 import {
   destination,
   fade,
+  preview,
   resolve,
   winners,
   type Demand,
@@ -154,24 +155,22 @@ export function steady(demands: Demand[]): Demand[] {
 /** Sample without advancing the clock, expiring leases or changing command history. */
 export function estimate(intent: Intent, at: number, mode: "active" | "steady" = "active"): Frame {
   const demands = active(intent, at)
-  return resolve(winners(mode === "steady" ? steady(demands) : demands, at), at)
+  return preview(winners(mode === "steady" ? steady(demands) : demands, at), at)
 }
 
 function release(intent: Intent, key: string) {
+  const request = find(intent, key)
   intent.requests = intent.requests.filter((d) => d.key !== key)
   intent.inhibitors = intent.inhibitors.filter((m) => m.key !== key)
   if (key === intent.scene?.key) intent.scene = null
   if (key === "manual") intent.overrides = []
+  // A mask only changes which requests win. The renderer already rejoins
+  // on ownership changes, leaving unaffected transitions on their clock.
+  return request && !request.pulse ? "edit" : "tick"
 }
 
 function resolvedLevel(demands: Demand[], now: number) {
   return resolve(winners(demands, now), now).level
-}
-
-// Never freeze a temporary pulse into a new underlying scene or manual target.
-function underlying(demands: Demand[], now: number) {
-  const base = demands.filter((d) => d.source !== "notification")
-  return resolve(winners(base, now), now)
 }
 
 function manual(
@@ -203,6 +202,7 @@ function manual(
   // The scene already transitions to the scaled output. On release the
   // bulb needs the destination, while fixed members still need their ramp.
   const sceneLevel = intent.scene && !intent.overrides.includes("level")
+  const fadeColor = changed.includes("color") || now < (previous?.colorEnd ?? now)
   intent.requests.push({
     key: "manual",
     source: "manual",
@@ -213,7 +213,7 @@ function manual(
         : undefined,
     switchAt: edit.switchAt ?? undefined,
     color,
-    colorEnd: changed.includes("color") && duration ? now + duration : undefined,
+    colorEnd: color !== undefined && fadeColor && duration ? now + duration : undefined,
   })
 }
 
@@ -278,10 +278,7 @@ export function apply(intent: Intent, now: number, edit: Edit, defaultTransition
   const key = edit.key ?? "scene"
   if (!key.trim()) throw new RangeError("Expected a request key")
   if (key === "base") throw new RangeError("Reserved base key")
-  if (edit.type === "release") {
-    release(intent, key)
-    return { type: "edit" }
-  }
+  if (edit.type === "release") return { type: release(intent, key) }
   if (key === "manual" && !(edit.type === "request" && edit.source === "manual")) {
     throw new RangeError("Reserved manual key")
   }
@@ -296,7 +293,7 @@ export function apply(intent: Intent, now: number, edit: Edit, defaultTransition
         mapping: edit.mapping,
       }
       if (duration) {
-        const from = currentColor(underlying(active(intent, now), now), edit.mapping)
+        const from = currentColor(resolve(winners(active(intent, now), now), now), edit.mapping)
         scene.entry = { start: now, end: now + duration, from }
       }
       if (edit.manual) {
@@ -340,31 +337,32 @@ export function apply(intent: Intent, now: number, edit: Edit, defaultTransition
     }
     if (key === "manual") intent.overrides = ["level", "color"]
   } else if (edit.type === "inhibit") {
-    release(intent, key)
+    const change = release(intent, key)
     intent.inhibitors.push({ key, sources: edit.sources.filter((s: Source) => s !== "blackout") })
+    return { type: change }
   } else if (edit.type === "pulse") {
     const current = estimate(intent, now).level
     const manualOff =
       manualTarget(intent) === 0 && (!intent.scene || intent.overrides.includes("level"))
     if (edit.wake || (current && !manualOff)) {
-      release(intent, key)
+      const change = release(intent, key)
       const points = [
-        [0, current],
+        [0, 0],
         [0.4, 1],
         [0.8, 0.25],
         [1.2, 1],
         [1.6, 0.25],
-        [2, current],
+        [2, 0],
       ] as const
       intent.requests.push({
         key,
         source: "notification",
-        level: { start: now, points },
-        color: 2700,
+        pulse: { start: now, points },
         until: now + points.at(-1)![0],
       })
+      return { type: change }
     }
-    return { type: "join" }
+    return { type: "tick" }
   } else {
     throw new RangeError("Unknown lamp edit")
   }

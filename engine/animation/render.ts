@@ -1,11 +1,19 @@
-import { brightness, ramp } from "../layout.ts"
+import { DEFAULT_WHITE } from "../color.ts"
+import { brightness, inputLevel, ramp } from "../layout.ts"
 import { clamp, round } from "../math.ts"
-import { nativeAt, nativeColor, targetError, type Target } from "../native.ts"
+import {
+  currentTarget,
+  nativeAt,
+  nativeColor,
+  targetError,
+  type Target,
+  type Transition,
+} from "../native.ts"
 import { memberColor, type Adjustments, type Command, type Member } from "../output.ts"
-import { sample, type Demand } from "../timing.ts"
+import { NOTIFICATION_WHITE, sample, type Demand, type Pulse } from "../timing.ts"
 import { at, interpolate, type Points } from "./bernstein.ts"
 import { chromaticity, hueSaturation, kelvin, normalize, peak, black, type Color } from "./color.ts"
-import { compose, levelOf, portion, type SceneCurve } from "./scene.ts"
+import { compose, levelOf, portion, tintColor, type SceneCurve } from "./scene.ts"
 
 export const COMMAND_GAP = 0.05
 // Keep some bandwidth for interruptions. Short authored transitions can be
@@ -141,15 +149,32 @@ export function planCurve(
     }
     return target(c, member, value, color)
   }
-  const from = device(0)
   // The lamp fades from its actual state to the scene at the join deadline.
   // Only approximate the intervening curve once the lamp is following it.
   if (joining)
-    return { from, to: device(1), seconds: horizon, wake: horizon ? now + horizon : Infinity }
+    return {
+      from: device(0),
+      to: device(1),
+      seconds: horizon,
+      wake: horizon ? now + horizon : Infinity,
+    }
+  return approximate(member, current, now, horizon, device, p)
+}
+
+// Both authored curves and notifications use the same native fade budget.
+function approximate(
+  member: Member,
+  current: Target,
+  now: number,
+  horizon: number,
+  device: (t: number) => Target,
+  points?: Points<Color>,
+) {
+  const from = device(0)
   let budget = Math.max(1, Math.floor(horizon * APPROXIMATIONS_PER_SECOND + 1e-8))
   // A short flash whose endpoints match would disappear as one command.
   // Reserve two legs when the device gap allows a visible turning point.
-  if (budget === 1 && horizon >= 2 * COMMAND_GAP && p.length > 2) {
+  if (budget === 1 && horizon >= 2 * COMMAND_GAP && (!points || points.length > 2)) {
     const end = device(1)
     if (
       targetError(member, from, end) < 0.025 &&
@@ -157,7 +182,7 @@ export function planCurve(
     )
       budget = 2
   }
-  let count = Math.min(budget, pieces(p))
+  let count = Math.min(budget, points ? pieces(points) : 1)
   // Check the additional nonlinear device conversion on this candidate only.
   // The host commits one command and can replan after any intervening event.
   for (;;) {
@@ -173,4 +198,43 @@ export function planCurve(
     }
     count = Math.min(budget, count * 2)
   }
+}
+
+// Sample the ordinary device transition, including its native interpolation,
+// calibration and adaptive tint. Only the incoming white still needs adjusting.
+export function planMix(
+  pulse: Pulse | undefined,
+  base: Transition,
+  now: number,
+  limit: number,
+  shift: Adjustments,
+  member: Member,
+  current: Target,
+) {
+  const end = pulse ? sample(pulse.weight, now)[1] : Infinity
+  const horizon = Math.min(limit, end - now, base.end > now ? base.end - now : Infinity)
+  function device(t: number): Target {
+    const dt = t * horizon
+    const at = now + dt
+    const { brightness, color } = currentTarget(member, base, at)
+    const weight = pulse && sample(pulse.weight, at)[0]
+    // Keep exact native coordinates at the join, including kelvin and xy.
+    if (!weight)
+      return {
+        brightness: round(brightness),
+        color: typeof color === "number" ? round(color) : color,
+      }
+    const level = inputLevel(inputLevel(brightness / 255, member.mapping), pulse.mapping)
+    const from = tintColor(color ?? DEFAULT_WHITE, level)
+    const white = shift.adaptive
+      ? shiftColor(NOTIFICATION_WHITE, shift.whiteAt(1, dt))
+      : NOTIFICATION_WHITE
+    const mixed = interpolate(from, white, weight)
+    return target(mixed, member, levelOf(mixed, pulse.mapping))
+  }
+  if (pulse) return approximate(member, current, now, horizon, device)
+  // Normally the last leg is already on the regular transition. After early
+  // cancellation, rejoin a long fade before continuing to its deadline.
+  if (base.at < now && base.end > now + horizon && targetError(member, current, device(0)) > 0.025)
+    return { to: device(1), seconds: horizon, wake: now + (horizon || COMMAND_GAP) }
 }
