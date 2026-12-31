@@ -90,10 +90,16 @@ export function manualTint(
   const color = owner?.color ?? (shift.adaptive ? DEFAULT_WHITE : undefined)
   if (color === undefined) return null
   const active = tint && now < tint.end ? tint : undefined
-  const to = memberColor(
-    member,
-    active?.destination ?? (shift.adaptive ? shift.colorAt(color, level, dt) : color),
-  )
+  // Native turn-off commands carry no tint. Only the members that remain
+  // lit interpolate toward this segment's adjusted destination.
+  const destination = active?.destination
+  const to =
+    destination && !brightness(ramp(member.mapping), destination.level)
+      ? null
+      : memberColor(
+          member,
+          destination?.color ?? (shift.adaptive ? shift.colorAt(color, level, dt) : color),
+        )
   const from = active?.origins?.[member.id]
   if (!active || from === undefined) return to
   return nativeColor(member, from, to, (now - active.start) / (active.end - active.start))

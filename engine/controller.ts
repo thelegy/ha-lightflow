@@ -440,9 +440,12 @@ function trackTint(
     const limit = Math.min(tint.end - at, lamp.fadeLimit ?? 60)
     const first = segment(at, base, baseline(base, at), knots, limit)
     tint.end = Math.min(at + limit, first.end)
-    tint.destination = shift.adaptive
-      ? shift.colorAt(manual.color, first.level, tint.end - at)
-      : manual.color
+    tint.destination = {
+      level: first.level,
+      color: shift.adaptive
+        ? shift.colorAt(manual.color, first.level, tint.end - at)
+        : manual.color,
+    }
   }
   const old = starting ? winners(active(before.intent, at), at) : owners
   // A late tick does not change the endpoint of the preceding command.
@@ -452,7 +455,7 @@ function trackTint(
     if (before.frame.pulseUntil === undefined)
       origins[member.id] = currentTarget(member, sent.get(member.id), at).color
     else if (!brightness(ramp(member.mapping), frame.level)) origins[member.id] = null
-    else if (!starting) origins[member.id] = memberColor(member, previous.destination!)
+    else if (!starting) origins[member.id] = memberColor(member, previous.destination!.color)
     else if (frame.sceneColor)
       origins[member.id] = target(
         redshift([frame.sceneColor], 0, shift, old.level?.curve ? undefined : () => frame.level)[0],

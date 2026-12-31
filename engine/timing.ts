@@ -53,7 +53,7 @@ export interface Demand {
     start: number
     end: number
     from: Color
-    destination?: Color
+    destination?: { level: number; color: Color }
     origins?: Readonly<Record<string, Color | null>>
   }
   readonly until?: number

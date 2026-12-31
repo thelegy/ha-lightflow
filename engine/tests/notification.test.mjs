@@ -166,24 +166,24 @@ test("the last leg meets an interrupted tint fade in each bulb's native coordina
   assert.equal(advance(ringing.state, 6, white).sent[0].color, 4000)
 })
 
-test("the first tint edit during a pulse follows the underlying bulb's native fade", () => {
+test("a tint edit during a pulse follows each bulb's uninterrupted native fade", () => {
   const bulb = { ...member, chromatic: false }
   const delayed = { ...bulb, id: "shelf", mapping: { start: 20 } }
   const white = { ...lamp, dimToWarm: true, members: [bulb] }
   const sky = step(null, white, 0, scene([kelvin(5000)]))
-  for (const [rig, initial, level, color] of [
-    [white, null, 0, 6000],
-    [white, null, 0.8, 2500],
-    [white, sky.state, 0.3, 6000],
-    [{ ...white, members: [delayed], fadeLimit: 2 }, null, 0, 6000],
-    [{ ...white, members: [bulb, delayed] }, null, 0, 6000],
+  const pair = { ...white, members: [bulb, delayed] }
+  const rise = manual(1, 6000, 4)
+  const tint = (level, color) => ({ ...manual(level, color, 4), changed: ["color"] })
+  for (const [rig, initial, start, edit] of [
+    [white, null, manual(0), rise],
+    [white, null, manual(0.8), tint(0.8, 2500)],
+    [white, sky.state, manual(0.3), tint(0.3, 6000)],
+    [{ ...white, members: [delayed], fadeLimit: 2 }, null, manual(0), rise],
+    [pair, null, manual(0), rise],
+    [pair, null, manual(1, 2400), manual(0.1, 6000, 3)],
   ]) {
-    const on = step(initial, rig, 1, manual(level))
+    const on = step(initial, rig, 1, start)
     const ringing = step(on.state, rig, 2, { ...bell, wake: true })
-    const edit = {
-      ...manual(level || 1, color, 4),
-      changed: level ? ["color"] : ["level", "color"],
-    }
     const uninterrupted = advance(step(on.state, rig, 3, edit).state, 4, rig)
     const edited = step(advance(ringing.state, 3, rig), rig, 3, edit)
     const last = advance(edited.state, 4, rig)
