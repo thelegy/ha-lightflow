@@ -31,8 +31,6 @@ type Scene = {
   effect: string
   mapping?: Mapping
   entry?: Entry
-  /** Channels edited after playback started retain manual priority. */
-  overrides: readonly Channel[]
 }
 
 export type Edit =
@@ -65,7 +63,6 @@ export type Edit =
       transition?: number
       keepManual?: boolean
       resume?: boolean
-      overrides?: readonly Channel[]
       mapping?: Mapping
     } & Batch)
   | ({ type: "cues"; key: string } & Batch)
@@ -74,10 +71,12 @@ export interface Intent {
   requests: Demand[]
   inhibitors: Mask[]
   scene: Scene | null
+  /** Manual channels that take priority over a pending or playing scene. */
+  overrides: readonly Channel[]
 }
 
 export function emptyIntent(): Intent {
-  return { requests: [], inhibitors: [], scene: null }
+  return { requests: [], inhibitors: [], scene: null, overrides: [] }
 }
 
 function find(intent: Intent, key: string) {
@@ -120,7 +119,7 @@ export function active(intent: Intent, now: number): Demand[] {
     const index = demands.findIndex((d) => d.key === "manual" && d.until === undefined)
     const manual = demands[index]
     if (manual) {
-      const { overrides } = intent.scene
+      const { overrides } = intent
       // Only a channel edited during playback can compete with the scene.
       // Keep that override in the original slot for ties with other requests.
       const { level, steadyLevel, switchAt, color, colorEnd } = manual
@@ -152,7 +151,7 @@ function release(intent: Intent, key: string) {
   intent.requests = intent.requests.filter((d) => d.key !== key)
   intent.inhibitors = intent.inhibitors.filter((m) => m.key !== key)
   if (key === intent.scene?.key) intent.scene = null
-  if (key === "manual" && intent.scene) intent.scene = { ...intent.scene, overrides: [] }
+  if (key === "manual") intent.overrides = []
 }
 
 function resolvedLevel(demands: Demand[], now: number) {
@@ -176,19 +175,18 @@ function manual(
   const { level, color } = edit
   if (level === undefined && color === undefined) return
   const changed = edit.changed ?? (["level", "color"] as const).filter((k) => edit[k] !== undefined)
-  const scene = intent.scene
+  const previous = find(intent, "manual")
+  const overrides = intent.overrides
   release(intent, "manual")
-  if (scene && !edit.resumeScene) {
-    const overrides = new Set([...scene.overrides, ...changed])
-    intent.scene = { ...scene, overrides: [...overrides] }
-  }
+  if (!edit.resumeScene) intent.overrides = [...new Set([...overrides, ...changed])]
   if (level === 0 && changed.includes("level"))
     intent.requests = intent.requests.filter((d) => d.source !== "notification")
 
-  // Retime an interrupted brightness fade to the host's destination.
-  const start = resolvedLevel(demands, now)
-  const base = resolvedLevel(steady(demands), now)
-  const sceneLevel = intent.scene && !intent.scene.overrides.includes("level")
+  // A color edit retimes the existing manual fade, never a pulse or other overlay.
+  const levels = previous && !changed.includes("level") ? [previous] : demands
+  const start = resolvedLevel(levels, now)
+  const base = resolvedLevel(steady(levels), now)
+  const sceneLevel = intent.scene && !intent.overrides.includes("level")
   intent.requests.push({
     key: "manual",
     source: "manual",
@@ -273,21 +271,18 @@ export function apply(intent: Intent, now: number, edit: Edit, defaultTransition
   }
   if (edit.type === "scene" || edit.type === "cues") {
     if (edit.type === "scene") {
-      const keep =
-        edit.keepManual || (!edit.resume && edit.key !== undefined && manualTarget(intent) === 0)
       const duration = edit.resume ? 0 : (edit.transition ?? defaultTransition)
       if (!Number.isFinite(duration) || duration < 0) throw new RangeError("Invalid transition")
-      const scene: Scene = {
-        key,
-        effect: edit.effect,
-        mapping: edit.mapping,
-        overrides: keep ? ["level", "color"] : (edit.overrides ?? []),
-      }
+      const scene: Scene = { key, effect: edit.effect, mapping: edit.mapping }
       if (duration) {
         const from = currentColor(underlying(active(intent, now), now), edit.mapping)
         scene.entry = { start: now, end: now + duration, from }
       }
-      startScene(intent, scene, keep)
+      // Restore already has the exact channels, including edits committed
+      // while the host was registering wrappers or loading the first cues.
+      const keep = edit.keepManual || (edit.key !== undefined && manualTarget(intent) === 0)
+      startScene(intent, scene, edit.resume || keep)
+      if (!edit.resume) intent.overrides = keep ? ["level", "color"] : []
     }
     applyCues(intent, now, edit)
     return edit
@@ -315,15 +310,14 @@ export function apply(intent: Intent, now: number, edit: Edit, defaultTransition
     } else {
       intent.requests[existing] = demand
     }
-    if (key === "manual" && intent.scene)
-      intent.scene = { ...intent.scene, overrides: ["level", "color"] }
+    if (key === "manual") intent.overrides = ["level", "color"]
   } else if (edit.type === "inhibit") {
     release(intent, key)
     intent.inhibitors.push({ key, sources: edit.sources.filter((s: Source) => s !== "blackout") })
   } else if (edit.type === "pulse") {
     const current = estimate(intent, now).level
     const manualOff =
-      manualTarget(intent) === 0 && (!intent.scene || intent.scene.overrides.includes("level"))
+      manualTarget(intent) === 0 && (!intent.scene || intent.overrides.includes("level"))
     if (edit.wake || (current && !manualOff)) {
       release(intent, key)
       const points = [

@@ -382,13 +382,7 @@ class LightflowLight(LightEntity, RestoreEntity):
         try:
             event = {"type": "refresh"}
             if data is not None:
-                controller.restore(data)
-                event = {
-                    "type": "restore",
-                    "blackouts": data.get("blackouts", []),
-                    "learnColor": data.get("learn_color", False),
-                    "defer": resume,
-                }
+                event = controller.restore(data, resume)
             await controller.async_update(event)
         except BaseException:
             await controller.async_close()

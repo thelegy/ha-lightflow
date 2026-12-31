@@ -346,3 +346,40 @@ async def test_scene_leaves_dashboard_input_intact(
     await hass.async_block_till_done()
     await call(hass, effect="off")
     assert (bulb.brightness, bulb.hs_color) == (102, (35, 65))
+
+
+@pytest.mark.parametrize("stage", ["async_restore", "_fill"])
+async def test_manual_edit_while_resuming_scene(
+    hass, add_bulb, add_lamp, monkeypatch, stage
+):
+    bulb = await add_bulb("light.desk", modes={ColorMode.HS})
+    entry = hass.config_entries.async_get_entry(
+        await add_lamp(bulb, default_transition=0, circadian=False, dim_to_warm=False)
+    )
+    now = round(hass.loop.time())
+    monkeypatch.setattr(hass.loop, "time", lambda: now)
+    await call(hass, brightness=102)
+    now += 1
+    await call(hass, effect="breathe")
+    original = getattr(playback.Playback, stage)
+
+    async def interrupt(run, *args, **kwargs):
+        nonlocal now
+        if stage == "async_restore":
+            await call(hass, "light.turn_off")
+        else:
+            await call(hass, hs_color=(35, 65))
+        now += 1
+        return await original(run, *args, **kwargs)
+
+    monkeypatch.setattr(playback.Playback, stage, interrupt)
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    scene = entry.runtime_data.stored["scene"]
+    if stage == "async_restore":
+        assert not bulb.is_on
+        assert scene["overrides"] == ["level"]
+    else:
+        assert bulb.hs_color == (35, 65)
+        assert scene["overrides"] == ["color"]
+        assert entry.runtime_data.state["frame"]["owner"] == "scene"

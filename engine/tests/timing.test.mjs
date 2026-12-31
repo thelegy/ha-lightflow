@@ -102,6 +102,21 @@ const lamp = {
 }
 const breathe = { type: "scene", effect: "breathe", cues: [] }
 
+test("a color-only edit during a pulse leaves settled manual brightness alone", () => {
+  const on = step(null, lamp, 0, { type: "manual", level: 0.3, transition: 0.5 })
+  const pulse = step(on.state, lamp, 1, { type: "pulse", key: "bell" })
+  const edit = step(pulse.state, lamp, 1.4, {
+    type: "manual",
+    level: 0.3,
+    color: 3200,
+    changed: ["color"],
+    transition: 10,
+  })
+  const back = step(edit.state, lamp, 3, { type: "tick" })
+  assert.equal(back.state.frame.level, 0.3)
+  assert.equal(back.state.frame.color, 3200)
+})
+
 test("a steady fade during a pulse continues underneath a replacement scene", () => {
   const pulse = step(null, lamp, 0, { type: "pulse", key: "doorbell" }).state
   const edited = step(pulse, lamp, 0.4, { type: "manual", level: 1, transition: 10 }).state

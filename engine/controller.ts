@@ -38,6 +38,7 @@ export type Event =
       blackouts?: string[]
       defer?: boolean
       learnColor?: boolean
+      overrides?: Intent["overrides"]
     }
 
 interface Sent extends Transition {
@@ -101,6 +102,7 @@ function initial(
 ): State {
   const intent = emptyIntent()
   if (saved) {
+    intent.overrides = saved.overrides ?? []
     adoptBase(intent, saved.base.level ?? 0, saved.base.color)
     if (saved.manual) intent.requests.push({ key: "manual", source: "manual", ...saved.manual })
     for (const key of saved.blackouts ?? [])

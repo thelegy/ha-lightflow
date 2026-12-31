@@ -73,7 +73,6 @@ class Controller:
         self.state = self.stored = None
         self.controls = Controls()
         self._is_on = False
-        self._resume_overrides = []
         self.faults: set[str] = set()
         self.pending_animation = self.playback = None
         self.manual_version = 0
@@ -84,10 +83,18 @@ class Controller:
     def observations(self):
         return observe(self.hass, self.members, self.mappings)
 
-    def restore(self, saved):
-        self.controls, self._resume_overrides = Controls.restore(
+    def restore(self, saved, resume):
+        """Load the steady input and seed arbitration before waiting for cues."""
+        self.controls, overrides = Controls.restore(
             saved, self.circadian or self.settings["dimToWarm"]
         )
+        return {
+            "type": "restore",
+            "overrides": overrides,
+            "blackouts": saved.get("blackouts", []),
+            "learnColor": saved.get("learn_color", False),
+            "defer": resume,
+        }
 
     def _snapshot(self, event, now, controls):
         library = self.hass.data.get(CURVES, {})
@@ -176,8 +183,6 @@ class Controller:
             ):
                 return
             controls, event = self.controls.edit(event, self._is_on, self.state, at)
-            if starting and event.get("resume"):
-                event = {**event, "overrides": self._resume_overrides}
             planned = self.hass.loop.time() if delayed else at
             try:
                 # If evaluation crossed a deadline, replay from the uncommitted
@@ -228,7 +233,7 @@ class Controller:
                     "key": scene["key"],
                     "preset": scene["effect"],
                     "start": self.playback.epoch,
-                    "overrides": scene["overrides"],
+                    "overrides": state["intent"]["overrides"],
                 }
             if display := result.get("display"):
                 self._is_on = bool(display["level"])
