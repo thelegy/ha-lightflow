@@ -76,7 +76,7 @@ Only dimmers with native transitions play scenes and notification pulses. Other 
 
 ### Adaptive color
 
-The color you choose is the lamp's **base color**. The dashboard keeps showing that choice while Lightflow adjusts the physical bulbs. For scenes and notifications, Lightflow applies the warmth settings in Oklab before converting to each bulb’s color mode.
+The color you choose is the lamp's **base color**. The dashboard keeps showing that choice while Lightflow adjusts the physical bulbs. Lightflow applies warmth to the lamp and the notification separately before blending them in Oklab.
 
 - **Adjust colors with daylight** warms the lamp as the sun goes down. At full brightness, a 4000 K selection gives 4000 K by day and about 2380 K at night, subject to each bulb's limits. Without a solar elevation reading Lightflow uses the midpoint of the daylight range.
 - For manual colors, **Warm colors when dimming** has the strongest effect on white, a smaller effect on pastels and none on fully saturated colors. At half brightness in full daylight, a 4000 K selection gives about 3000 K.
@@ -120,7 +120,7 @@ Choose **Off** in the effect picker to return to the selected color at the curre
 
 Set **Default transition duration** under **Reconfigure** to choose the fade time for power, brightness, color and animation changes. It defaults to 1 second. A command’s `transition` overrides this setting, including `transition: 0` for an immediate change.
 
-Selecting an animation starts its clock immediately. The lamp blends from its current color into the moving animation. Set `transition` in seconds on `light.turn_on` with an effect, `lightflow.animate` or `lightflow.play` with a scene. **Return fade duration** controls how quickly an interrupted lamp rejoins playback. Notification pulses keep their own timing.
+Selecting an animation starts its clock immediately. The lamp blends from its current color into the moving animation. Set `transition` in seconds on `light.turn_on` with an effect, `lightflow.animate` or `lightflow.play` with a scene. **Return fade duration** controls how quickly an interrupted lamp rejoins playback. Notification pulses keep their own timing. If a motion request expires during a pulse, the return fade runs underneath it.
 
 A doorbell pulse blends warm white into whatever the lamp is playing, including a steady color. Your edits take effect underneath it. For example, start at 30% warm white and select 60% blue one second into the pulse. The dashboard shows the new setting immediately. With a one-second transition, the pulse lands on 60% blue at second two.
 

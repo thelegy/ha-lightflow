@@ -1,10 +1,9 @@
 import { interpolate } from "./animation/bernstein.ts"
-import { hueSaturation, kelvin, type Color as AnimationColor } from "./animation/color.ts"
+import { hueSaturation, kelvin } from "./animation/color.ts"
 import { colorAt, currentColor, levelOf, type SceneCurve } from "./animation/scene.ts"
 import { DEFAULT_WHITE, type Color } from "./color.ts"
 import type { Mapping } from "./layout.ts"
 import { deadline } from "./math.ts"
-import { nativeColor } from "./native.ts"
 
 const priority = {
   base: 0,
@@ -49,22 +48,16 @@ export interface Demand {
   readonly steadyLevel?: Level
   readonly switchAt?: number
   readonly color?: Color
-  readonly tint?: {
-    start: number
-    end: number
-    from: Color
-    destination?: { level: number; color: Color }
-    origins?: Readonly<Record<string, Color | null>>
-  }
+  /** Manual tint while the scene independently supplies brightness. */
+  readonly colorEnd?: number
   readonly until?: number
 }
 
-export type Frame = ReturnType<typeof baseline> & { readonly pulseUntil?: number }
+export type Frame = ReturnType<typeof resolve>
 
-interface Pulse {
+export interface Pulse {
   key: string
   weight: Track
-  until: number
   mapping?: Mapping
 }
 
@@ -98,8 +91,8 @@ export function winners(demands: readonly Demand[], now: number): Winners {
   let color: Demand | undefined
   for (const demand of demands) {
     if (now >= (demand.until ?? Infinity)) continue
-    if (demand.pulse && demand.until !== undefined) {
-      pulse = { key: demand.key, weight: demand.pulse, until: demand.until }
+    if (demand.pulse) {
+      pulse = { key: demand.key, weight: demand.pulse }
       continue
     }
     if (demand.curve) mapping = demand.curve.mapping
@@ -114,13 +107,9 @@ export function winners(demands: readonly Demand[], now: number): Winners {
   return { level, color, pulse }
 }
 
-export function baseline(
-  { level: owner, color: tintOwner }: Winners,
-  now: number,
-  scene?: AnimationColor,
-) {
+export function resolve({ level: owner, color: tintOwner }: Winners, now: number) {
   const curve = owner?.curve ?? tintOwner?.curve
-  const value = scene ?? (curve && colorAt(curve, now))
+  const value = curve && colorAt(curve, now)
   const end = curve && curve.start + curve.duration > now ? curve.start + curve.duration : Infinity
   const [level, levelEnd] =
     owner?.curve && value
@@ -142,56 +131,27 @@ export function baseline(
   } as const
 }
 
-// A manual tint normally travels in one native command. Keep its unadjusted
-// trajectory available when a mix or a replacement needs an intermediate color.
-export function liveColor(owner: Demand | undefined, color: Color, now: number) {
-  const tint = owner?.tint
-  if (!tint || now >= tint.end) return color
-  const xy = typeof color === "object" && "x" in color
-  return nativeColor({ xy }, tint.from, color, (now - tint.start) / (tint.end - tint.start))!
-}
-
 export const NOTIFICATION_WHITE = kelvin(2700)
 
-/** Sample the two winning channels before applying the notification weight. */
-export function resolve(
-  owners: Winners,
-  now: number,
-  scene?: AnimationColor,
-  white = NOTIFICATION_WHITE,
-  nativeTint?: Color,
-): Frame {
-  const { level, color, pulse } = owners
-  if (!pulse) return baseline(owners, now, scene)
-  const curve = level?.curve ?? color?.curve
-  const point = scene ?? (curve && colorAt(curve, now))
-  const base = baseline(owners, now, point)
+/** Unadjusted preview for estimates and diagnostics. Device plans use native transitions. */
+export function preview(owners: Winners, now: number, base = resolve(owners, now)): Frame {
+  const { pulse, level } = owners
+  if (!pulse) return base
   const [amount, end] = sample(pulse.weight, now)
-  const tint = nativeTint ?? liveColor(color, base.color, now)
-  const tintEnd = color?.tint?.end
-  const wake = Math.min(
-    end,
-    base.wake ?? Infinity,
-    tintEnd !== undefined && now < tintEnd ? tintEnd : Infinity,
-  )
   const frame = {
     ...base,
-    color: tint,
     owner: pulse.key,
     colorOwner: pulse.key,
-    pulseUntil: pulse.until,
-    wake: deadline(wake),
+    wake: deadline(Math.min(end, base.wake ?? Infinity)),
     animated: true,
   }
-  // At zero weight keep exact native coordinates, including kelvin and xy.
   if (!amount) return frame
   // Scene levels are still in input space. Undo the composite ramp only
   // for a wrapper level, so calibration applies once after mixing.
-  const input =
-    level?.curve && point
-      ? (base.sceneColor ?? currentColor({ ...frame, level: levelOf(point) }))
-      : currentColor(frame, pulse.mapping)
-  const value = interpolate(input, white, amount)
+  const input = level?.curve
+    ? (base.sceneColor ?? currentColor({ ...base, level: levelOf(colorAt(level.curve, now)) }))
+    : currentColor(base, pulse.mapping)
+  const value = interpolate(input, NOTIFICATION_WHITE, amount)
   return {
     ...frame,
     level: levelOf(value, pulse.mapping),

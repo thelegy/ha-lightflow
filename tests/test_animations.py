@@ -430,7 +430,10 @@ async def test_notification_rejoins_script_in_phase(
     )
     assert 3000 < bulb.color_temp_kelvin < 4500
     await advance(5.5)
-    assert 0 < bulb.calls[-1][1]["transition"] <= 5.5
+    # Resume the same native segment that was already heading to second six.
+    assert bulb.calls[-1][1]["transition"] == 0.5
+    await advance(6)
+    assert bulb.calls[-1][1]["transition"] == 5
     await advance(11)
     assert bulb.color_temp_kelvin == pytest.approx(6000, abs=250)
     assert bulb.brightness == 102

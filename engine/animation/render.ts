@@ -1,12 +1,19 @@
 import { DEFAULT_WHITE } from "../color.ts"
-import { brightness, ramp } from "../layout.ts"
+import { brightness, inputLevel, ramp } from "../layout.ts"
 import { clamp, round } from "../math.ts"
-import { nativeAt, nativeColor, targetError, type Target } from "../native.ts"
+import {
+  currentTarget,
+  nativeAt,
+  nativeColor,
+  targetError,
+  type Target,
+  type Transition,
+} from "../native.ts"
 import { memberColor, type Adjustments, type Command, type Member } from "../output.ts"
-import { NOTIFICATION_WHITE, resolve, sample, type Demand, type Winners } from "../timing.ts"
+import { NOTIFICATION_WHITE, sample, type Demand, type Pulse } from "../timing.ts"
 import { at, interpolate, type Points } from "./bernstein.ts"
 import { chromaticity, hueSaturation, kelvin, normalize, peak, black, type Color } from "./color.ts"
-import { compose, levelOf, portion } from "./scene.ts"
+import { compose, levelOf, portion, tintColor, type SceneCurve } from "./scene.ts"
 
 export const COMMAND_GAP = 0.05
 // Keep some bandwidth for interruptions. Short authored transitions can be
@@ -66,43 +73,20 @@ export function temperature(color: Color, range: readonly [number, number]) {
   return clamp(round(1000 + 100 * (i - 1 + (a - w) / (a - b))), ...range)
 }
 
-export function target(color: Color, member: Member, level = levelOf(color)): Target {
+export function target(
+  color: Color,
+  member: Member,
+  level = levelOf(color),
+  override?: Command["color"],
+): Target {
   const value = brightness(ramp(member.mapping), level)
   if (!value) return { brightness: 0, color: null }
   let tint: Command["color"] = null
-  if (member.xy) tint = chromaticity(color)
+  if (override !== undefined) tint = memberColor(member, override)
+  else if (member.xy) tint = chromaticity(color)
   else if (member.chromatic) tint = hueSaturation(color)
   else if (member.kelvin) tint = temperature(color, member.kelvin)
   return { brightness: value, color: tint }
-}
-
-// A pulse interrupts the device command, but the original tint keeps moving
-// in the member's own coordinates. Its source already includes adjustments.
-export function manualTint(
-  owner: Demand | undefined,
-  member: Member,
-  shift: Adjustments,
-  level: number,
-  now: number,
-  dt: number,
-) {
-  const tint = owner?.tint
-  const color = owner?.color ?? (shift.adaptive ? DEFAULT_WHITE : undefined)
-  if (color === undefined) return null
-  const active = tint && now < tint.end ? tint : undefined
-  // Native turn-off commands carry no tint. Only the members that remain
-  // lit interpolate toward this segment's adjusted destination.
-  const destination = active?.destination
-  const to =
-    destination && !brightness(ramp(member.mapping), destination.level)
-      ? null
-      : memberColor(
-          member,
-          destination?.color ?? (shift.adaptive ? shift.colorAt(color, level, dt) : color),
-        )
-  const from = active?.origins?.[member.id]
-  if (!active || from === undefined) return to
-  return nativeColor(member, from, to, (now - active.start) / (active.end - active.start))
 }
 
 // The second derivative is a Bernstein curve of the scaled second
@@ -125,86 +109,72 @@ function pieces(p: Points<Color>) {
 
 /** Return only the next command. Later edits can invalidate the rest. */
 export function planCurve(
-  owners: Winners,
+  curve: SceneCurve,
   now: number,
   limit: number,
   shift: Adjustments,
   member: Member,
   current: Target,
+  override?: Demand,
   joining = false,
 ) {
-  const { pulse } = owners
-  const curve = owners.level?.curve ?? owners.color?.curve
-  const stop = curve ? curve.start + curve.duration : Infinity
-  const level = owners.level?.level
+  const stop = curve.start + curve.duration
+  const level = override?.level
   const levelEnd = level === undefined ? Infinity : sample(level, now)[1]
-  const tintEnd = owners.color?.tint?.end ?? Infinity
-  const end = Math.min(
-    now < stop ? stop : Infinity,
-    levelEnd,
-    now < tintEnd ? tintEnd : Infinity,
-    pulse ? sample(pulse.weight, now)[1] : Infinity,
-  )
+  const tintEnd = override?.colorEnd ?? Infinity
+  const end = Math.min(now < stop ? stop : Infinity, levelEnd, now < tintEnd ? tintEnd : Infinity)
   const horizon = Math.min(limit, Number.isFinite(end) ? end - now : shift.circadian ? 300 : 0)
   const levelAt = (c: Color, dt: number) =>
     level === undefined ? levelOf(c) : sample(level, now + dt)[0]
-  const origin = curve?.entry?.origins?.[member.id]
-  // An entry from physical output has already been adjusted. Otherwise
-  // shift the mixed light once, at its own intensity.
-  const adjust = shift.adaptive && owners.color?.color === undefined
-  const adjustedEntry = origin && adjust
-  const p =
-    curve &&
-    compose(
-      portion(curve, now, now + horizon),
-      adjust && (!pulse || origin)
-        ? (points) => redshift(points, horizon, shift, levelAt)
-        : undefined,
-      origin,
-    )
+  const clipped = portion(curve, now, now + horizon)
+  const adjust = override?.color === undefined && shift.adaptive
+  const p = compose(
+    clipped,
+    adjust ? (points) => redshift(points, horizon, shift, levelAt) : undefined,
+    curve.entry?.origins?.[member.id],
+  )
   function device(t: number): Target {
     const dt = t * horizon
-    const c = p && at(p, t)
-    const input = c ? levelAt(c, dt) : sample(level ?? 0, now + dt)[0]
-    const movingTint =
-      pulse && owners.color?.tint && now + dt < tintEnd
-        ? manualTint(owners.color, member, shift, input, now + dt, dt)
-        : null
-    const adjusted = adjustedEntry || movingTint !== null
-    const white =
-      pulse && shift.adaptive && adjusted
-        ? shiftColor(NOTIFICATION_WHITE, shift.whiteAt(1, dt))
-        : undefined
-    const frame = resolve(owners, now + dt, c, white, movingTint ?? undefined)
-    if (frame.sceneColor) {
-      let value = frame.sceneColor
-      if (pulse && shift.adaptive && !adjusted) {
-        value = shiftColor(value, shift.whiteAt(value === c ? input : levelOf(value), dt))
-      }
-      return target(value, member, frame.level)
-    }
-    const tint =
-      movingTint ??
-      (shift.adaptive ? shift.colorAt(frame.color, input, dt) : owners.color ? frame.color : null)
-    let color = memberColor(member, tint)
-    if (!pulse && color && Number.isFinite(tintEnd) && now + dt < tintEnd) {
+    const c = at(p, t)
+    const value = level === undefined ? levelOf(c, curve.mapping) : levelAt(c, dt)
+    const tint = override?.color
+    if (tint === undefined) return target(c, member, value)
+    const adjusted = shift.adaptive ? shift.colorAt(tint, levelAt(c, dt), dt) : tint
+    let color = memberColor(member, adjusted)
+    if (color && Number.isFinite(tintEnd) && now + dt < tintEnd) {
       // Divide the same native transition at brightness deadlines. The
       // source has already been adjusted and limited for this member.
       color = nativeColor(member, current.color, color, dt / (tintEnd - now))
+      if (typeof color === "number") color = round(color)
     }
-    if (typeof color === "number") color = round(color)
-    const value = brightness(ramp(member.mapping), frame.level)
-    return { brightness: value, color: value ? color : null }
+    return target(c, member, value, color)
   }
-  const from = device(0)
   // The lamp fades from its actual state to the scene at the join deadline.
   // Only approximate the intervening curve once the lamp is following it.
   if (joining)
-    return { from, to: device(1), seconds: horizon, wake: horizon ? now + horizon : Infinity }
+    return {
+      from: device(0),
+      to: device(1),
+      seconds: horizon,
+      wake: horizon ? now + horizon : Infinity,
+    }
+  return approximate(member, current, now, horizon, device, p)
+}
+
+// Both authored curves and notifications use the same native fade budget.
+function approximate(
+  member: Member,
+  current: Target,
+  now: number,
+  horizon: number,
+  device: (t: number) => Target,
+  points?: Points<Color>,
+) {
+  const from = device(0)
   let budget = Math.max(1, Math.floor(horizon * APPROXIMATIONS_PER_SECOND + 1e-8))
   // A short flash whose endpoints match would disappear as one command.
   // Reserve two legs when the device gap allows a visible turning point.
-  if (budget === 1 && horizon >= 2 * COMMAND_GAP && (pulse || (p && p.length > 2))) {
+  if (budget === 1 && horizon >= 2 * COMMAND_GAP && (!points || points.length > 2)) {
     const end = device(1)
     if (
       targetError(member, from, end) < 0.025 &&
@@ -212,7 +182,7 @@ export function planCurve(
     )
       budget = 2
   }
-  let count = Math.min(budget, p ? pieces(p) : 1)
+  let count = Math.min(budget, points ? pieces(points) : 1)
   // Check the additional nonlinear device conversion on this candidate only.
   // The host commits one command and can replan after any intervening event.
   for (;;) {
@@ -228,4 +198,43 @@ export function planCurve(
     }
     count = Math.min(budget, count * 2)
   }
+}
+
+// Sample the ordinary device transition, including its native interpolation,
+// calibration and adaptive tint. Only the incoming white still needs adjusting.
+export function planMix(
+  pulse: Pulse | undefined,
+  base: Transition,
+  now: number,
+  limit: number,
+  shift: Adjustments,
+  member: Member,
+  current: Target,
+) {
+  const end = pulse ? sample(pulse.weight, now)[1] : Infinity
+  const horizon = Math.min(limit, end - now, base.end > now ? base.end - now : Infinity)
+  function device(t: number): Target {
+    const dt = t * horizon
+    const at = now + dt
+    const { brightness, color } = currentTarget(member, base, at)
+    const weight = pulse && sample(pulse.weight, at)[0]
+    // Keep exact native coordinates at the join, including kelvin and xy.
+    if (!weight)
+      return {
+        brightness: round(brightness),
+        color: typeof color === "number" ? round(color) : color,
+      }
+    const level = inputLevel(inputLevel(brightness / 255, member.mapping), pulse.mapping)
+    const from = tintColor(color ?? DEFAULT_WHITE, level)
+    const white = shift.adaptive
+      ? shiftColor(NOTIFICATION_WHITE, shift.whiteAt(1, dt))
+      : NOTIFICATION_WHITE
+    const mixed = interpolate(from, white, weight)
+    return target(mixed, member, levelOf(mixed, pulse.mapping))
+  }
+  if (pulse) return approximate(member, current, now, horizon, device)
+  // Normally the last leg is already on the regular transition. After early
+  // cancellation, rejoin a long fade before continuing to its deadline.
+  if (base.at < now && base.end > now + horizon && targetError(member, current, device(0)) > 0.025)
+    return { to: device(1), seconds: horizon, wake: now + (horizon || COMMAND_GAP) }
 }

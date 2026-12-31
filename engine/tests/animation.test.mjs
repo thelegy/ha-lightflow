@@ -27,8 +27,6 @@ import { planCurve, redshift, target } from "../animation/render.ts"
 import { colorAt } from "../animation/scene.ts"
 import { asXY } from "../color.ts"
 import { adjustments } from "../output.ts"
-import { active } from "../requests.ts"
-import { winners } from "../timing.ts"
 import { estimate, step } from "@lightflow/engine"
 
 const red = rgb(1, 0, 0),
@@ -416,15 +414,7 @@ test("stopping reveals the input and a finished curve holds its target", () => {
 
 test("the renderer budgets one command for a short fade but two for a round trip", () => {
   const c = { start: 0, duration: 0.3, points: [blue, red, white] }
-  const owner = { key: "scene", source: "scene", curve: c }
-  const plan = planCurve(
-    { level: owner, color: owner },
-    0,
-    60,
-    adjustments(rig, 0),
-    lamp,
-    target(blue, lamp),
-  )
+  const plan = planCurve(c, 0, 60, adjustments(rig, 0), lamp, target(blue, lamp))
   almost(plan.seconds, 0.3)
   assert.deepEqual(plan.to, target(white, lamp))
 
@@ -497,8 +487,11 @@ test("composite calibration follows the entry mix and notification", () => {
   assert.equal(cmd.brightness, Math.round(102 * Math.max(0, 2 * mixed - 1)))
   const bell = step(first.state, room, 0.1, { type: "pulse", key: "bell" })
   almost(estimate(bell.state.intent, 0.5).level, 0.4)
-  const peak = step(bell.state, room, bell.state.wake, tick)
-  assert.equal(peak.commands[0].brightness, 102)
+  let peak = bell
+  while (peak.state.wake !== null && peak.state.wake < 0.5)
+    peak = step(peak.state, room, peak.state.wake, tick)
+  assert.equal(peak.state.sent[0].end, 0.5)
+  assert.equal(peak.state.sent[0].brightness, 102)
 
   const override = step(first.state, room, 1, { type: "manual", color: [120, 100], transition: 0 })
   const ringing = step(override.state, room, 2, { type: "pulse", key: "bell" })
@@ -506,16 +499,8 @@ test("composite calibration follows the entry mix and notification", () => {
 
   const high = oklab(1.5, 0.1, -0.2)
   const mapped = step(null, rig, 0, { ...scene([high]), transition: 0, mapping: { maximum: 50 } })
-  const { intent } = step(mapped.state, rig, 1, { type: "pulse", key: "bell" }).state
-  const output = planCurve(
-    winners(active(intent, 1), 1),
-    1,
-    0.4,
-    adjustments(rig, 1),
-    lamp,
-    target(white, lamp),
-  )
-  assert.deepEqual(output.from, { brightness: 128, color: chromaticity(high) })
+  const overlay = step(mapped.state, rig, 1, { type: "pulse", key: "bell" })
+  assert.deepEqual(overlay.state.sent[0].from, { brightness: 128, color: chromaticity(high) })
 })
 
 test("returning to a curve during the command gap keeps the original join deadline", () => {

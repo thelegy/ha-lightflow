@@ -4,10 +4,9 @@ import { colorAt, crossfade, currentColor, type Entry } from "./animation/scene.
 import type { Color } from "./color.ts"
 import { type Mapping } from "./layout.ts"
 import {
-  baseline,
   destination,
   fade,
-  liveColor,
+  preview,
   resolve,
   winners,
   type Demand,
@@ -134,12 +133,12 @@ export function active(intent: Intent, now: number): Demand[] {
       const { overrides } = intent
       // Only a channel edited during playback can compete with the scene.
       // Keep that override in the original slot for ties with other requests.
-      const { level, steadyLevel, switchAt, color, tint } = manual
+      const { level, steadyLevel, switchAt, color, colorEnd } = manual
       demands[index] = {
         key: "manual",
         source: "manual",
         ...(overrides.includes("level") && { level, steadyLevel, switchAt }),
-        ...(overrides.includes("color") && { color, tint }),
+        ...(overrides.includes("color") && { color, colorEnd }),
       }
       demands.push({ ...manual, source: "base" })
     }
@@ -156,20 +155,24 @@ export function steady(demands: Demand[]): Demand[] {
 /** Sample without advancing the clock, expiring leases or changing command history. */
 export function estimate(intent: Intent, at: number, mode: "active" | "steady" = "active"): Frame {
   const demands = active(intent, at)
-  return resolve(winners(mode === "steady" ? steady(demands) : demands, at), at)
+  return preview(winners(mode === "steady" ? steady(demands) : demands, at), at)
 }
 
 function release(intent: Intent, key: string) {
+  const request = find(intent, key)
+  const mask = intent.inhibitors.find((m) => m.key === key)
   intent.requests = intent.requests.filter((d) => d.key !== key)
   intent.inhibitors = intent.inhibitors.filter((m) => m.key !== key)
   if (key === intent.scene?.key) intent.scene = null
   if (key === "manual") intent.overrides = []
+  // Changing only the overlay leaves the regular plan on its existing clock.
+  return (request && !request.pulse) || mask?.sources.some((s) => s !== "notification")
+    ? "edit"
+    : "tick"
 }
 
-function underlying(demands: Demand[], now: number) {
-  const owners = winners(demands, now)
-  const frame = baseline(owners, now)
-  return { ...frame, color: liveColor(owners.color, frame.color, now) }
+function resolvedLevel(demands: Demand[], now: number) {
+  return resolve(winners(demands, now), now).level
 }
 
 function manual(
@@ -195,10 +198,9 @@ function manual(
     intent.requests = intent.requests.filter((d) => d.source !== "notification")
 
   // A color edit retimes the existing manual fade, never a pulse or other overlay.
-  const retime = previous && !changed.includes("level")
-  const from = underlying(demands, now)
-  const start = retime ? baseline({ level: previous }, now).level : from.level
-  const base = baseline(winners(steady(retime ? [previous] : demands), now), now).level
+  const levels = previous && !changed.includes("level") ? [previous] : demands
+  const start = resolvedLevel(levels, now)
+  const base = resolvedLevel(steady(levels), now)
   // The scene already transitions to the scaled output. On release the
   // bulb needs the destination, while fixed members still need their ramp.
   const sceneLevel = intent.scene && !intent.overrides.includes("level")
@@ -212,12 +214,7 @@ function manual(
         : undefined,
     switchAt: edit.switchAt ?? undefined,
     color,
-    tint:
-      color !== undefined &&
-      duration &&
-      (changed.includes("color") || (previous?.tint && now < previous.tint.end))
-        ? { start: now, end: now + duration, from: from.color }
-        : undefined,
+    colorEnd: changed.includes("color") && duration ? now + duration : undefined,
   })
 }
 
@@ -282,10 +279,7 @@ export function apply(intent: Intent, now: number, edit: Edit, defaultTransition
   const key = edit.key ?? "scene"
   if (!key.trim()) throw new RangeError("Expected a request key")
   if (key === "base") throw new RangeError("Reserved base key")
-  if (edit.type === "release") {
-    release(intent, key)
-    return { type: "edit" }
-  }
+  if (edit.type === "release") return { type: release(intent, key) }
   if (key === "manual" && !(edit.type === "request" && edit.source === "manual")) {
     throw new RangeError("Reserved manual key")
   }
@@ -300,7 +294,7 @@ export function apply(intent: Intent, now: number, edit: Edit, defaultTransition
         mapping: edit.mapping,
       }
       if (duration) {
-        const from = currentColor(underlying(active(intent, now), now), edit.mapping)
+        const from = currentColor(resolve(winners(active(intent, now), now), now), edit.mapping)
         scene.entry = { start: now, end: now + duration, from }
       }
       if (edit.manual) {
@@ -344,14 +338,15 @@ export function apply(intent: Intent, now: number, edit: Edit, defaultTransition
     }
     if (key === "manual") intent.overrides = ["level", "color"]
   } else if (edit.type === "inhibit") {
-    release(intent, key)
+    const change = release(intent, key)
     intent.inhibitors.push({ key, sources: edit.sources.filter((s: Source) => s !== "blackout") })
+    return { type: edit.sources.every((s) => s === "notification") ? change : "edit" }
   } else if (edit.type === "pulse") {
     const current = estimate(intent, now).level
     const manualOff =
       manualTarget(intent) === 0 && (!intent.scene || intent.overrides.includes("level"))
     if (edit.wake || (current && !manualOff)) {
-      release(intent, key)
+      const change = release(intent, key)
       const points = [
         [0, 0],
         [0.4, 1],
@@ -366,8 +361,9 @@ export function apply(intent: Intent, now: number, edit: Edit, defaultTransition
         pulse: { start: now, points },
         until: now + points.at(-1)![0],
       })
+      return { type: change }
     }
-    return { type: "join" }
+    return { type: "tick" }
   } else {
     throw new RangeError("Unknown lamp edit")
   }
