@@ -114,9 +114,9 @@ Keep each ID (here, `evening`) stable when renaming a curve. Each segment lists 
 
 Use the new `light` entity for power, brightness, color and transitions. Select **breathe** for a minute-long loop from 20% to 80% of the virtual lamp’s brightness and back, or **spectrum** to add cycling hues. At 50% brightness, **breathe** varies the physical lamp between 10% and 40%.
 
-During playback the virtual lamp keeps your selected color. Its brightness slider scales the animation without restarting it. This adjustment carries over when you switch effects. On a composite, moving the slider during playback adjusts only the members playing an effect. Motion and blackout can still take priority. Starting an effect from off uses the remembered brightness.
+During playback the virtual lamp keeps your selected color. Its brightness slider scales the animation without restarting it. The same brightness applies to later effects and steady colors. On a composite, moving the slider during playback adjusts only the members playing an effect. Motion and blackout can still take priority. Starting an effect from off uses the remembered brightness.
 
-Choose **Off** in the effect picker to return to the previous brightness and color, including an off state. If you also choose a color in the same turn-on command, a dark lamp comes on at its remembered brightness. Switching the virtual lamp off cancels the effect and keeps the lamp dark until you turn it back on, even if motion fires.
+Choose **Off** in the effect picker to return to the selected color at the current brightness. For example, if you dim an effect from 80% to 20%, the lamp stays at 20% when you stop it. An effect started from off returns to off if you leave the brightness alone. If you also choose a color in the same turn-on command, a dark lamp comes on at its remembered brightness. Switching the virtual lamp off cancels the effect and keeps the lamp dark until you turn it back on, even if motion fires.
 
 Set **Default transition duration** under **Reconfigure** to choose the fade time for power, brightness, color and animation changes. It defaults to 1 second. A command’s `transition` overrides this setting, including `transition: 0` for an immediate change.
 

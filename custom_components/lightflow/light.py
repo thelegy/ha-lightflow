@@ -183,9 +183,10 @@ async def async_play_animation(
             wrapper.command_number += 1
     targets = {w.controller: mapping for w, mapping in selection.items()}
     playback = Playback(hass.data[LIBRARY], targets, key, speed)
-    if brightness is not None:
-        playback.levels = dict.fromkeys(targets, brightness / 255)
-    await playback.start(collection, animation, context, transition=transition)
+    level = brightness / 255 if brightness is not None else None
+    await playback.start(
+        collection, animation, context, transition=transition, level=level
+    )
 
 
 async def _select_effect(entity, effect, kwargs):
@@ -413,8 +414,6 @@ class LightflowLight(LightEntity, RestoreEntity):
                 if runs is not None:
                     runs[group] = run
             run.mappings[controller] = None
-            if "level" in scene:
-                run.levels[controller] = scene["level"]
             controller.pending_animation = run
             if runs is None:
                 await run.async_restore(group)

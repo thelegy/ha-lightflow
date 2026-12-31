@@ -304,7 +304,6 @@ async def test_restore_keeps_durable_targets_only(
             "preset": "breathe",
             "start": 1000000,
             "overrides": ["level"],
-            "level": 0.4,
         },
     }
     description = await async_get_config_entry_diagnostics(hass, entry)
@@ -324,7 +323,8 @@ async def test_restore_keeps_durable_targets_only(
     now += 0.05
     await asyncio.sleep(0)
     await hass.async_block_till_done()
-    assert bulb.brightness == pytest.approx(21, abs=1)
+    # Releasing manual restores the adopted 20% baseline.
+    assert bulb.brightness == pytest.approx(11, abs=1)
 
 
 async def test_scene_leaves_dashboard_input_intact(
@@ -407,7 +407,7 @@ async def test_manual_edit_while_resuming_scene(
         if stage == "async_restore":
             await call(hass, "light.turn_off")
         else:
-            await call(hass, hs_color=(35, 65))
+            await call(hass, brightness=51, hs_color=(35, 65))
         now += 1
         return await original(run, *args, **kwargs)
 
@@ -420,6 +420,7 @@ async def test_manual_edit_while_resuming_scene(
         assert "scene" not in entry.runtime_data.stored
     else:
         assert bulb.hs_color == (35, 65)
+        assert hass.states.get("light.study").attributes["brightness"] == 51
         assert entry.runtime_data.stored["scene"]["overrides"] == ["color"]
         assert entry.runtime_data.state["frame"]["owner"] == "scene"
 

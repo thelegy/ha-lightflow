@@ -326,7 +326,7 @@ async def test_default_transition_and_overrides(hass, add_bulb, add_lamp, monkey
     assert bulb.calls[-1] == ("turn_off", {"transition": 0})
 
 
-async def test_effect_dimming_and_restore_after_replacement_and_reload(
+async def test_lamp_brightness_applies_to_current_and_future_effects_and_steady_color(
     hass, add_bulb, add_lamp, monkeypatch
 ):
     bulb = await add_bulb("light.one", modes={ColorMode.COLOR_TEMP, ColorMode.HS})
@@ -340,31 +340,38 @@ async def test_effect_dimming_and_restore_after_replacement_and_reload(
         attrs = hass.states.get("light.study").attributes
         return attrs["effect"], attrs["brightness"], attrs["color_temp_kelvin"]
 
-    await command(hass, "turn_on", brightness=180, color_temp_kelvin=3200)
+    await command(hass, "turn_on", brightness=204, color_temp_kelvin=3200)
     now += 1
     await command(hass, "turn_on", effect="spectrum")
-    assert controls() == ("spectrum", 180, 3200)
-    assert bulb.brightness == 36 and bulb.hs_color == (0, 90)
+    assert controls() == ("spectrum", 204, 3200)
+    assert bulb.brightness == 41 and bulb.hs_color == (0, 90)
 
     # HA computes a step from the virtual control, even mid-animation.
     now += 0.1
-    await command(hass, "turn_on", brightness_step=-80)
-    assert controls() == ("spectrum", 100, 3200)
+    await command(hass, "turn_on", brightness_step=-153)
+    assert controls() == ("spectrum", 51, 3200)
     now += 1
     await command(hass, "turn_on", effect="breathe")
-    assert controls() == ("breathe", 100, 3200)
+    assert controls() == ("breathe", 51, 3200)
     # Let any pending command clear the device spacing limit.
     now += 0.05
     await asyncio.sleep(0)
     await hass.async_block_till_done()
-    assert bulb.brightness == 20
+    assert bulb.brightness == 10
     await hass.config_entries.async_reload(entry)
     await hass.async_block_till_done()
-    assert controls() == ("breathe", 100, 3200)
+    assert controls() == ("breathe", 51, 3200)
     await command(hass, "turn_on", effect="off")
-    assert controls() == ("off", 180, 3200)
-    assert (bulb.brightness, bulb.color_temp_kelvin) == (180, 3200)
+    assert controls() == ("off", 51, 3200)
+    assert (bulb.brightness, bulb.color_temp_kelvin) == (51, 3200)
     assert bulb.color_mode == ColorMode.COLOR_TEMP
+    now += 1
+    await command(hass, "turn_on", color_temp_kelvin=4000)
+    assert (bulb.brightness, bulb.color_temp_kelvin) == (51, 4000)
+    now += 1
+    await command(hass, "turn_on", effect="spectrum")
+    assert controls() == ("spectrum", 51, 4000)
+    assert bulb.brightness == 10 and bulb.hs_color == (0, 90)
 
 
 async def test_power_off_cancels_playback_and_preserves_steady_color(
@@ -390,4 +397,4 @@ async def test_power_off_cancels_playback_and_preserves_steady_color(
     assert run.timer.cancelled() and run.refill.cancelled()
     await command(hass, "turn_on")
     assert hass.states.get("light.study").attributes["effect"] == "off"
-    assert (bulb.brightness, bulb.hs_color) == (150, (210, 80))
+    assert (bulb.brightness, bulb.hs_color) == (100, (210, 80))

@@ -55,10 +55,7 @@ function dashboard(state: State, job: StepJob, base: Target) {
     if (owner?.key === "base") return base
     return owner
   }
-  const scene = state.intent.scene
-  const sceneControlsLevel =
-    scene && level?.source === "base" && demands.some((d) => d.source === "scene")
-  const value = sceneControlsLevel ? scene.level : destination(target(level)?.level ?? 0)
+  const value = destination(target(level)?.level ?? 0)
   return {
     level: playing && !value ? input.last_level : value,
     ...swatch(target(color)?.color, job),

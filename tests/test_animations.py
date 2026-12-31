@@ -560,7 +560,7 @@ async def test_animation_maps_explicit_start_independently_of_composite_level(
     await hass.services.async_call(
         "light", "turn_on", {"entity_id": "light.room", "effect": "off"}, blocking=True
     )
-    assert first.brightness == 255 and not second.is_on and not fixed.is_on
+    assert first.brightness == second.brightness == 64 and not fixed.is_on
     now += 0.1
 
     # Built-ins use each wrapper's own brightness before and after reload.
@@ -576,7 +576,7 @@ async def test_animation_maps_explicit_start_independently_of_composite_level(
         },
         blocking=True,
     )
-    assert first.brightness == second.brightness == 51
+    assert first.brightness == second.brightness == 13
     await dim_effect("breathe")
     # This member yields during setup between the two dimmers. Both must
     # still resume from a single worker timeline.

@@ -69,11 +69,16 @@ test("the virtual slider scales each raw cue without changing the animation cloc
   const steady = step(null, lamp, 0, { type: "manual", level: 0.6, color: 3200 }).state
   const playing = step(steady, lamp, 1, {
     ...scene,
-    level: 0.6,
+    lastLevel: 0.6,
     cues: [{ at: 1, duration: 10, points: [black, hsb(120)] }],
   }).state
-  const dimmed = step(playing, lamp, 6, { type: "manual", sceneLevel: 0.4 })
-  assert.equal(playing.intent.scene.level, 0.6)
+  const dimmed = step(playing, lamp, 6, {
+    type: "manual",
+    level: 0.4,
+    color: 3200,
+    changed: ["level"],
+  })
+  assert.equal(playing.intent.requests.find((r) => r.key === "manual").level, 0.6)
   assert.equal(dimmed.state.frame.owner, "scene")
   assert.equal(dimmed.commands[0].brightness, 13) // 255 × 0.4 × 0.5³ halfway through the cue.
   assert.deepEqual(dimmed.commands[0].color, [120, 100])
@@ -85,7 +90,7 @@ test("the virtual slider scales each raw cue without changing the animation cloc
   assert.equal(next.commands[0].brightness, 51)
   assert.deepEqual(next.commands[0].color, [240, 100])
   const stopped = step(next.state, lamp, 12, { type: "manual", stopScene: true })
-  assert.deepEqual(stopped.commands, [{ id: "desk", brightness: 153, color: 3200, duration: 0 }])
+  assert.deepEqual(stopped.commands, [{ id: "desk", brightness: 102, color: 3200, duration: 0 }])
   assert.equal(stopped.state.wake, null)
 })
 
