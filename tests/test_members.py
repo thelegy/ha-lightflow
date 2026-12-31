@@ -276,14 +276,21 @@ async def test_notification_lands_on_edited_dashboard_target(
     hass, add_bulb, add_lamp, advance_to
 ):
     bulb = await add_bulb("light.desk", modes={ColorMode.COLOR_TEMP, ColorMode.HS})
-    await add_lamp(bulb, circadian=False, dim_to_warm=False)
+    entry = await add_lamp(bulb, circadian=False, dim_to_warm=False)
+    lamp = hass.config_entries.async_get_entry(entry).runtime_data
+    start = hass.loop.time()
+
+    async def play_until(seconds):
+        # A rounded tick can freeze the loop just before a due timer.
+        while (timer := lamp._timer) and timer.when() < start + seconds:
+            await advance_to(timer.when() - start)
+
     await command(
         hass, "light.turn_on", brightness=76, color_temp_kelvin=2700, transition=0
     )
     await advance_to(1)
     await command(hass, "lightflow.play", key="bell", preset="warm_double_pulse")
-    for t in (1.2, 1.4, 1.6, 1.8):
-        await advance_to(t)
+    await play_until(2)
     await advance_to(2)
     await command(
         hass, "light.turn_on", brightness=153, hs_color=(240, 100), transition=1
@@ -291,8 +298,7 @@ async def test_notification_lands_on_edited_dashboard_target(
     controls = hass.states.get("light.study").attributes
     assert (controls["brightness"], controls["hs_color"]) == (153, (240, 100))
     assert bulb.hs_color != (240, 100)
-    for t in (2.2, 2.4, 2.6, 2.8):
-        await advance_to(t)
+    await play_until(3)
     assert (bulb.brightness, bulb.hs_color) == (153, (240, 100))
     assert bulb.calls[-1][1]["transition"] == pytest.approx(0.2)
     bulb.calls.clear()
