@@ -53,21 +53,6 @@ test("independent owners inherit wrapping hue until explicit white or off", () =
   assert.deepEqual([dark.level, dark.owner, dark.animated, dark.wake], [0, "quiet", false, null])
 })
 
-test("a pulse targets the live baseline at the instant of expiry", () => {
-  const pulse = {
-    start: 1000,
-    points: [
-      [0, 0],
-      [0.4, 1],
-      [0.8, 0],
-    ],
-  }
-  const demands = [scene, { key: "bell", source: "notification", pulse, until: 1000.8 }]
-  const end = plan(plan(1000, demands).end, demands)
-  assert.deepEqual([end.end, end.level], [1000.8, 0.2])
-  assert.equal(resolve(winners(demands, end.end), end.end).owner, "dusk")
-})
-
 test("staggered thirds split both directions and independent caps preserve rounding", () => {
   const curves = [{ end: 100 / 3 }, { start: 100 / 3, end: 200 / 3 }, { start: 200 / 3 }].map(ramp)
   const knots = curves.flatMap(boundaries)

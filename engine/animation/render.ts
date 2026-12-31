@@ -2,7 +2,7 @@ import { brightness, ramp } from "../layout.ts"
 import { clamp, round } from "../math.ts"
 import { nativeAt, nativeColor, targetError, type Target } from "../native.ts"
 import { memberColor, type Adjustments, type Command, type Member } from "../output.ts"
-import { NOTIFICATION_WHITE, resolve, sample, type Winners } from "../timing.ts"
+import { NOTIFICATION_WHITE, resolve, sample, type Demand, type Winners } from "../timing.ts"
 import { at, interpolate, type Points } from "./bernstein.ts"
 import { chromaticity, hueSaturation, kelvin, normalize, peak, black, type Color } from "./color.ts"
 import { compose, levelOf, portion } from "./scene.ts"
@@ -75,6 +75,28 @@ export function target(color: Color, member: Member, level = levelOf(color)): Ta
   return { brightness: value, color: tint }
 }
 
+// A pulse interrupts the device command, but the original tint keeps moving
+// in the member's own coordinates. Its source already includes adjustments.
+export function manualTint(
+  owner: Demand,
+  member: Member,
+  shift: Adjustments,
+  level: number,
+  now: number,
+  dt: number,
+) {
+  const { color, tint } = owner
+  if (color === undefined) return null
+  const active = tint && now < tint.end ? tint : undefined
+  const to = memberColor(
+    member,
+    active?.destination ?? (shift.adaptive ? shift.colorAt(color, level, dt) : color),
+  )
+  const from = active?.origins?.[member.id]
+  if (!active || from === undefined) return to
+  return nativeColor(member, from, to, (now - active.start) / (active.end - active.start))
+}
+
 // The second derivative is a Bernstein curve of the scaled second
 // differences. Its largest control norm bounds linear-interpolation error
 // on an interval of width h by M*h²/8. A single straight fade has M = 0.
@@ -135,23 +157,27 @@ export function planCurve(
   function device(t: number): Target {
     const dt = t * horizon
     const c = p && at(p, t)
+    const input = c ? levelAt(c, dt) : sample(level ?? 0, now + dt)[0]
+    const movingTint =
+      pulse && owners.color?.tint && now + dt < tintEnd
+        ? manualTint(owners.color, member, shift, input, now + dt, dt)
+        : null
+    const adjusted = adjustedEntry || movingTint !== null
     const white =
-      pulse && adjustedEntry ? shiftColor(NOTIFICATION_WHITE, shift.whiteAt(1, dt)) : undefined
-    const frame = resolve(owners, now + dt, c, white)
+      pulse && shift.adaptive && adjusted
+        ? shiftColor(NOTIFICATION_WHITE, shift.whiteAt(1, dt))
+        : undefined
+    const frame = resolve(owners, now + dt, c, white, movingTint ?? undefined)
     if (frame.sceneColor) {
       let value = frame.sceneColor
-      if (pulse && shift.adaptive && !adjustedEntry) {
-        const input = frame.sceneColor === c ? levelAt(c, dt) : levelOf(value)
-        value = shiftColor(value, shift.whiteAt(input, dt))
+      if (pulse && shift.adaptive && !adjusted) {
+        value = shiftColor(value, shift.whiteAt(value === c ? input : levelOf(value), dt))
       }
       return target(value, member, frame.level)
     }
-    const input = c ? levelAt(c, dt) : frame.level
-    const tint = shift.adaptive
-      ? shift.colorAt(frame.color, input, dt)
-      : owners.color
-        ? frame.color
-        : null
+    const tint =
+      movingTint ??
+      (shift.adaptive ? shift.colorAt(frame.color, input, dt) : owners.color ? frame.color : null)
     let color = memberColor(member, tint)
     if (!pulse && color && Number.isFinite(tintEnd) && now + dt < tintEnd) {
       // Divide the same native transition at brightness deadlines. The

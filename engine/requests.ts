@@ -213,7 +213,9 @@ function manual(
     switchAt: edit.switchAt ?? undefined,
     color,
     tint:
-      changed.includes("color") && duration
+      color !== undefined &&
+      duration &&
+      (changed.includes("color") || (previous?.tint && now < previous.tint.end))
         ? { start: now, end: now + duration, from: from.color }
         : undefined,
   })

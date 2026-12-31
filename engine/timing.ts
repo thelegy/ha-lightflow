@@ -49,7 +49,13 @@ export interface Demand {
   readonly steadyLevel?: Level
   readonly switchAt?: number
   readonly color?: Color
-  readonly tint?: { start: number; end: number; from: Color }
+  readonly tint?: {
+    start: number
+    end: number
+    from: Color
+    destination?: Color
+    origins?: Readonly<Record<string, Color | null>>
+  }
   readonly until?: number
 }
 
@@ -153,6 +159,7 @@ export function resolve(
   now: number,
   scene?: AnimationColor,
   white = NOTIFICATION_WHITE,
+  nativeTint?: Color,
 ): Frame {
   const { level, color, pulse } = owners
   if (!pulse) return baseline(owners, now, scene)
@@ -160,7 +167,7 @@ export function resolve(
   const point = scene ?? (curve && colorAt(curve, now))
   const base = baseline(owners, now, point)
   const [amount, end] = sample(pulse.weight, now)
-  const tint = liveColor(color, base.color, now)
+  const tint = nativeTint ?? liveColor(color, base.color, now)
   const tintEnd = color?.tint?.end
   const wake = Math.min(
     end,

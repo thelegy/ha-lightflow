@@ -150,6 +150,43 @@ test("long manual fades keep their deadline through a pulse", () => {
   }
 })
 
+test("the last leg meets an interrupted tint fade in each bulb's native coordinates", () => {
+  const xy = { ...lamp, members: [{ ...member, xy: true }] }
+  const red = step(null, xy, 0, manual(1, [0, 100]))
+  const blue = step(red.state, xy, 1, manual(1, [200, 100], 10))
+  const half = advance(step(blue.state, xy, 4, bell).state, 6, xy).sent[0].color
+  close(half.x, 0.4225)
+  close(half.y, 0.251)
+
+  const white = { ...lamp, members: [{ ...member, chromatic: false }] }
+  const warm = step(null, white, 0, scene([kelvin(3000)]))
+  const cool = step(warm.state, white, 1, manual(undefined, 6000, 10))
+  const ringing = step(cool.state, white, 4, bell)
+  assert.equal(advance(ringing.state, 6, white).sent[0].color, 4000)
+})
+
+test("a brightness edit retimes the active white fade underneath the bell", () => {
+  const warm = step(null, lamp, 0, manual(0.5, 3000))
+  const cool = step(warm.state, lamp, 1, manual(0.5, 6000, 6))
+  const ringing = step(cool.state, lamp, 2, bell)
+  const edited = step(advance(ringing.state, 3), lamp, 3, {
+    ...manual(0.7, 6000, 4),
+    changed: ["level"],
+  })
+  assert.equal(advance(edited.state, 4).sent[0].color, 4000)
+})
+
+test("a pulse cannot rewind a color fade completed at the device limit", () => {
+  const rig = { ...lamp, fadeLimit: 1 }
+  const warm = step(null, rig, 0, manual(0.5, 3000))
+  const cool = step(warm.state, rig, 1, manual(0.5, 6000, 10))
+  assert.equal(cool.state.sent[0].end, 2)
+  const ringing = step(cool.state, rig, 4, bell)
+  const last = advance(ringing.state, 6, rig)
+  assert.equal(last.sent[0].color, 6000)
+  assert.deepEqual(step(last, rig, 6, tick).commands, [])
+})
+
 test("blackout masks even a waking pulse without restarting its clock", () => {
   const dark = step(null, lamp, 0, { type: "request", key: "quiet", source: "blackout", ttl: 1.8 })
   const ringing = step(dark.state, lamp, 1, { ...bell, wake: true })

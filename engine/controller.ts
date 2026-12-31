@@ -1,6 +1,6 @@
 import { oklab, type Color as AnimationColor } from "./animation/color.ts"
 import { tintColor } from "./animation/scene.ts"
-import { COMMAND_GAP, planCurve } from "./animation/render.ts"
+import { COMMAND_GAP, manualTint, planCurve, redshift, target } from "./animation/render.ts"
 import { sameColor, type Color } from "./color.ts"
 import { adopt, binary, boundaries, brightness, inputLevel, ramp, type Mapping } from "./layout.ts"
 import { deadline } from "./math.ts"
@@ -25,7 +25,15 @@ import {
   type Intent,
   type Target,
 } from "./requests.ts"
-import { destination, resolve, segment, winners, type Frame, type Winners } from "./timing.ts"
+import {
+  baseline,
+  destination,
+  resolve,
+  segment,
+  winners,
+  type Frame,
+  type Winners,
+} from "./timing.ts"
 
 export type Event =
   | Edit
@@ -400,6 +408,50 @@ function plan(previous: State, output: Outputs, lamp: Lamp, change: Change): Pla
   return { state, commands: output.commands }
 }
 
+// Record the native tint transition before a pulse can replace command history.
+function startTint(
+  before: State,
+  intent: Intent,
+  lamp: Lamp,
+  sent: Map<string, Sent>,
+  at: number,
+  shift: Adjustments,
+) {
+  const manual = intent.requests.find((d) => d.key === "manual")
+  const tint = manual?.tint
+  if (!tint || manual.color === undefined || before.intent.requests.includes(manual)) return
+  const owners = winners(active(intent, at), at)
+  // Steady lamps send the final tint with their first brightness segment.
+  // A scene instead splits a tint fade across its shorter commands.
+  if (!owners.level?.curve) {
+    const knots = lamp.members.filter(native).flatMap((m) => boundaries(ramp(m.mapping)))
+    const base = { ...owners, pulse: undefined }
+    const limit = Math.min(tint.end - at, lamp.fadeLimit ?? 60)
+    const first = segment(at, base, baseline(base, at), knots, limit)
+    tint.end = Math.min(at + limit, first.end)
+    tint.destination = shift.adaptive
+      ? shift.colorAt(manual.color, first.level, tint.end - at)
+      : manual.color
+  }
+  const old = winners(active(before.intent, at), at)
+  const frame = baseline(old, at)
+  const origins: Record<string, Color | null> = {}
+  for (const member of lamp.members) {
+    if (!native(member)) continue
+    if (before.frame.pulseUntil === undefined)
+      origins[member.id] = currentTarget(member, sent.get(member.id), at).color
+    else if (frame.sceneColor)
+      origins[member.id] = target(
+        redshift([frame.sceneColor], 0, shift)[0],
+        member,
+        frame.level,
+      ).color
+    else if (old.color)
+      origins[member.id] = manualTint(old.color, member, shift, frame.level, at, 0)
+  }
+  tint.origins = origins
+}
+
 // Freeze an interrupted transition once, across subsequent cue boundaries.
 // A notification is temporary and must never become part of its own backdrop.
 function entryOrigins(
@@ -514,6 +566,7 @@ export function step(
         return unchanged
       if (event.type === "cues" && event.key !== intent.scene?.key) return unchanged
       change = apply(intent, at, event, lamp.defaultTransition ?? 1)
+      if (event.type === "manual") startTint(before, intent, lamp, sent, at, shift)
       if (event.type === "scene" && intent.scene?.entry) {
         intent.scene.entry = {
           ...intent.scene.entry,
