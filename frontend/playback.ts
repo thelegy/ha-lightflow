@@ -36,14 +36,21 @@ function validPoints(points: unknown): points is Cue["points"] {
   );
 }
 
+type ScheduledCue = { dispatch: number; cue: Cue };
+
 // Match animations/model.py at the guest boundary. Only bounded, validated
 // numbers cross into the separate controller VM.
-function decode(text: string, previous: number, until: number) {
+function decode(
+  text: string,
+  previous: number,
+  until: number,
+  queues: ScheduledCue[][],
+  dispatch: number,
+) {
   if (text.length > 256 * 1024) throw new Error("Oversized animation response");
   const [batch, done] = JSON.parse(text);
   if (typeof done !== "boolean" || !Array.isArray(batch) || batch.length > 512)
     throw new Error("Invalid animation batch");
-  const cues = lamps.map(() => [] as Cue[]);
   let last = previous + 1;
   let count = 0;
   for (const [at, members, points, duration] of batch) {
@@ -62,14 +69,18 @@ function decode(text: string, previous: number, until: number) {
     )
       throw new Error("Invalid animation cue");
     count += members.length;
+    // HA dispatches at most once per 50 ms across the entire group. Keep
+    // original cue times so the controller can catch up within each batch.
+    if (at > dispatch) dispatch = Math.max(at, dispatch + 50_000);
+    const cue = { at: at / 1e6, points, duration };
     for (const index of members) {
-      if (!Number.isInteger(index) || !cues[index])
+      if (!Number.isInteger(index) || !queues[index])
         throw new Error("Invalid lamp");
-      cues[index].push({ at: at / 1e6, points, duration });
+      queues[index].push({ dispatch: dispatch / 1e6, cue });
     }
     last = at;
   }
-  return { cues, done };
+  return { dispatch, done };
 }
 
 const memoryLimit = 32 << 20;
@@ -158,6 +169,8 @@ export async function playback(runtime: Runtime, source: string, id: string) {
   }
 
   const states = lamps.map((): State | null => null);
+  const queues = lamps.map((): ScheduledCue[] => []);
+  let dispatch = 0;
   let previous = -1;
   let done = false;
 
@@ -165,28 +178,25 @@ export async function playback(runtime: Runtime, source: string, id: string) {
   // state.sent records each actual command and the device value it started at.
   return function advance() {
     const until = previous < 0 ? 10_000_000 : previous + 5_000_000;
-    const window = done
-      ? { cues: lamps.map(() => []), done }
-      : decode(
-          guest
-            .evalCode(`__lightflow.advance(${until})`)
-            .consume((v) => v.toString()),
-          previous,
-          until,
-        );
-    done = window.done;
+    if (!done) {
+      const text = guest
+        .evalCode(`__lightflow.advance(${until})`)
+        .consume((v) => v.toString());
+      ({ dispatch, done } = decode(text, previous, until, queues, dispatch));
+    }
     previous = until;
     const fades = lamps.map((lamp, index) => {
-      const cues = window.cues[index];
+      const cues = queues[index];
       const output: Transition[] = [];
       let state = states[index];
       for (;;) {
         const now = state
-          ? Math.min(cues[0]?.at ?? Infinity, state.wake ?? Infinity)
+          ? Math.min(cues[0]?.dispatch ?? Infinity, state.wake ?? Infinity)
           : 0;
         if (now > until / 1e6) break;
         const due = [];
-        while (cues.length && cues[0].at <= now) due.push(cues.shift()!);
+        while (cues.length && cues[0].dispatch <= now)
+          due.push(cues.shift()!.cue);
         const event: Event = !state
           ? { type: "scene", effect: id, cues: due }
           : due.length

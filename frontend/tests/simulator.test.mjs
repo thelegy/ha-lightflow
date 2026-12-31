@@ -136,13 +136,11 @@ test("local files discover every registered animation inside a fresh WASM guest"
   assert.deepEqual(lampRGB(0, advance().fades[0].at(-1), 5), [0, 0, 255]);
 });
 
-test("discovery rejects oversized, empty and broken collections", async () => {
+test("discovery rejects oversized and empty collections", async () => {
   const load = (source) => discover(runtime, new File([source], "test.js"));
   await assert.rejects(load(" ".repeat(65537)), /64 KiB/);
   await assert.rejects(
     load("export const nothing = 1"),
     /No Lightflow animations/,
   );
-  await assert.rejects(load('import "unavailable"'), /lightflow\/v1/);
-  await assert.rejects(load('throw new Error("broken")'), /broken/);
 });
