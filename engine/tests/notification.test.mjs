@@ -165,6 +165,27 @@ test("the last leg meets an interrupted tint fade in each bulb's native coordina
   assert.equal(advance(ringing.state, 6, white).sent[0].color, 4000)
 })
 
+test("the first tint edit during a pulse starts from the adjusted white at the winning level", () => {
+  const rig = { ...lamp, dimToWarm: true, members: [{ ...member, chromatic: false }] }
+  const sky = step(null, rig, 0, scene([kelvin(5000)]))
+  for (const [initial, level, color] of [
+    [null, 0.8, 2500],
+    [sky.state, 0.3, 6000],
+  ]) {
+    const on = step(initial, rig, 1, manual(level))
+    const ringing = step(on.state, rig, 2, bell)
+    const edited = step(advance(ringing.state, 3, rig), rig, 3, {
+      ...manual(level, color, 4),
+      changed: ["color"],
+    })
+    const from = on.state.sent[0].color
+    const to = adjustColor(color, 1, level)
+    const last = advance(edited.state, 4, rig)
+    assert.equal(last.sent[0].color, Math.round(1 / (0.75 / from + 0.25 / to)))
+    assert.equal(step(last, rig, 4, tick).commands[0].duration, 3)
+  }
+})
+
 test("a brightness edit retimes the active white fade underneath the bell", () => {
   const warm = step(null, lamp, 0, manual(0.5, 3000))
   const cool = step(warm.state, lamp, 1, manual(0.5, 6000, 6))

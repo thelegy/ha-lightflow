@@ -420,11 +420,12 @@ function startTint(
   const manual = intent.requests.find((d) => d.key === "manual")
   const tint = manual?.tint
   if (!tint || manual.color === undefined || before.intent.requests.includes(manual)) return
+  const members = lamp.members.filter((m) => native(m) && available(m))
   const owners = winners(active(intent, at), at)
   // Steady lamps send the final tint with their first brightness segment.
   // A scene instead splits a tint fade across its shorter commands.
   if (!owners.level?.curve) {
-    const knots = lamp.members.filter(native).flatMap((m) => boundaries(ramp(m.mapping)))
+    const knots = members.flatMap((m) => boundaries(ramp(m.mapping)))
     const base = { ...owners, pulse: undefined }
     const limit = Math.min(tint.end - at, lamp.fadeLimit ?? 60)
     const first = segment(at, base, baseline(base, at), knots, limit)
@@ -436,18 +437,16 @@ function startTint(
   const old = winners(active(before.intent, at), at)
   const frame = baseline(old, at)
   const origins: Record<string, Color | null> = {}
-  for (const member of lamp.members) {
-    if (!native(member)) continue
+  for (const member of members) {
     if (before.frame.pulseUntil === undefined)
       origins[member.id] = currentTarget(member, sent.get(member.id), at).color
     else if (frame.sceneColor)
       origins[member.id] = target(
-        redshift([frame.sceneColor], 0, shift)[0],
+        redshift([frame.sceneColor], 0, shift, old.level?.curve ? undefined : () => frame.level)[0],
         member,
         frame.level,
       ).color
-    else if (old.color)
-      origins[member.id] = manualTint(old.color, member, shift, frame.level, at, 0)
+    else origins[member.id] = manualTint(old.color, member, shift, frame.level, at, 0)
   }
   tint.origins = origins
 }

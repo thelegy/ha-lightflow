@@ -1,3 +1,4 @@
+import { DEFAULT_WHITE } from "../color.ts"
 import { brightness, ramp } from "../layout.ts"
 import { clamp, round } from "../math.ts"
 import { nativeAt, nativeColor, targetError, type Target } from "../native.ts"
@@ -78,14 +79,15 @@ export function target(color: Color, member: Member, level = levelOf(color)): Ta
 // A pulse interrupts the device command, but the original tint keeps moving
 // in the member's own coordinates. Its source already includes adjustments.
 export function manualTint(
-  owner: Demand,
+  owner: Demand | undefined,
   member: Member,
   shift: Adjustments,
   level: number,
   now: number,
   dt: number,
 ) {
-  const { color, tint } = owner
+  const tint = owner?.tint
+  const color = owner?.color ?? (shift.adaptive ? DEFAULT_WHITE : undefined)
   if (color === undefined) return null
   const active = tint && now < tint.end ? tint : undefined
   const to = memberColor(
