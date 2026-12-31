@@ -116,13 +116,13 @@ async def test_only_fader_wakes_for_pulse_or_follows_scene(
     assert 0 < fader.calls[-1][1]["transition"] <= 0.95
     await advance_to(3)
     # The renderer splits the rising Oklab fade into native transitions.
-    assert 53 < fader.brightness < 204 and relay.is_on
+    assert 36 < fader.brightness < 144 and relay.is_on
     for t in (7, 12, 17, 22):
         await advance_to(t)
-    assert fader.brightness == 204 and relay.is_on
+    assert fader.brightness == 144 and relay.is_on
     await advance_to(27)
     await advance_to(32)
-    assert 51 < fader.brightness < 204 and relay.is_on
+    assert 36 < fader.brightness < 144 and relay.is_on
     await command(hass, "lightflow.play", key="bell", preset="warm_double_pulse")
     await advance_to(32.5)
     # The second leg of the pulse blends back into the moving scene.

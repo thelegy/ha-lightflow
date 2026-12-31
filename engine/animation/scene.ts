@@ -11,6 +11,7 @@ export interface SceneCurve {
   readonly duration: number
   readonly points: Points<Color>
   readonly mapping?: Mapping
+  readonly level?: number
   readonly continuous?: boolean
   readonly entry?: Entry
   readonly pulse?: readonly [number, number]
@@ -68,6 +69,9 @@ export function compose(
 ): Points<Color> {
   const { entry, pulse, start, duration } = curve
   let points = curve.points
+  // Scale only the incoming cue. Linear intensity is cubic in Oklab.
+  if (curve.level !== undefined && curve.level !== 1)
+    points = blend([black], points, [Math.cbrt(curve.level)])
   if (entry) {
     if (origin) points = adjust(points)
     points = blend([origin ?? entry.from], points, [

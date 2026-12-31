@@ -153,6 +153,7 @@ async def async_play_animation(
     key=None,
     speed=1,
     transition=None,
+    brightness=None,
 ):
     """Plan a single timeline in composite order, even for an effect picker call."""
     selection = {}
@@ -182,10 +183,12 @@ async def async_play_animation(
             wrapper.command_number += 1
     targets = {w.controller: mapping for w, mapping in selection.items()}
     playback = Playback(hass.data[LIBRARY], targets, key, speed)
+    if brightness is not None:
+        playback.levels = dict.fromkeys(targets, brightness / 255)
     await playback.start(collection, animation, context, transition=transition)
 
 
-async def _select_effect(entity, effect, transition):
+async def _select_effect(entity, effect, kwargs):
     if effect in SCENES:
         collection, animation = None, effect
     else:
@@ -199,7 +202,8 @@ async def _select_effect(entity, effect, transition):
         collection,
         animation,
         context=entity._context,
-        transition=transition,
+        transition=kwargs.get(Arg.TRANSITION),
+        brightness=kwargs.get(Arg.BRIGHTNESS),
     )
 
 
@@ -218,7 +222,25 @@ class CompositeLight(LightGroup):
         self._mapping_lock = asyncio.Lock()
         self._ramp_commands: dict[str, int] = {}
 
+    async def _async_effect_command(self, *, offline_only=False, **kwargs):
+        # HA skips offline members and turns Effect Off into a plain turn_on
+        # for fixed lights. Only send effect controls to playback owners.
+        stopping = (
+            kwargs.get(Arg.EFFECT) == EFFECT_OFF or kwargs.get(Arg.BRIGHTNESS) == 0
+        )
+        calls = []
+        for wrapper in self.wrappers.values():
+            if not wrapper.hass or (offline_only and wrapper.available):
+                continue
+            controller = wrapper.controller
+            if controller.playback or (stopping and controller.pending_animation):
+                wrapper.async_set_context(self._context)
+                calls.append(wrapper.async_turn_on(**kwargs))
+        await asyncio.gather(*calls)
+        return bool(calls)
+
     async def async_turn_off(self, **kwargs):
+        await self._async_effect_command(offline_only=True, brightness=0, **kwargs)
         if self.mappings and kwargs.get(Arg.TRANSITION, self.default_transition):
             await self.async_turn_on(**kwargs, brightness=0)
             return
@@ -228,26 +250,12 @@ class CompositeLight(LightGroup):
     async def async_turn_on(self, **kwargs):
         effect = kwargs.get(Arg.EFFECT)
         if effect == EFFECT_OFF:
-            # HA strips the effect for fixed members, turning a bare Effect
-            # Off into an unintended power-on. Only address playback owners.
-            stop_only = kwargs.keys() <= {Arg.EFFECT, Arg.TRANSITION}
-            stops = []
-            for wrapper in self.wrappers.values():
-                controller = wrapper.controller
-                if not wrapper.hass or not (
-                    controller.playback or controller.pending_animation
-                ):
-                    continue
-                if stop_only or not wrapper.available:
-                    wrapper.async_set_context(self._context)
-                    args = kwargs if stop_only else {Arg.EFFECT: EFFECT_OFF}
-                    stops.append(wrapper.async_turn_on(**args))
-            await asyncio.gather(*stops)
-            if stop_only:
+            if kwargs.keys() <= {Arg.EFFECT, Arg.TRANSITION}:
                 self._ramp = None
+                await self._async_effect_command(**kwargs)
                 return
+            await self._async_effect_command(offline_only=True, effect=EFFECT_OFF)
         elif effect is not None:
-            transition = kwargs.get(Arg.TRANSITION)
             # One timeline for every fading member. An explicit brightness
             # alongside a preset still controls the other members.
             if effect in SCENES and Arg.BRIGHTNESS in kwargs:
@@ -259,12 +267,21 @@ class CompositeLight(LightGroup):
                 if fixed:
                     kwargs.pop(Arg.EFFECT)
                     await asyncio.gather(
-                        self._async_brightness(fixed, kwargs),
-                        _select_effect(self, effect, transition),
+                        self._async_brightness(fixed, kwargs.copy()),
+                        _select_effect(self, effect, kwargs),
                     )
                     return
             self._ramp = None
-            await _select_effect(self, effect, transition)
+            await _select_effect(self, effect, kwargs)
+            return
+        # Adjust the effect before any custom scene mapping. A mapped
+        # zero here would stop playback on a temporarily dark member.
+        elif (
+            kwargs.get(Arg.BRIGHTNESS)
+            and kwargs.keys() <= {Arg.BRIGHTNESS, Arg.TRANSITION}
+            and await self._async_effect_command(**kwargs)
+        ):
+            self._ramp = None
             return
         if not self.mappings or Arg.BRIGHTNESS not in kwargs:
             self._ramp = None
@@ -396,6 +413,8 @@ class LightflowLight(LightEntity, RestoreEntity):
                 if runs is not None:
                     runs[group] = run
             run.mappings[controller] = None
+            if "level" in scene:
+                run.levels[controller] = scene["level"]
             controller.pending_animation = run
             if runs is None:
                 await run.async_restore(group)
@@ -469,15 +488,16 @@ class LightflowLight(LightEntity, RestoreEntity):
     async def async_turn_on(self, **kwargs: Any) -> None:
         effect = kwargs.get(Arg.EFFECT)
         if effect is not None and effect != EFFECT_OFF:
-            await _select_effect(self, effect, kwargs.get(Arg.TRANSITION))
+            await _select_effect(self, effect, kwargs)
             return
         controller = self.controller
         self.command_number += 1
         controller.manual_version += 1
         pending = controller.pending_animation
-        if effect is not None or (pending and pending.dashboard):
+        stop = effect == EFFECT_OFF or kwargs.get(Arg.BRIGHTNESS) == 0
+        if stop or (pending and pending.dashboard):
             controller.pending_animation = None
-        event = {"type": "manual", "stopScene": effect == EFFECT_OFF}
+        event = {"type": "manual", "stopScene": stop}
         if Arg.BRIGHTNESS in kwargs:
             event["level"] = kwargs[Arg.BRIGHTNESS] / 255
         if Arg.TRANSITION in kwargs:

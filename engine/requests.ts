@@ -29,6 +29,7 @@ type Channel = keyof Target
 type Scene = {
   key: string
   effect: string
+  level: number
   mapping?: Mapping
   entry?: Entry
 }
@@ -41,6 +42,7 @@ export type Edit =
       color?: Color
       changed?: readonly Channel[]
       transition?: number
+      sceneLevel?: number
       stopScene?: boolean
       resumeScene?: boolean
       switchAt?: number | null
@@ -60,6 +62,7 @@ export type Edit =
       type: "scene"
       key?: string
       effect: string
+      level?: number
       transition?: number
       keepManual?: boolean
       resume?: boolean
@@ -107,15 +110,15 @@ export function active(intent: Intent, now: number): Demand[] {
   const demands = intent.requests.filter(
     (d) => now < (d.until ?? Infinity) && !masked.has(d.source),
   )
-  const entry = intent.scene?.entry
-  if (entry && now < entry.end) {
-    const index = demands.findIndex((d) => d.source === "scene")
-    const scene = demands[index]
-    if (scene?.curve) demands[index] = { ...scene, curve: crossfade(scene.curve, entry, now) }
-  }
-  // A scene overlays the existing input. Motion can still interrupt it,
-  // including on fixed members and while the scene is inhibited.
   if (intent.scene) {
+    const { level, entry } = intent.scene
+    const sceneIndex = demands.findIndex((d) => d.source === "scene")
+    const scene = demands[sceneIndex]
+    if (scene?.curve) {
+      const curve = entry && now < entry.end ? crossfade(scene.curve, entry, now) : scene.curve
+      demands[sceneIndex] = { ...scene, curve: { ...curve, level } }
+    }
+    // Motion can interrupt a scene, including on fixed members and while inhibited.
     const index = demands.findIndex((d) => d.key === "manual" && d.until === undefined)
     const manual = demands[index]
     if (manual) {
@@ -172,6 +175,10 @@ function manual(
 ) {
   const demands = active(intent, now)
   if (edit.stopScene && intent.scene) release(intent, intent.scene.key)
+  if (intent.scene && edit.sceneLevel !== undefined) {
+    intent.scene = { ...intent.scene, level: edit.sceneLevel }
+    intent.overrides = intent.overrides.filter((channel) => channel !== "level")
+  }
   const { level, color } = edit
   if (level === undefined && color === undefined) return
   const changed = edit.changed ?? (["level", "color"] as const).filter((k) => edit[k] !== undefined)
@@ -273,7 +280,12 @@ export function apply(intent: Intent, now: number, edit: Edit, defaultTransition
     if (edit.type === "scene") {
       const duration = edit.resume ? 0 : (edit.transition ?? defaultTransition)
       if (!Number.isFinite(duration) || duration < 0) throw new RangeError("Invalid transition")
-      const scene: Scene = { key, effect: edit.effect, mapping: edit.mapping }
+      const scene: Scene = {
+        key,
+        effect: edit.effect,
+        level: edit.level ?? 1,
+        mapping: edit.mapping,
+      }
       if (duration) {
         const from = currentColor(underlying(active(intent, now), now), edit.mapping)
         scene.entry = { start: now, end: now + duration, from }

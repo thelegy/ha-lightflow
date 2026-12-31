@@ -232,7 +232,7 @@ async def test_spectrum_combines_color_and_gain_and_restores_phase(
 
     wrapped = hass.states.get("light.study").attributes
     assert (wrapped["brightness"], wrapped["hs_color"]) == (153, None)
-    assert rendered() == (51, (0, 90))
+    assert rendered() == (31, (0, 90))  # 20% of the virtual brightness (153).
     await hass.config_entries.async_unload(entry)
     elapsed = 36627  # More than ten hours later, 27 seconds into the cycle.
     await hass.config_entries.async_setup(entry)
@@ -243,7 +243,7 @@ async def test_spectrum_combines_color_and_gain_and_restores_phase(
     elapsed += 3
     await asyncio.sleep(0)
     await hass.async_block_till_done()
-    assert rendered() == (204, (180, 90))
+    assert rendered() == (122, (180, 90))  # 80% of 153.
 
 
 async def test_bundled_animation_can_finish_after_a_long_wait(
@@ -274,11 +274,11 @@ async def test_bundled_animation_can_finish_after_a_long_wait(
         await asyncio.sleep(0)
         await hass.async_block_till_done()
         if elapsed < 125:
-            assert bulb.brightness == 51
+            assert bulb.brightness == 20
         elif elapsed == 125:
-            assert 51 < bulb.brightness <= 230
+            assert 20 < bulb.brightness <= 90
         else:
-            assert bulb.brightness == pytest.approx(230, abs=1)
+            assert bulb.brightness == 90
 
 
 async def test_playback(hass, add_bulb, add_lamp, tmp_path, monkeypatch):
@@ -314,16 +314,16 @@ async def test_playback(hass, add_bulb, add_lamp, tmp_path, monkeypatch):
     assert hass.states.get("light.study").attributes["brightness"] == 51
     await advance(0.25)
     assert bulb.calls[-1][1]["transition"] == 0.25
-    assert bulb.brightness == 87  # One third of the way through the accelerated fade.
+    assert bulb.brightness == 17  # One third of the way through the accelerated fade.
     await advance(0.5)
     assert 0 < bulb.calls[-1][1]["transition"] <= 1
     await advance(1.5)
     assert hass.states.get("light.study").attributes["brightness"] == 51
     assert 0 < bulb.calls[-1][1]["transition"] <= 2.5
     await advance(4)
-    assert bulb.brightness == 51
+    assert bulb.brightness == 10
     await advance(5)
-    assert bulb.brightness > 51
+    assert bulb.brightness > 10
     await advance(10)
     await advance(11.5)
     assert hass.states.get("light.study").attributes["brightness"] == 51
@@ -411,7 +411,7 @@ async def test_notification_rejoins_script_in_phase(
     assert bulb.color_temp_kelvin == pytest.approx(2000, abs=150)
     assert hass.states.get("light.study").attributes["color_temp_kelvin"] is None
     await advance(1)
-    assert 102 < bulb.brightness < 180
+    assert 41 < bulb.brightness < 72
     assert 0 < bulb.calls[-1][1]["transition"] <= 10
     await advance(3.5)
     await hass.services.async_call(
@@ -426,13 +426,13 @@ async def test_notification_rejoins_script_in_phase(
     # The command lands five seconds into the color fade, one quarter
     # of the way through the independent Oklab gain curve.
     gain = 0.4 ** (1 / 3)
-    assert bulb.brightness == pytest.approx(255 * (gain + (1 - gain) / 4) ** 3, abs=6)
+    assert bulb.brightness == pytest.approx(102 * (gain + (1 - gain) / 4) ** 3, abs=6)
     assert 3000 < bulb.color_temp_kelvin < 4500
     await advance(6)
     assert 0 < bulb.calls[-1][1]["transition"] <= 5
     await advance(11)
     assert bulb.color_temp_kelvin == pytest.approx(6000, abs=250)
-    assert bulb.brightness == 255
+    assert bulb.brightness == 102
     assert bulb.calls[-1][1]["transition"] == 10
 
 
@@ -537,6 +537,26 @@ async def test_animation_maps_explicit_start_independently_of_composite_level(
         await asyncio.sleep(0)
         await hass.async_block_till_done()
     assert first.brightness == second.brightness == 255
+
+    async def dim_effect(effect):
+        nonlocal now
+        now += 1
+        await hass.services.async_call(
+            "light",
+            "turn_on",
+            {"entity_id": "light.room", "brightness": 64, "transition": 0},
+            blocking=True,
+        )
+        for name in ("first", "second"):
+            attrs = hass.states.get(f"light.{name}_lightflow").attributes
+            assert (attrs["effect"], attrs["brightness"]) == (effect, 64)
+        assert not fixed.is_on
+
+    # Only the custom scene maps its output. The second member stays in
+    # playback even when its ramp maps the scaled cue to zero.
+    await dim_effect("rise/up")
+    assert first.brightness == 128 and not second.is_on
+    now += 1
     await hass.services.async_call(
         "light", "turn_on", {"entity_id": "light.room", "effect": "off"}, blocking=True
     )
@@ -557,6 +577,7 @@ async def test_animation_maps_explicit_start_independently_of_composite_level(
         blocking=True,
     )
     assert first.brightness == second.brightness == 51
+    await dim_effect("breathe")
     # This member yields during setup between the two dimmers. Both must
     # still resume from a single worker timeline.
     await hass.services.async_call(
@@ -567,10 +588,23 @@ async def test_animation_maps_explicit_start_independently_of_composite_level(
     )
     await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done()
-    assert first.brightness == second.brightness == 53
+    assert first.brightness == second.brightness == 13
     first_state = hass.states.get("light.first_lightflow")
     second_state = hass.states.get("light.second_lightflow")
     assert first_state.context.id == second_state.context.id
+
+    # A group power-off must also detach members HA skips while offline.
+    second._attr_available = False
+    second.async_write_ha_state()
+    await hass.async_block_till_done()
+    await hass.services.async_call(
+        "light", "turn_off", {"entity_id": "light.room", "transition": 0}, blocking=True
+    )
+    second._attr_available = True
+    second.async_write_ha_state()
+    await hass.async_block_till_done()
+    assert not first.is_on and not second.is_on
+    assert all(c.playback is None for c in entry.runtime_data.values())
 
 
 async def test_effect_picker_discovers_and_refreshes_collections(

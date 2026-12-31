@@ -233,6 +233,7 @@ class Controller:
                 self.stored["scene"] = {
                     "key": scene["key"],
                     "preset": scene["effect"],
+                    "level": scene["level"],
                     "start": self.playback.epoch,
                     "overrides": state["intent"]["overrides"],
                 }

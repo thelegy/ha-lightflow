@@ -51,6 +51,13 @@ class Controls:
 
     def edit(self, event, state, at):
         """Stage a replacement and describe the channels to transition."""
+        scene = state and state["intent"]["scene"]
+        if event["type"] == "scene":
+            # Share the playback clock, but start at each lamp's own level.
+            level = self.manual.get("level", self.base.get("level")) or self.last_level
+            if scene:
+                level = scene["level"]
+            return self, {"level": level, **event}
         if event["type"] != "manual":
             if event.get("key") != "manual":
                 return self, event
@@ -60,10 +67,14 @@ class Controls:
             return replace(self, manual=_target(event) if durable else {}), event
 
         change = _target(event)
-        if not change and event.get("stopScene"):
-            return self, event
+        timing = {k: v for k, v in event.items() if k not in ("level", "color")}
+        if scene and not event.get("stopScene") and change.get("level"):
+            # Adjust the overlay without replacing the steady selection.
+            timing["sceneLevel"] = change.pop("level")
         if not change:
-            event = {**event, "resumeScene": True}
+            if timing.get("stopScene") or "sceneLevel" in timing:
+                return self, timing
+            timing["resumeScene"] = True
             change["level"] = self.last_level
         previous = self.manual
         if not previous and state:
@@ -77,5 +88,4 @@ class Controls:
         updated = replace(
             self, manual=target, last_level=target.get("level") or self.last_level
         )
-        timing = {k: v for k, v in event.items() if k not in ("level", "color")}
         return updated, {**timing, "changed": list(change)}

@@ -324,3 +324,70 @@ async def test_default_transition_and_overrides(hass, add_bulb, add_lamp, monkey
     assert bulb.calls[-1] == ("turn_off", {"transition": 2.5})
     await command(hass, "turn_off", transition=0)
     assert bulb.calls[-1] == ("turn_off", {"transition": 0})
+
+
+async def test_effect_dimming_and_restore_after_replacement_and_reload(
+    hass, add_bulb, add_lamp, monkeypatch
+):
+    bulb = await add_bulb("light.one", modes={ColorMode.COLOR_TEMP, ColorMode.HS})
+    entry = await add_lamp(
+        bulb, circadian=False, dim_to_warm=False, default_transition=0
+    )
+    now = round(hass.loop.time())
+    monkeypatch.setattr(hass.loop, "time", lambda: now)
+
+    def controls():
+        attrs = hass.states.get("light.study").attributes
+        return attrs["effect"], attrs["brightness"], attrs["color_temp_kelvin"]
+
+    await command(hass, "turn_on", brightness=180, color_temp_kelvin=3200)
+    now += 1
+    await command(hass, "turn_on", effect="spectrum")
+    assert controls() == ("spectrum", 180, 3200)
+    assert bulb.brightness == 36 and bulb.hs_color == (0, 90)
+
+    # HA computes a step from the virtual control, even mid-animation.
+    now += 0.1
+    await command(hass, "turn_on", brightness_step=-80)
+    assert controls() == ("spectrum", 100, 3200)
+    now += 1
+    await command(hass, "turn_on", effect="breathe")
+    assert controls() == ("breathe", 100, 3200)
+    # Let any pending command clear the device spacing limit.
+    now += 0.05
+    await asyncio.sleep(0)
+    await hass.async_block_till_done()
+    assert bulb.brightness == 20
+    await hass.config_entries.async_reload(entry)
+    await hass.async_block_till_done()
+    assert controls() == ("breathe", 100, 3200)
+    await command(hass, "turn_on", effect="off")
+    assert controls() == ("off", 180, 3200)
+    assert (bulb.brightness, bulb.color_temp_kelvin) == (180, 3200)
+    assert bulb.color_mode == ColorMode.COLOR_TEMP
+
+
+async def test_power_off_cancels_playback_and_preserves_steady_color(
+    hass, add_bulb, add_lamp, monkeypatch
+):
+    bulb = await add_bulb("light.one", modes={ColorMode.HS})
+    entry = await add_lamp(
+        bulb, circadian=False, dim_to_warm=False, default_transition=0
+    )
+    lamp = hass.config_entries.async_get_entry(entry).runtime_data
+    now = round(hass.loop.time())
+    monkeypatch.setattr(hass.loop, "time", lambda: now)
+    await command(hass, "turn_on", brightness=150, hs_color=(210, 80))
+    now += 1
+    await command(hass, "turn_on", effect="spectrum", brightness=100)
+    assert bulb.brightness == 20
+    attrs = hass.states.get("light.study").attributes
+    assert (attrs["brightness"], attrs["hs_color"]) == (100, (210, 80))
+    run = lamp.playback
+    await command(hass, "turn_off")
+    assert not bulb.is_on
+    assert lamp.playback is None and "scene" not in lamp.stored
+    assert run.timer.cancelled() and run.refill.cancelled()
+    await command(hass, "turn_on")
+    assert hass.states.get("light.study").attributes["effect"] == "off"
+    assert (bulb.brightness, bulb.hs_color) == (150, (210, 80))

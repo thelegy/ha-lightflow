@@ -33,6 +33,7 @@ class Playback:
         self.speed = speed
         self.id = uuid4().hex
         self.mappings = targets
+        self.levels: dict[Controller, float] = {}
         self.active: set[Controller] = set()
         self.queue: deque[Cue] = deque()
         self.until = -1
@@ -131,6 +132,7 @@ class Playback:
                 if controller.playback is not self:
                     self.detach(controller)
             self.manual.clear()
+            self.levels.clear()
 
     async def _stop(self):
         # A newer run may already own the same key. Check identity under
@@ -239,6 +241,8 @@ class Playback:
                     del event["key"]
                 if transition is not None:
                     event["transition"] = transition
+                if c in self.levels:
+                    event["level"] = self.levels[c]
                 if mapping:
                     event["mapping"] = mapping
             # Claim the controller before a simultaneous fade timer dispatches
