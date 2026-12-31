@@ -45,13 +45,13 @@ Each controller owns the [steady input](custom_components/lightflow/controls.py)
 | Scene | 20 | Until replaced or released |
 | Base | 0 | Adopted initial state |
 
-The effect picker explicitly starts a scene, including from off. A loop requested by automation respects dashboard off. A notification normally skips a dark lamp. Its optional wake flag can cross manual off while blackout still wins. The dashboard's off command cancels playing notifications.
+The effect picker explicitly starts a scene, including from off. A loop requested by automation respects dashboard off. A notification normally skips a dark lamp. Its optional wake flag can cross manual off while blackout still wins. Powering off a virtual lamp cancels pending and active scenes as well as playing notifications.
 
-Only dimmers advertising native transitions play scenes and notifications. For other members, `steady` removes both sources, including pulses with wake enabled. During playback the engine ranks the existing manual channels at base priority unless they were edited during playback or the scene must respect manual off. Motion can override them, blackout forces off and a dark fixed member stays dark. Removing the scene restores normal arbitration over the same input. Effect Off alone never creates a brightness or color edit.
+Only dimmers advertising native transitions play scenes and notifications. For other members, `steady` removes both sources, including pulses with wake enabled. During playback the engine ranks the existing manual channels at base priority unless the user overrides the color or the scene must respect manual off. Motion can override them, blackout forces off and a dark fixed member stays dark. The slider updates the steady brightness, which scales the current and future scenes. Removing the scene restores normal arbitration over the same input. Effect Off alone never creates a brightness or color edit.
 
 ## Timing
 
-Animations produce timed Bézier curves in Oklab. The engine holds the final color until the next curve, replacement or release. Manual brightness ramps remain linear.
+Animations produce timed Bézier curves in Oklab. Each wrapper scales the incoming curve by the cube root of its steady brightness before blending in the entry transition or a notification. The engine holds the final color until the next curve, replacement or release. Manual brightness ramps remain linear.
 
 Bundled and user animations start immediately. The engine captures each member's estimated output before replacing the old request and blends it with the running scene using a linear Oklab mix weight. A temporary notification stays separate from the captured background. One transition spans all incoming cues, including a final held endpoint. The command can override the default duration, including setting it to zero.
 

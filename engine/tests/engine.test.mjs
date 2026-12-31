@@ -65,6 +65,35 @@ test("manual off blocks automation, cancels a waking pulse and yields to dashboa
   assert.equal(step(stopped, lamp, 1, scene).state.frame.owner, "scene")
 })
 
+test("the virtual slider scales each raw cue without changing the animation clock", () => {
+  const steady = step(null, lamp, 0, { type: "manual", level: 0.6, color: 3200 }).state
+  const playing = step(steady, lamp, 1, {
+    ...scene,
+    lastLevel: 0.6,
+    cues: [{ at: 1, duration: 10, points: [black, hsb(120)] }],
+  }).state
+  const dimmed = step(playing, lamp, 6, {
+    type: "manual",
+    level: 0.4,
+    color: 3200,
+    changed: ["level"],
+  })
+  assert.equal(playing.intent.requests.find((r) => r.key === "manual").level, 0.6)
+  assert.equal(dimmed.state.frame.owner, "scene")
+  assert.equal(dimmed.commands[0].brightness, 13) // 255 × 0.4 × 0.5³ halfway through the cue.
+  assert.deepEqual(dimmed.commands[0].color, [120, 100])
+  const next = step(dimmed.state, lamp, 11, {
+    type: "cues",
+    key: "scene",
+    cues: [{ at: 11, duration: 0, points: [hsb(240, 1, 0.5)] }],
+  })
+  assert.equal(next.commands[0].brightness, 51)
+  assert.deepEqual(next.commands[0].color, [240, 100])
+  const stopped = step(next.state, lamp, 12, { type: "manual", stopScene: true })
+  assert.deepEqual(stopped.commands, [{ id: "desk", brightness: 102, color: 3200, duration: 0 }])
+  assert.equal(stopped.state.wake, null)
+})
+
 test("a new backdrop during a pulse leaves its expiry unchanged", () => {
   const active = step(null, lamp, 0, scene)
   const pulse = step(active.state, lamp, 1, { type: "pulse", key: "bell" })

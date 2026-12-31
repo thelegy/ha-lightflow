@@ -112,7 +112,11 @@ Keep each ID (here, `evening`) stable when renaming a curve. Each segment lists 
 
 ## Control the lamp
 
-Use the new `light` entity for power, brightness, color and transitions. Select **breathe** for a minute-long loop from 20% to 80% and back, or **spectrum** to add cycling hues. During playback the controls keep your selected brightness and color while the physical lights follow the animation. If you start an effect from off, the controls show the remembered brightness. Selecting the **off** effect reveals the underlying setting, including off. If you also choose a color in the same turn-on command, a dark lamp comes on at its remembered brightness. Switching the lamp off keeps it dark until you turn it back on, even if motion fires.
+Use the new `light` entity for power, brightness, color and transitions. Select **breathe** for a minute-long loop from 20% to 80% of the virtual lamp’s brightness and back, or **spectrum** to add cycling hues. At 50% brightness, **breathe** varies the physical lamp between 10% and 40%.
+
+During playback the virtual lamp keeps your selected color. Its brightness slider scales the animation without restarting it. The same brightness applies to later effects and steady colors. On a composite, moving the slider during playback adjusts only the members playing an effect. Motion and blackout can still take priority. Starting an effect from off uses the remembered brightness.
+
+Choose **Off** in the effect picker to return to the selected color at the current brightness. For example, if you dim an effect from 80% to 20%, the lamp stays at 20% when you stop it. An effect started from off returns to off if you leave the brightness alone. If you also choose a color in the same turn-on command, a dark lamp comes on at its remembered brightness. Switching the virtual lamp off cancels the effect and keeps the lamp dark until you turn it back on, even if motion fires.
 
 Set **Default transition duration** under **Reconfigure** to choose the fade time for power, brightness, color and animation changes. It defaults to 1 second. A command’s `transition` overrides this setting, including `transition: 0` for an immediate change.
 
@@ -212,7 +216,7 @@ sequence:
     data: {key: doorbell, preset: warm_double_pulse}
 ```
 
-Motion expires at second 25 during the doorbell pulse. At second 26 the scene is at about **69%**. With the default **Return fade duration** of 0.5 seconds, the lamp aims for **70% at second 26.5** and continues toward 80% at second 30. The loop keeps playing until you stop or replace it.
+Motion expires at second 25 during the doorbell pulse. At second 26 the scene is at about **69%** of the virtual lamp’s brightness. With the default **Return fade duration** of 0.5 seconds, the lamp aims for **70% at second 26.5** and continues toward 80% at second 30. The loop keeps playing until you stop or replace it.
 
 ## Check Lightflow after installation
 

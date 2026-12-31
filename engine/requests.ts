@@ -29,6 +29,7 @@ type Channel = keyof Target
 type Scene = {
   key: string
   effect: string
+  lastLevel?: number
   mapping?: Mapping
   entry?: Entry
 }
@@ -60,6 +61,9 @@ export type Edit =
       type: "scene"
       key?: string
       effect: string
+      /** Follow the lamp brightness, falling back to this value when off. */
+      lastLevel?: number
+      manual?: Target
       transition?: number
       keepManual?: boolean
       resume?: boolean
@@ -107,17 +111,23 @@ export function active(intent: Intent, now: number): Demand[] {
   const demands = intent.requests.filter(
     (d) => now < (d.until ?? Infinity) && !masked.has(d.source),
   )
-  const entry = intent.scene?.entry
-  if (entry && now < entry.end) {
-    const index = demands.findIndex((d) => d.source === "scene")
-    const scene = demands[index]
-    if (scene?.curve) demands[index] = { ...scene, curve: crossfade(scene.curve, entry, now) }
-  }
-  // A scene overlays the existing input. Motion can still interrupt it,
-  // including on fixed members and while the scene is inhibited.
   if (intent.scene) {
+    const { lastLevel, entry } = intent.scene
     const index = demands.findIndex((d) => d.key === "manual" && d.until === undefined)
     const manual = demands[index]
+    const sceneIndex = demands.findIndex((d) => d.source === "scene")
+    const scene = demands[sceneIndex]
+    if (scene?.curve) {
+      let curve = scene.curve
+      if (lastLevel !== undefined) {
+        // The slider sets the destination even during a fade. When starting
+        // from off, use the remembered level without turning the base on.
+        const level = destination(manual?.level ?? find(intent, "base")?.level ?? 0) || lastLevel
+        curve = { ...curve, level }
+      }
+      if (entry && now < entry.end) curve = crossfade(curve, entry, now)
+      demands[sceneIndex] = { ...scene, curve }
+    }
     if (manual) {
       const { overrides } = intent
       // Only a channel edited during playback can compete with the scene.
@@ -179,6 +189,10 @@ function manual(
   const overrides = intent.overrides
   release(intent, "manual")
   if (!edit.resumeScene) intent.overrides = [...new Set([...overrides, ...changed])]
+  if (intent.scene?.lastLevel !== undefined && level && changed.includes("level")) {
+    // Scale the scene with the new steady target instead of masking its curve.
+    intent.overrides = intent.overrides.filter((channel) => channel !== "level")
+  }
   if (level === 0 && changed.includes("level"))
     intent.requests = intent.requests.filter((d) => d.source !== "notification")
 
@@ -186,13 +200,15 @@ function manual(
   const levels = previous && !changed.includes("level") ? [previous] : demands
   const start = resolvedLevel(levels, now)
   const base = resolvedLevel(steady(levels), now)
+  // The scene already transitions to the scaled output. On release the
+  // bulb needs the destination, while fixed members still need their ramp.
   const sceneLevel = intent.scene && !intent.overrides.includes("level")
   intent.requests.push({
     key: "manual",
     source: "manual",
-    level: level === undefined ? undefined : fade(now, sceneLevel ? base : start, level, duration),
+    level: level === undefined || sceneLevel ? level : fade(now, start, level, duration),
     steadyLevel:
-      level !== undefined && !sceneLevel && duration && base !== start
+      level !== undefined && duration && (sceneLevel || base !== start)
         ? fade(now, base, level, duration)
         : undefined,
     switchAt: edit.switchAt ?? undefined,
@@ -273,16 +289,28 @@ export function apply(intent: Intent, now: number, edit: Edit, defaultTransition
     if (edit.type === "scene") {
       const duration = edit.resume ? 0 : (edit.transition ?? defaultTransition)
       if (!Number.isFinite(duration) || duration < 0) throw new RangeError("Invalid transition")
-      const scene: Scene = { key, effect: edit.effect, mapping: edit.mapping }
+      const scene: Scene = {
+        key,
+        effect: edit.effect,
+        lastLevel: edit.lastLevel,
+        mapping: edit.mapping,
+      }
       if (duration) {
         const from = currentColor(underlying(active(intent, now), now), edit.mapping)
         scene.entry = { start: now, end: now + duration, from }
+      }
+      if (edit.manual) {
+        manual(intent, now, { type: "manual", ...edit.manual, changed: ["level"] }, 0)
       }
       // Restore already has the exact channels, including edits committed
       // while the host was registering wrappers or loading the first cues.
       const keep = edit.keepManual || (edit.key !== undefined && manualTarget(intent) === 0)
       startScene(intent, scene, edit.resume || keep)
       if (!edit.resume) intent.overrides = keep ? ["level", "color"] : []
+      // A slider edit made while the first cues were loading also scales playback.
+      if (scene.lastLevel !== undefined && manualTarget(intent)) {
+        intent.overrides = intent.overrides.filter((channel) => channel !== "level")
+      }
     }
     applyCues(intent, now, edit)
     return edit

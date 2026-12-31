@@ -51,6 +51,17 @@ class Controls:
 
     def edit(self, event, state, at):
         """Stage a replacement and describe the channels to transition."""
+        if event["type"] == "scene":
+            # From off the scene uses the remembered brightness. Only an
+            # explicit brightness alongside the effect changes the selection.
+            event = {**event, "lastLevel": self.last_level}
+            if (level := event.pop("level", None)) is None:
+                return self, event
+            target = {**self.manual, "level": level}
+            return replace(self, manual=target, last_level=level), {
+                **event,
+                "manual": target,
+            }
         if event["type"] != "manual":
             if event.get("key") != "manual":
                 return self, event

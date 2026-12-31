@@ -66,7 +66,7 @@ class Playback:
             )
 
     async def start(
-        self, collection, animation, context, *, epoch=None, transition=None
+        self, collection, animation, context, *, epoch=None, transition=None, level=None
     ):
         if self.key in ("manual", "base") or (
             self.key == "scene" and collection and not self.dashboard
@@ -114,7 +114,7 @@ class Playback:
                 return
             self.start_time = requested if self.restoring else self.hass.loop.time()
             self.epoch = epoch if self.restoring else time()
-            await self._dispatch(effect, context, transition)
+            await self._dispatch(effect, context, transition, level)
             self._schedule_refill()
         except asyncio.CancelledError:
             await self._stop()
@@ -205,7 +205,7 @@ class Playback:
             _LOGGER.error("Cannot dispatch Lightflow animation: %s", err)
             await self._stop()
 
-    async def _dispatch(self, effect=None, context=None, transition=None):
+    async def _dispatch(self, effect=None, context=None, transition=None, level=None):
         now = self.hass.loop.time()
         changed = {c: [] for c in self.active} if effect else {}
         # A late timer folds all missed cues into a single step per wrapper.
@@ -239,6 +239,8 @@ class Playback:
                     del event["key"]
                 if transition is not None:
                     event["transition"] = transition
+                if level is not None:
+                    event["level"] = level
                 if mapping:
                     event["mapping"] = mapping
             # Claim the controller before a simultaneous fade timer dispatches
