@@ -155,6 +155,21 @@ test("long manual fades keep their deadline through a pulse", () => {
   }
 })
 
+test("canceling a pulse honors the return time or the explicit Off transition", () => {
+  const rig = { ...lamp, joinTime: 0.7 }
+  for (const initial of [manual(0.5, 3000), scene([kelvin(3000)]), manual(0)]) {
+    const base = step(null, rig, 0, initial)
+    const ringing = step(base.state, rig, 1, { ...bell, wake: true })
+    const peak = advance(ringing.state, 1.4, rig)
+    const off = initial.level === 0
+    const cancel = off ? manual(0, undefined, 1) : { type: "release", key: "bell" }
+    const back = step(peak, rig, 1.4, cancel)
+    assert.equal(back.commands[0].duration, off ? 1 : 0.7)
+    assert.equal(back.commands[0].brightness, base.state.sent[0].brightness)
+    assert.equal(back.state.wake, null)
+  }
+})
+
 test("muting and unmuting the bell leaves a native tint fade on schedule", () => {
   const warm = step(null, lamp, 0, manual(0.5, 3000))
   const cool = step(warm.state, lamp, 1, manual(0.5, 6000, 6))
@@ -218,14 +233,17 @@ test("a tint edit during a pulse follows each bulb's uninterrupted native fade",
 })
 
 test("a brightness edit retimes the active white fade underneath the bell", () => {
-  const warm = step(null, lamp, 0, manual(0.5, 3000))
-  const cool = step(warm.state, lamp, 1, manual(0.5, 6000, 6))
-  const ringing = step(cool.state, lamp, 2, bell)
-  const edited = step(advance(ringing.state, 3), lamp, 3, {
-    ...manual(0.7, 6000, 4),
-    changed: ["level"],
-  })
-  assert.equal(advance(edited.state, 4).sent[0].color, 4000)
+  const moving = { ...scene([kelvin(3000), kelvin(3000, 0.6)], 10), lastLevel: 1 }
+  for (const initial of [null, step(null, lamp, 0, moving).state]) {
+    const warm = step(initial, lamp, 0.5, manual(0.5, 3000))
+    const cool = step(advance(warm.state, 1), lamp, 1, manual(0.5, 6000, 6))
+    const ringing = step(advance(cool.state, 2), lamp, 2, bell)
+    const edited = step(advance(ringing.state, 3), lamp, 3, {
+      ...manual(0.7, 6000, 4),
+      changed: ["level"],
+    })
+    assert.equal(advance(edited.state, 4).sent[0].color, 4000)
+  }
 })
 
 test("a pulse cannot rewind a color fade completed at the device limit", () => {

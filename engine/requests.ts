@@ -204,6 +204,7 @@ function manual(
   // The scene already transitions to the scaled output. On release the
   // bulb needs the destination, while fixed members still need their ramp.
   const sceneLevel = intent.scene && !intent.overrides.includes("level")
+  const fadeColor = changed.includes("color") || now < (previous?.colorEnd ?? now)
   intent.requests.push({
     key: "manual",
     source: "manual",
@@ -214,7 +215,7 @@ function manual(
         : undefined,
     switchAt: edit.switchAt ?? undefined,
     color,
-    colorEnd: changed.includes("color") && duration ? now + duration : undefined,
+    colorEnd: color !== undefined && fadeColor && duration ? now + duration : undefined,
   })
 }
 

@@ -342,8 +342,9 @@ function plan(previous: State, devices: Outputs, lamp: Lamp, change: Change): Pl
   const fading = ready.filter(native)
   const fixed = ready.filter((m) => !native(m))
   let wake = Infinity
+  const limit = lamp.fadeLimit ?? 60
+  let mixLimit = limit
   if (fading.length) {
-    const limit = lamp.fadeLimit ?? 60
     const joinTime = Math.min(lamp.joinTime ?? 0.5, limit)
     const last = previous.baseline?.frame ?? previous.frame
     const rejoin =
@@ -398,8 +399,15 @@ function plan(previous: State, devices: Outputs, lamp: Lamp, change: Change): Pl
       } else nativeTargets(output, owners, fading, limit, join)
     }
     wake = state.nativeWake ?? Infinity
+    if (mixing && !owners.pulse) {
+      // Only a cancellation needs a return fade. A late alarm must catch up now.
+      const interrupted = previous.intent.requests.some(
+        (d) => d.pulse && d.key === previous.frame.owner && now < (d.until ?? Infinity),
+      )
+      mixLimit = interrupted ? Math.min(limit, join ?? joinTime) : 0
+    }
   }
-  if (mixing) wake = mixOutput(devices, sent, owners, fading, lamp, wake)
+  if (mixing) wake = mixOutput(devices, sent, owners, fading, mixLimit, wake)
   if (fixed.length) wake = Math.min(wake, steadyTargets(devices, fixedOwners, fixed))
   state.wake = deadline(wake)
   state.sent = [...devices.sent.values()]
@@ -413,16 +421,12 @@ function mixOutput(
   regular: Map<string, Sent>,
   owners: Winners,
   members: Member[],
-  lamp: Lamp,
+  limit: number,
   wake: number,
 ) {
   const { pulse } = owners
   const segments: Sent[] = []
-  const horizon = Math.min(
-    lamp.fadeLimit ?? 60,
-    wake - now,
-    pulse ? Infinity : (lamp.joinTime ?? 0.5),
-  )
+  const horizon = Math.min(limit, wake - now)
   for (const member of members) {
     const base = regular.get(member.id)
     if (!base) continue
@@ -434,7 +438,10 @@ function mixOutput(
     }
     const plan = planMix(pulse, base, now, horizon, shift, member, currentTarget(member, old, now))
     if (!plan) {
-      send(member, base.brightness, base.color, Math.max(0, base.end - now), true)
+      // A settled target has no remaining fade of its own. If the mix
+      // was interrupted, use the same return time as an ordinary edit.
+      const duration = base.at < now && base.end <= now ? horizon : base.end - now
+      send(member, base.brightness, base.color, duration, true)
       continue
     }
     segments.push(base)
