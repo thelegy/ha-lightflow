@@ -10,7 +10,7 @@
     "build:runtime": "node scripts/build-runtime.js",
     "typecheck": "tsc --noEmit -p engine && tsc --noEmit -p frontend && tsc --noEmit -p animations",
     "lint": "oxlint --deny-warnings",
-    "test": "node --test engine/tests/*.test.mjs"
+    "test": "node --test engine/tests/*.test.mjs frontend/tests/*.test.mjs"
   },
   "devDependencies": {
     "esbuild": "0.28.1",

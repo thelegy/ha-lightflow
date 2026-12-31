@@ -3,6 +3,9 @@
     "target": "ES2024",
     "module": "ESNext",
     "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
+    "types": ["vite/client"],
     "strict": true,
     "skipLibCheck": true,
     "useDefineForClassFields": false

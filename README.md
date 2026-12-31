@@ -124,6 +124,16 @@ Lightflow resolves brightness and color separately. From highest priority to low
 
 If you control a light or switch directly in Home Assistant, Lightflow yields that member until the next virtual light command. Blackout still takes priority. External remotes may omit the Home Assistant user ID that Lightflow uses to recognize a manual change.
 
+## Preview an animation
+
+Open **Lightflow → Simulator** and choose an animation. Each time you open the tab, the panel lists the examples and all animations Lightflow has discovered in Home Assistant. Playback runs in your browser and sends no commands to real lights. Restart fetches the latest source for an installed animation.
+
+To run the simulator without Home Assistant, serve the packaged files from the repository root with `python3 -m http.server 8000 --bind 127.0.0.1 --directory custom_components/lightflow/dist` and open [the standalone simulator](http://127.0.0.1:8000/simulator.html). No build is required.
+
+On the standalone page, choose **Open files** to load one or more local [Lightflow collections](animations/README.md) (`.ts` or `.js`, up to 64 KiB each). The first animation starts automatically. Pick others under **Local files**. Reopen an edited file to replace its entries. Files stay in memory in this tab and disappear on reload.
+
+The simulator runs collections in QuickJS WebAssembly in a web worker. It uses the same packaged controller as Home Assistant for six virtual lamps, each with one xy bulb and adaptive adjustments off. The display follows the resulting xy and brightness fades. Actual bulbs may differ in gamut, calibration and timing.
+
 ## Write your own animations
 
 Collections import `lightflow/v1`. Each animation describes a sequence of Oklab colors, with intensity built in. Lightflow converts those curves to native transitions for each lamp. Use `sequence(a, b)` to play two animations in order, `loop(a, b)` to repeat them, or `[a, b]` to play them on alternating lamps.

@@ -40,7 +40,7 @@ function xyz({ L, a, b }: Color): Triple {
   ]
 }
 
-function channels(x: number, y: number, z: number): Triple {
+export function channels(x: number, y: number, z: number): Triple {
   return [
     3.240969942 * x - 1.537383178 * y - 0.49861076 * z,
     -0.969243636 * x + 1.875967502 * y + 0.041555057 * z,

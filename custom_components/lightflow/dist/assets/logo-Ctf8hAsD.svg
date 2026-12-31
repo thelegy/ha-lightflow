@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-labelledby="title">
+  <title id="title">ha-lightflow</title>
+  <defs>
+    <linearGradient id="warm" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#FFF1A8"/>
+      <stop offset="1" stop-color="#FF9855"/>
+    </linearGradient>
+    <linearGradient id="flow" x1="0" y1="0" x2="1" y2="0">
+      <stop stop-color="#55D9CF"/>
+      <stop offset="1" stop-color="#A3EFDB"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="62" height="62" rx="17" fill="#132B38" stroke="#71939E" stroke-width="2"/>
+  <path d="M17 31a15 15 0 0 1 30 0c-5-3-10-3-15 0s-10 3-15 0Z" fill="url(#warm)"/>
+  <g fill="none" stroke-linecap="round">
+    <path d="M12 38c7 5 13 5 20 0s13-5 20 0" stroke="url(#warm)" stroke-width="5"/>
+    <path d="M12 48c7 5 13 5 20 0s13-5 20 0" stroke="url(#flow)" stroke-width="5"/>
+  </g>
+</svg>

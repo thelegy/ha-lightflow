@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Lightflow · Animation simulator</title>
+    <link rel="icon" href="../logo.svg" />
+    <style>
+      html {
+        color-scheme: dark;
+        color: #f1f5fa;
+        background: #101216;
+        font-family: system-ui, sans-serif;
+      }
+      body {
+        margin: 0;
+        min-height: 100svh;
+        display: grid;
+        place-items: center;
+        background: radial-gradient(ellipse at 50% 30%, #1c2028, transparent 75%);
+      }
+      lightflow-simulator {
+        width: min(1120px, 92%);
+        margin: 32px 0;
+      }
+    </style>
+    <script type="module" src="./simulator.ts"></script>
+  </head>
+  <body>
+    <lightflow-simulator></lightflow-simulator>
+  </body>
+</html>

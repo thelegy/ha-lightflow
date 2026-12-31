@@ -1,9 +1,14 @@
 import { defineConfig } from "vite";
+
 export default defineConfig({
+  base: "./",
+  worker: {
+    rolldownOptions: { output: { entryFileNames: "worker.js" } },
+  },
   build: {
     rolldownOptions: {
-      input: "panel.ts",
-      output: { entryFileNames: "panel.js" },
+      input: { panel: "panel.ts", standalone: "simulator.html" },
+      output: { entryFileNames: "[name].js", chunkFileNames: "[name].js" },
     },
     modulePreload: false,
     license: { fileName: "panel.LICENSE.md" },

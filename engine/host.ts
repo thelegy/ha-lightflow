@@ -26,7 +26,7 @@ type Job =
     }
   | ({ type: "map" } & GroupEdit)
 
-type StepJob = Extract<Job, { type: "step" }>
+export type StepJob = Extract<Job, { type: "step" }>
 
 function swatch(selected: Color | undefined, { lamp, kelvin, chromatic }: StepJob) {
   const color = selected ?? DEFAULT_WHITE
