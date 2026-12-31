@@ -1,88 +1,93 @@
-# Effect controls in Home Assistant
+# One brightness for effects and steady colors
 
-[The same three tests](test_effects.py) ran on each version with Home Assistant Core 2026.12.2 and a simulated bulb. Each test starts with warm white at 80% brightness.
+[Six Home Assistant tests](test_effects.py) ran with a simulated bulb on Core 2026.12.4. Each starts at 80% in warm white.
 
-## Before this PR · main · [4639b18](https://github.com/thelegy/ha-lightflow/commit/4639b18004c444adc5b297fd75bf38a48a76e7b9)
+- No slider edit → stopping Spectrum should restore 80%.
+- Set the slider to 20% → the running effect, the next effect and the steady color should all use that setting.
+- Turn the lamp off and on → the effect should stay off.
+
+## Updated PR · [6ed097d](https://github.com/thelegy/ha-lightflow/commit/6ed097dc43ac9e910490034eaf9e0010b6599d03)
 
 ```text
 ============================= test session starts ==============================
-collecting ... collected 3 items
+collecting ... collected 6 items
 
-tests/test_effects.py::test_only_the_bulb_changes_color_during_spectrum PASSED [ 33%]
-tests/test_effects.py::test_stopping_the_dimmed_effect_restores_80_percent FAILED [ 66%]
-tests/test_effects.py::test_powering_the_lamp_back_on_keeps_the_effect_off FAILED [100%]
+tests/test_effects.py::test_only_the_bulb_changes_color_during_spectrum PASSED [ 16%]
+tests/test_effects.py::test_no_slider_edit_restores_the_original_80_percent PASSED [ 33%]
+tests/test_effects.py::test_slider_scales_the_current_effect_and_the_next_one PASSED [ 50%]
+tests/test_effects.py::test_stopping_after_dimming_keeps_20_percent_for_steady_colors PASSED [ 66%]
+tests/test_effects.py::test_powering_the_lamp_back_on_keeps_the_effect_off PASSED [ 83%]
+tests/test_effects.py::test_stopping_during_the_fade_does_not_flash_the_old_brightness PASSED [100%]
+
+============================== 6 passed in 7.00s ===============================
+```
+
+## Previous PR revision · [4fdcda8](https://github.com/thelegy/ha-lightflow/commit/4fdcda84ffaed96af562d3897831f40d49f434b7)
+
+```text
+============================= test session starts ==============================
+collecting ... collected 6 items
+
+tests/test_effects.py::test_only_the_bulb_changes_color_during_spectrum PASSED [ 16%]
+tests/test_effects.py::test_no_slider_edit_restores_the_original_80_percent PASSED [ 33%]
+tests/test_effects.py::test_slider_scales_the_current_effect_and_the_next_one PASSED [ 50%]
+tests/test_effects.py::test_stopping_after_dimming_keeps_20_percent_for_steady_colors FAILED [ 66%]
+tests/test_effects.py::test_powering_the_lamp_back_on_keeps_the_effect_off PASSED [ 83%]
+tests/test_effects.py::test_stopping_during_the_fade_does_not_flash_the_old_brightness FAILED [100%]
 
 =================================== FAILURES ===================================
-_____________ test_stopping_the_dimmed_effect_restores_80_percent ______________
-tests/test_effects.py:43: in test_stopping_the_dimmed_effect_restores_80_percent
-    assert round(bulb["brightness"] * 100 / 255) == 80
-E   assert 20 == 80
-E    +  where 20 = round(((51 * 100) / 255))
+________ test_stopping_after_dimming_keeps_20_percent_for_steady_colors ________
+tests/test_effects.py:64: in test_stopping_after_dimming_keeps_20_percent_for_steady_colors
+    assert round(bulb["brightness"] * 100 / 255) == 20
+E   assert 80 == 20
+E    +  where 80 = round(((204 * 100) / 255))
+_______ test_stopping_during_the_fade_does_not_flash_the_old_brightness ________
+tests/test_effects.py:82: in test_stopping_during_the_fade_does_not_flash_the_old_brightness
+    assert virtual["brightness"] == 51
+E   assert 204 == 51
+=========================== short test summary info ============================
+FAILED tests/test_effects.py::test_stopping_after_dimming_keeps_20_percent_for_steady_colors - assert 80 == 20
+ +  where 80 = round(((204 * 100) / 255))
+FAILED tests/test_effects.py::test_stopping_during_the_fade_does_not_flash_the_old_brightness - assert 204 == 51
+========================= 2 failed, 4 passed in 7.09s ==========================
+```
+
+## Main · [4639b18](https://github.com/thelegy/ha-lightflow/commit/4639b18004c444adc5b297fd75bf38a48a76e7b9)
+
+```text
+============================= test session starts ==============================
+collecting ... collected 6 items
+
+tests/test_effects.py::test_only_the_bulb_changes_color_during_spectrum PASSED [ 16%]
+tests/test_effects.py::test_no_slider_edit_restores_the_original_80_percent PASSED [ 33%]
+tests/test_effects.py::test_slider_scales_the_current_effect_and_the_next_one FAILED [ 50%]
+tests/test_effects.py::test_stopping_after_dimming_keeps_20_percent_for_steady_colors PASSED [ 66%]
+tests/test_effects.py::test_powering_the_lamp_back_on_keeps_the_effect_off FAILED [ 83%]
+tests/test_effects.py::test_stopping_during_the_fade_does_not_flash_the_old_brightness FAILED [100%]
+
+=================================== FAILURES ===================================
+____________ test_slider_scales_the_current_effect_and_the_next_one ____________
+tests/test_effects.py:54: in test_slider_scales_the_current_effect_and_the_next_one
+    assert 0 < bulb["brightness"] < 51
+E   assert 51 < 51
 _____________ test_powering_the_lamp_back_on_keeps_the_effect_off ______________
-tests/test_effects.py:52: in test_powering_the_lamp_back_on_keeps_the_effect_off
+tests/test_effects.py:74: in test_powering_the_lamp_back_on_keeps_the_effect_off
     assert virtual["effect"] == "off"
 E   AssertionError: assert 'breathe' == 'off'
 E     
 E     - off
 E     + breathe
+_______ test_stopping_during_the_fade_does_not_flash_the_old_brightness ________
+tests/test_effects.py:83: in test_stopping_during_the_fade_does_not_flash_the_old_brightness
+    assert bulb["brightness"] == 51
+E   assert 53 == 51
 =========================== short test summary info ============================
-FAILED tests/test_effects.py::test_stopping_the_dimmed_effect_restores_80_percent - assert 20 == 80
- +  where 20 = round(((51 * 100) / 255))
+FAILED tests/test_effects.py::test_slider_scales_the_current_effect_and_the_next_one - assert 51 < 51
 FAILED tests/test_effects.py::test_powering_the_lamp_back_on_keeps_the_effect_off - AssertionError: assert 'breathe' == 'off'
   
   - off
   + breathe
-========================= 2 failed, 1 passed in 3.87s ==========================
-```
-
-## After · PR #33 · [4fdcda8](https://github.com/thelegy/ha-lightflow/commit/4fdcda84ffaed96af562d3897831f40d49f434b7)
-
-```text
-============================= test session starts ==============================
-collecting ... collected 3 items
-
-tests/test_effects.py::test_only_the_bulb_changes_color_during_spectrum PASSED [ 33%]
-tests/test_effects.py::test_stopping_the_dimmed_effect_restores_80_percent PASSED [ 66%]
-tests/test_effects.py::test_powering_the_lamp_back_on_keeps_the_effect_off PASSED [100%]
-
-============================== 3 passed in 3.78s ===============================
-```
-
-## Original report · before the virtual lamp refactor · [e72039c](https://github.com/thelegy/ha-lightflow/commit/e72039cbcc56a5098fc4dd85e15681a487469fa3)
-
-```text
-============================= test session starts ==============================
-collecting ... collected 3 items
-
-tests/test_effects.py::test_only_the_bulb_changes_color_during_spectrum FAILED [ 33%]
-tests/test_effects.py::test_stopping_the_dimmed_effect_restores_80_percent FAILED [ 66%]
-tests/test_effects.py::test_powering_the_lamp_back_on_keeps_the_effect_off FAILED [100%]
-
-=================================== FAILURES ===================================
-_______________ test_only_the_bulb_changes_color_during_spectrum _______________
-tests/test_effects.py:34: in test_only_the_bulb_changes_color_during_spectrum
-    assert virtual["color_temp_kelvin"] == 3200
-E   assert None == 3200
-_____________ test_stopping_the_dimmed_effect_restores_80_percent ______________
-tests/test_effects.py:43: in test_stopping_the_dimmed_effect_restores_80_percent
-    assert round(bulb["brightness"] * 100 / 255) == 80
-E   assert 20 == 80
-E    +  where 20 = round(((51 * 100) / 255))
-_____________ test_powering_the_lamp_back_on_keeps_the_effect_off ______________
-tests/test_effects.py:52: in test_powering_the_lamp_back_on_keeps_the_effect_off
-    assert virtual["effect"] == "off"
-E   AssertionError: assert 'breathe' == 'off'
-E     
-E     - off
-E     + breathe
-=========================== short test summary info ============================
-FAILED tests/test_effects.py::test_only_the_bulb_changes_color_during_spectrum - assert None == 3200
-FAILED tests/test_effects.py::test_stopping_the_dimmed_effect_restores_80_percent - assert 20 == 80
- +  where 20 = round(((51 * 100) / 255))
-FAILED tests/test_effects.py::test_powering_the_lamp_back_on_keeps_the_effect_off - AssertionError: assert 'breathe' == 'off'
-  
-  - off
-  + breathe
-============================== 3 failed in 3.95s ===============================
+FAILED tests/test_effects.py::test_stopping_during_the_fade_does_not_flash_the_old_brightness - assert 53 == 51
+========================= 3 failed, 3 passed in 7.08s ==========================
 ```
 
