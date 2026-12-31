@@ -228,17 +228,24 @@ class CompositeLight(LightGroup):
     async def async_turn_on(self, **kwargs):
         effect = kwargs.get(Arg.EFFECT)
         if effect == EFFECT_OFF:
-            # HA skips offline entities when forwarding Off. Freeze their
-            # current brightness just as we do for connected bulbs.
+            # HA strips the effect for fixed members, turning a bare Effect
+            # Off into an unintended power-on. Only address playback owners.
+            stop_only = kwargs.keys() <= {Arg.EFFECT, Arg.TRANSITION}
+            stops = []
             for wrapper in self.wrappers.values():
-                if wrapper.hass and not wrapper.available:
-                    controller = wrapper.controller
-                    if (
-                        pending := controller.pending_animation
-                    ) and pending.key == "scene":
-                        controller.pending_animation = None
-                    if controller.playback and controller.playback.key == "scene":
-                        await wrapper.async_turn_on(effect=EFFECT_OFF)
+                controller = wrapper.controller
+                if not wrapper.hass or not (
+                    controller.playback or controller.pending_animation
+                ):
+                    continue
+                if stop_only or not wrapper.available:
+                    wrapper.async_set_context(self._context)
+                    args = kwargs if stop_only else {Arg.EFFECT: EFFECT_OFF}
+                    stops.append(wrapper.async_turn_on(**args))
+            await asyncio.gather(*stops)
+            if stop_only:
+                self._ramp = None
+                return
         elif effect is not None:
             transition = kwargs.get(Arg.TRANSITION)
             # One timeline for every fading member. An explicit brightness
@@ -364,12 +371,12 @@ class LightflowLight(LightEntity, RestoreEntity):
         try:
             event = {"type": "refresh"}
             if data is not None:
-                # The scene epoch belongs to playback and never enters the engine.
-                saved = {k: data[k] for k in ("last_level", "blackouts") if k in data}
-                for key in ("base", "manual", "steady"):
-                    if target := data.get(key):
-                        saved[key] = {k: target.get(k) for k in ("level", "color")}
-                event = {"type": "restore", "preferences": saved, "defer": resume}
+                controller.restore(data)
+                event = {
+                    "type": "restore",
+                    "blackouts": data.get("blackouts", []),
+                    "defer": resume,
+                }
             await controller.async_update(event)
         except BaseException:
             await controller.async_close()
@@ -433,7 +440,8 @@ class LightflowLight(LightEntity, RestoreEntity):
         )
         scene = state["intent"]["scene"]
         self._attr_effect = scene["effect"] if scene else EFFECT_OFF
-        self._attr_brightness = state["brightness"]
+        level = display["level"]
+        self._attr_brightness = max(1, round(255 * level)) if level else 0
         self._attr_is_on = bool(self._attr_brightness)
         self._attr_color_mode = ColorMode(display["mode"])
         color = display.get("color")

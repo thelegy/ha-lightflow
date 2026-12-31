@@ -2,12 +2,12 @@
 
 [Setup and examples](README.md) · [Decision records](adr.md)
 
-The Lightflow hub creates one wrapper per physical output. Each composite subentry creates a Home Assistant light group that forwards commands to those wrappers and tracks their state. The group maps explicit brightness targets before forwarding them. Each wrapper owns its controller, so overlapping groups share the same requests and transitions. Older standalone entries keep their original multi-output controller. Dashboard commands and automations change its requests. Each physical light or switch receives a target suited to its capabilities.
+The Lightflow hub creates one wrapper per physical output. Each composite subentry creates a Home Assistant light group that forwards commands to those wrappers and tracks their state. The group maps explicit brightness targets before forwarding them. Each wrapper owns its controller, so overlapping groups share the same requests and transitions. Older standalone entries keep their original multi-output controller. Dashboard commands set the steady input. Automations submit requests to the engine. Each physical light or switch receives a target suited to its capabilities.
 
 ```text
 light.turn_on / turn_off       lightflow.request / play / inhibit / release
+         steady input          ordered requests
                      \         /
-                  ordered requests
                          |
              filter and select owners
                          |
@@ -26,11 +26,11 @@ The [TypeScript engine](engine/README.md) runs every lamp, including lamps with 
 
 [The Python host](custom_components/lightflow/controller.py) reads capabilities, member reports, selected curve segments and solar observations. It gives the engine member positions in place of entity IDs. [The runtime](custom_components/lightflow/runtime.py) batches simultaneous requests, including sibling wrappers that need to dispatch in the same event loop turn for Zigbee routing. One task owns the trusted QuickJS store. The HA executor imports Wasmtime, compiles the module once per process, loads the bundle once per store and runs the computations and JSON conversions. The trusted VM has no module loader. Its only entry point takes a JSON string as a function argument.
 
-Each controller retains the last committed engine snapshot in memory. An invalid edit leaves it unchanged. A VM trap discards the store, so the next call can reload the bundle and resume from that snapshot. The final controller unload and HA shutdown free the store. User collections and the type stripper run in a separate process with a separate queue. Even a stopped or busy animation worker leaves ordinary lighting controls available.
+Each controller owns the [steady input](custom_components/lightflow/controls.py) and retains the last committed engine snapshot in memory. Power is encoded in the level. Zero is explicit off, and a missing channel inherits the adopted baseline. The last nonzero level supplies a plain turn-on. A dashboard edit stages the complete destination under the lamp lock. The controller commits it with the plan, so a failed or superseded computation cannot change the saved selection. An invalid edit leaves it unchanged. A VM trap discards the store, so the next call can reload the bundle and resume from that snapshot. The final controller unload and HA shutdown free the store. User collections and the type stripper run in a separate process with a separate queue. Even a stopped or busy animation worker leaves ordinary lighting controls available.
 
 ## From an event to a target
 
-[light.py](custom_components/lightflow/light.py) translates dashboard changes into manual requests. [services.py](custom_components/lightflow/services.py) registers actions with Home Assistant's batched entity service API, which resolves targets and checks permissions. All lamps in a call use the same start time.
+[light.py](custom_components/lightflow/light.py) translates dashboard changes into input edits. [services.py](custom_components/lightflow/services.py) registers actions with Home Assistant's batched entity service API, which resolves targets and checks permissions. All lamps in a call use the same start time.
 
 [requests.ts](engine/requests.ts) keeps requests in creation order. Updating a lease in place retains its tie order. Replaying a preset restarts it. Inhibitors mask the union of the selected sources while deadlines continue to advance. Releasing a key removes the corresponding request or mask.
 
@@ -47,7 +47,7 @@ Each controller retains the last committed engine snapshot in memory. An invalid
 
 The effect picker explicitly starts a scene, including from off. A loop requested by automation respects dashboard off. A notification normally skips a dark lamp. Its optional wake flag can cross manual off while blackout still wins. The dashboard's off command cancels playing notifications.
 
-Only dimmers advertising native transitions play scenes and notifications. For other members, `steady` removes both sources, including pulses with wake enabled. Starting a scene preserves the previous dashboard target at base priority for these members. Motion can override it, blackout forces off and a dark member stays dark if the scene is the only request. The held target survives scene replacement and reload. Releasing the scene clears it.
+Only dimmers advertising native transitions play scenes and notifications. For other members, `steady` removes both sources, including pulses with wake enabled. During playback the engine ranks the existing manual channels at base priority unless they were edited during playback or the scene must respect manual off. Motion can override them, blackout forces off and a dark fixed member stays dark. Removing the scene restores normal arbitration over the same input. Effect Off alone never creates a brightness or color edit.
 
 ## Timing
 
@@ -75,7 +75,7 @@ Commands run concurrently across bulbs. A per-lamp lock orders snapshot changes 
 
 Switches and on/off lights turn on at or above their threshold. A zero threshold means any positive brightness. During a manual fade, a switch changes state when the steady brightness crosses its threshold. If a pulse or scene is in progress, that fade starts from the level the switch was following before the animation.
 
-[host.ts](engine/host.ts) returns the dashboard color and durable preferences before [color.ts](engine/color.ts) adjustments. The host adds the request key, effect name and original wall-clock epoch for resumable animations to the saved lamp preferences. On restore, a pending preset defers hardware output until its initial cues arrive. Only the baseline, last level, dashboard target, held steady target, untimed blackouts and bundled scene survive a restart. With either adjustment enabled, a missing color defaults to 5000 K. Solar elevation maps linearly from −6° to +30° into daylight `D` between 0 and 1, using 0.5 when unavailable. The reference white is `W = 2700 + 2300 × D` kelvin. Disabling daylight sets `D = 1` and removes the sun subscription. Daylight changes never turn on an idle lamp.
+[host.ts](engine/host.ts) resolves the controls separately, excluding scene curves and showing manual destinations before [color.ts](engine/color.ts) adjustments. A scene lighting a dark lamp exposes the remembered level so Home Assistant keeps the effect picker available. Python saves the adopted baseline, last level, dashboard target and untimed blackouts. For bundled scenes it also saves the request key, effect name, wall-clock epoch and which channels override the scene. When reading older preferences, Python combines the former `steady` fallback with any newer `manual` channels. A pending preset defers hardware output until its initial cues arrive. With either adjustment enabled, a missing color defaults to 5000 K. Solar elevation maps linearly from −6° to +30° into daylight `D` between 0 and 1, using 0.5 when unavailable. The reference white is `W = 2700 + 2300 × D` kelvin. Disabling daylight sets `D = 1` and removes the sun subscription. Daylight changes never turn on an idle lamp.
 
 For base temperature `K`, the daylight adjustment uses `1 / (1/K + 1/W − 1/5000)`. Dimming then moves this result toward 2000 K by the fraction `1 − B`, where `B` is the composite brightness at the planned fade endpoint. Warming stops at 2000 K and leaves already warmer requests alone. For the default 5000 K base this preserves the original curve `2000 + B × (700 + 2300 × D)`.
 

@@ -3,7 +3,7 @@ import test from "node:test"
 import { black, hsb, oklab } from "../animation/index.ts"
 import { hueSaturation } from "../animation/color.ts"
 import { colorAt } from "../animation/scene.ts"
-import { estimate, preferences, step } from "@lightflow/engine"
+import { estimate, step } from "@lightflow/engine"
 import { boundaries, brightness, ramp } from "../layout.ts"
 import { resolve, segment, winners } from "../timing.ts"
 
@@ -110,24 +110,16 @@ test("a steady fade during a pulse continues underneath a replacement scene", ()
   assert.ok(Math.abs(estimate(playing.intent, 5.4, "steady").level - 0.6) < 1e-10)
 })
 
-test("held target survives motion, replacement and restored manual off until release", () => {
+test("motion interrupts a scene and releasing it reveals the original input", () => {
   let state = step(null, lamp, 0, { type: "manual", level: 0.3, color: [30, 80] }).state
   state = step(state, lamp, 1, breathe).state
   state = step(state, lamp, 2, { type: "request", key: "motion", level: 0.9, ttl: 5 }).state
   state = step(state, lamp, 3, { ...breathe, key: "evening" }).state
   assert.equal(estimate(state.intent, 3, "steady").level, 0.9)
-  const held = estimate(state.intent, 7, "steady")
-  assert.deepEqual([held.level, held.color], [0.3, [30, 80]])
-  state = step(state, lamp, 8, { type: "manual", level: 0 }).state
-  const { key, effect } = state.intent.scene
-  const saved = JSON.parse(JSON.stringify(preferences(state.intent)))
-  state = step(null, lamp, 0, { type: "restore", preferences: saved, defer: true }).state
-  state = step(state, lamp, 0, { type: "scene", key, effect, resume: true, cues: [] }).state
-  assert.equal(estimate(state.intent, 0, "steady").level, 0)
-  state = step(state, lamp, 1, { type: "manual" }).state
-  assert.deepEqual(estimate(state.intent, 1, "steady"), held)
-  state = step(state, lamp, 2, { type: "release", key: "evening" }).state
-  assert.equal(estimate(state.intent, 2, "steady").level, 0.2)
+  const target = estimate(state.intent, 7, "steady")
+  assert.deepEqual([target.level, target.color], [0.3, [30, 80]])
+  state = step(state, lamp, 8, { type: "release", key: "evening" }).state
+  assert.deepEqual(state.frame, target)
 })
 
 test("retarget a mapped script while a member is still on its dark plateau", () => {

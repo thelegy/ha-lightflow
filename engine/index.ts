@@ -1,5 +1,5 @@
 export { step, type State, type Plan, type Event, type StepOptions } from "./controller.ts"
-export { estimate, preferences, type Preferences, type Cue } from "./requests.ts"
+export { estimate, type Target, type Cue } from "./requests.ts"
 export { mapComposite, type Mapping, type GroupEdit } from "./layout.ts"
 export type { Color, Curve, HS, XY } from "./color.ts"
 export type { Frame } from "./timing.ts"

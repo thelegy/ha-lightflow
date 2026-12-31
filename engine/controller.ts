@@ -3,7 +3,7 @@ import { tintColor } from "./animation/scene.ts"
 import { COMMAND_GAP, planCurve } from "./animation/render.ts"
 import { sameColor, type Color } from "./color.ts"
 import { adopt, binary, boundaries, brightness, inputLevel, ramp, type Mapping } from "./layout.ts"
-import { deadline, round } from "./math.ts"
+import { deadline } from "./math.ts"
 import { currentTarget, type Transition } from "./native.ts"
 import {
   adjustments,
@@ -18,14 +18,12 @@ import {
   adoptBase,
   apply,
   emptyIntent,
-  manualTarget,
   rememberColor,
-  restore,
   steady,
   type Change,
   type Edit,
   type Intent,
-  type Preferences,
+  type Target,
 } from "./requests.ts"
 import { destination, resolve, segment, winners, type Frame, type Winners } from "./timing.ts"
 
@@ -33,7 +31,7 @@ export type Event =
   | Edit
   | { type: "refresh" | "tick" | "sun" | "curves" }
   | { type: "observe"; id: string; reason: "report" | "direct" | "availability" }
-  | { type: "restore"; preferences: Preferences; defer?: boolean }
+  | { type: "restore"; base: Target; manual?: Target; blackouts?: string[]; defer?: boolean }
 
 interface Sent extends Transition {
   readonly id: string
@@ -50,8 +48,6 @@ export interface State {
   steadyTarget?: SteadyTarget
   intent: Intent
   frame: Frame
-  /** Dashboard destination during a manual transition, otherwise the sampled level. */
-  brightness: number
   sunAvailable: boolean
   sent: readonly Sent[]
   wake: number | null
@@ -89,9 +85,19 @@ function observeBase(intent: Intent, members: readonly Member[], adaptive: boole
   adoptBase(intent, level, color)
 }
 
-function initial(lamp: Lamp, now: number, shift: Adjustments, saved?: Preferences): State {
-  const intent = saved ? restore(saved, shift.adaptive) : emptyIntent()
-  if (!saved) observeBase(intent, lamp.members, shift.adaptive)
+function initial(
+  lamp: Lamp,
+  now: number,
+  shift: Adjustments,
+  saved?: Extract<Event, { type: "restore" }>,
+): State {
+  const intent = emptyIntent()
+  if (saved) {
+    adoptBase(intent, saved.base.level ?? 0, saved.base.color)
+    if (saved.manual) intent.requests.push({ key: "manual", source: "manual", ...saved.manual })
+    for (const key of saved.blackouts ?? [])
+      intent.requests.push({ key, source: "blackout", level: 0 })
+  } else observeBase(intent, lamp.members, shift.adaptive)
   const frame = resolve(winners(intent.requests, now), now)
   return {
     intent,
@@ -104,13 +110,7 @@ function initial(lamp: Lamp, now: number, shift: Adjustments, saved?: Preference
     sent: [],
     followingSun: false,
     sunAvailable: shift.sunAvailable,
-    brightness: publish(intent, frame),
   }
-}
-
-function publish(intent: Intent, frame: Frame) {
-  const level = frame.owner === "manual" ? (manualTarget(intent) ?? frame.level) : frame.level
-  return level ? Math.max(1, round(255 * level)) : 0
 }
 
 // All targets for a step share the same command history, color shift and clock.
@@ -301,11 +301,10 @@ function plan(previous: State, output: Outputs, lamp: Lamp, change: Change): Pla
   const { state, now, sent } = output
   const { intent } = state
   const demands = active(intent, now)
-  const fixedOwners = winners(steady(intent, demands), now)
+  const fixedOwners = winners(steady(demands), now)
   const owners = winners(demands, now)
   const frame = resolve(lamp.members.some(native) ? owners : fixedOwners, now)
   state.frame = frame
-  state.brightness = publish(intent, frame)
   state.followingSun = false
   const blackout = demands.some((d) => d.source === "blackout")
   const ready = state.managed
@@ -371,14 +370,6 @@ function plan(previous: State, output: Outputs, lamp: Lamp, change: Change): Pla
     wake = state.nativeWake ?? Infinity
   }
   if (fixed.length) wake = Math.min(wake, steadyTargets(output, fixedOwners, fixed))
-  // HA hides effects while off. Report the lowest on level while a scene
-  // is already fading up from black but its current level is still zero.
-  if (
-    !state.brightness &&
-    frame.owner === intent.scene?.key &&
-    fading.some((m) => sent.get(m.id)?.brightness)
-  )
-    state.brightness = 1
   state.wake = deadline(wake)
   state.sent = [...sent.values()]
   return { state, commands: output.commands }
@@ -425,7 +416,7 @@ export function step(
     throw new RangeError("Invalid return time")
   }
   const shift = adjustments(lamp, now, forecast)
-  const saved = event.type === "restore" ? event.preferences : undefined
+  const saved = event.type === "restore" ? event : undefined
   if (failed?.length && previous) {
     previous = { ...previous, sent: previous.sent.filter(({ id }) => !failed.includes(id)) }
   }
@@ -453,7 +444,15 @@ export function step(
             (member.brightness != null && member.brightness !== last.brightness))
         )
           sent.delete(member.id)
-        if (!shift.adaptive && member.on && !state.frame.colorOwner && member.color !== undefined) {
+        // A first plain turn-on can reveal the bulb's previously unknown color.
+        // Never learn the final tint of an outgoing scene or notification.
+        if (
+          !shift.adaptive &&
+          member.on &&
+          !state.frame.colorOwner &&
+          !last?.from.color &&
+          member.color !== undefined
+        ) {
           rememberColor(intent, member.color)
         }
         state.sent = [...sent.values()]

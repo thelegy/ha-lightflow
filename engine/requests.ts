@@ -24,15 +24,27 @@ type Batch = {
 }
 
 type Mask = { key: string; sources: readonly Source[] }
-type Scene = { key: string; effect: string; mapping?: Mapping; entry?: Entry }
+export type Target = { level?: number; color?: Color }
+type Channel = keyof Target
+type Scene = {
+  key: string
+  effect: string
+  mapping?: Mapping
+  entry?: Entry
+  /** Channels edited after playback started retain manual priority. */
+  overrides: readonly Channel[]
+}
 
 export type Edit =
   | {
       type: "manual"
+      /** Complete steady destination supplied by the host. */
       level?: number
       color?: Color
+      changed?: readonly Channel[]
       transition?: number
       stopScene?: boolean
+      resumeScene?: boolean
       switchAt?: number | null
     }
   | {
@@ -53,6 +65,7 @@ export type Edit =
       transition?: number
       keepManual?: boolean
       resume?: boolean
+      overrides?: readonly Channel[]
       mapping?: Mapping
     } & Batch)
   | ({ type: "cues"; key: string } & Batch)
@@ -61,19 +74,17 @@ export interface Intent {
   requests: Demand[]
   inhibitors: Mask[]
   scene: Scene | null
-  held?: Demand
-  lastLevel: number
 }
 
 export function emptyIntent(): Intent {
-  return { requests: [], inhibitors: [], scene: null, lastLevel: 1 }
+  return { requests: [], inhibitors: [], scene: null }
 }
 
 function find(intent: Intent, key: string) {
   return intent.requests.find((d) => d.key === key)
 }
 
-export function manualTarget(intent: Intent) {
+function manualTarget(intent: Intent) {
   const level = find(intent, "manual")?.level
   return level === undefined ? undefined : destination(level)
 }
@@ -83,7 +94,6 @@ export function adoptBase(intent: Intent, level: number, color?: Color) {
   const index = intent.requests.findIndex((d) => d.key === "base")
   if (index >= 0) intent.requests[index] = base
   else intent.requests.push(base)
-  if (level) intent.lastLevel = level
 }
 
 export function rememberColor(intent: Intent, color: Color) {
@@ -104,31 +114,45 @@ export function active(intent: Intent, now: number): Demand[] {
     const scene = demands[index]
     if (scene?.curve) demands[index] = { ...scene, curve: crossfade(scene.curve, entry, now) }
   }
-  if (intent.scene && intent.held) demands.push(intent.held)
+  // A scene overlays the existing input. Motion can still interrupt it,
+  // including on fixed members and while the scene is inhibited.
+  if (intent.scene) {
+    const index = demands.findIndex((d) => d.key === "manual" && d.until === undefined)
+    const manual = demands[index]
+    if (manual) {
+      const { overrides } = intent.scene
+      // Only a channel edited during playback can compete with the scene.
+      // Keep that override in the original slot for ties with other requests.
+      const { level, steadyLevel, switchAt, color, colorEnd } = manual
+      demands[index] = {
+        key: "manual",
+        source: "manual",
+        ...(overrides.includes("level") && { level, steadyLevel, switchAt }),
+        ...(overrides.includes("color") && { color, colorEnd }),
+      }
+      demands.push({ ...manual, source: "base" })
+    }
+  }
   return demands
 }
 
-export function steady(intent: Intent, demands: Demand[]): Demand[] {
-  const result = demands
+export function steady(demands: Demand[]): Demand[] {
+  return demands
     .filter((d) => d.source !== "scene" && d.source !== "notification")
     .map((d) => (d.steadyLevel === undefined ? d : { ...d, level: d.steadyLevel }))
-  if (!intent.scene && intent.held) result.push(intent.held)
-  return result
 }
 
 /** Sample without advancing the clock, expiring leases or changing command history. */
 export function estimate(intent: Intent, at: number, mode: "active" | "steady" = "active"): Frame {
   const demands = active(intent, at)
-  return resolve(winners(mode === "steady" ? steady(intent, demands) : demands, at), at)
+  return resolve(winners(mode === "steady" ? steady(demands) : demands, at), at)
 }
 
 function release(intent: Intent, key: string) {
   intent.requests = intent.requests.filter((d) => d.key !== key)
   intent.inhibitors = intent.inhibitors.filter((m) => m.key !== key)
-  if (key === intent.scene?.key) {
-    intent.scene = null
-    delete intent.held
-  }
+  if (key === intent.scene?.key) intent.scene = null
+  if (key === "manual" && intent.scene) intent.scene = { ...intent.scene, overrides: [] }
 }
 
 function resolvedLevel(demands: Demand[], now: number) {
@@ -148,77 +172,43 @@ function manual(
   duration: number,
 ) {
   const demands = active(intent, now)
-  const frame = underlying(demands, now)
-  const current = frame.level
-  const previous = find(intent, "manual")
-  let level = edit.level
-  if (edit.stopScene && intent.scene) {
-    release(intent, intent.scene.key)
-    level ??= current
-  }
-  if (level === undefined && edit.color === undefined && intent.scene) {
-    release(intent, "manual")
-    return
-  }
-  if (
-    level === undefined &&
-    (edit.color === undefined || (manualTarget(intent) ?? current) === 0)
-  ) {
-    level = intent.lastLevel
-  }
-  if (level === 0) {
-    intent.requests = intent.requests.filter((d) => d.source !== "notification")
-  } else if (level !== undefined) {
-    intent.lastLevel = level
-  }
-
-  // Color and brightness share the native transition duration. Retime an
-  // in-flight manual fade from its current value to the original destination.
-  let target = previous?.level
-  let fixed = previous?.steadyLevel
-  if (level === undefined && typeof target === "object") level = destination(target)
-  if (level !== undefined) {
-    const start = resolvedLevel(demands, now)
-    const base = resolvedLevel(steady(intent, demands), now)
-    target = fade(now, start, level, duration)
-    fixed = duration && base !== start ? fade(now, base, level, duration) : undefined
-  }
-  // The renderer follows the remaining tint fade from each lamp's actual
-  // output, even when the scene supplies several shorter brightness fades.
-  const colorEnd =
-    intent.scene && target === undefined && edit.color !== undefined && duration
-      ? now + duration
-      : undefined
+  if (edit.stopScene && intent.scene) release(intent, intent.scene.key)
+  const { level, color } = edit
+  if (level === undefined && color === undefined) return
+  const changed = edit.changed ?? (["level", "color"] as const).filter((k) => edit[k] !== undefined)
+  const scene = intent.scene
   release(intent, "manual")
+  if (scene && !edit.resumeScene) {
+    const overrides = new Set([...scene.overrides, ...changed])
+    intent.scene = { ...scene, overrides: [...overrides] }
+  }
+  if (level === 0 && changed.includes("level"))
+    intent.requests = intent.requests.filter((d) => d.source !== "notification")
+
+  // Retime an interrupted brightness fade to the host's destination.
+  const start = resolvedLevel(demands, now)
+  const base = resolvedLevel(steady(demands), now)
+  const sceneLevel = intent.scene && !intent.scene.overrides.includes("level")
   intent.requests.push({
     key: "manual",
     source: "manual",
-    level: target,
-    steadyLevel: fixed,
+    level: level === undefined ? undefined : fade(now, sceneLevel ? base : start, level, duration),
+    steadyLevel:
+      level !== undefined && !sceneLevel && duration && base !== start
+        ? fade(now, base, level, duration)
+        : undefined,
     switchAt: edit.switchAt ?? undefined,
-    color: edit.color ?? previous?.color,
-    colorEnd,
+    color,
+    colorEnd: sceneLevel && changed.includes("color") && duration ? now + duration : undefined,
   })
 }
 
 function startScene(intent: Intent, scene: Scene, keepManual: boolean) {
-  let held = intent.held
-  const previous = find(intent, "manual")
-  if (!keepManual && previous) {
-    if (previous.until === undefined) {
-      held = {
-        key: "scene",
-        source: "base",
-        level: previous.steadyLevel ?? previous.level ?? held?.level,
-        color: previous.color ?? held?.color,
-      }
-    }
-    release(intent, "manual")
-  }
+  // Timed manual leases belong to automation, not the steady input.
+  if (!keepManual && find(intent, "manual")?.until !== undefined) release(intent, "manual")
   if (intent.scene && intent.scene.key !== scene.key) release(intent, intent.scene.key)
   release(intent, scene.key)
   intent.scene = scene
-  intent.held = held
   intent.requests.push({ key: scene.key, source: "scene" })
 }
 
@@ -265,8 +255,8 @@ export function apply(intent: Intent, now: number, edit: Edit, defaultTransition
       manual(intent, now, edit, 0)
       return { type: "edit" }
     }
-    const freeze = edit.stopScene && edit.level === undefined && edit.color === undefined
-    const transition = edit.transition ?? (freeze ? 0 : defaultTransition)
+    const stopOnly = edit.stopScene && edit.level === undefined && edit.color === undefined
+    const transition = edit.transition ?? (stopOnly ? 0 : defaultTransition)
     if (!Number.isFinite(transition) || transition < 0) throw new RangeError("Invalid transition")
     manual(intent, now, edit, transition)
     return { type: "edit", transition }
@@ -284,10 +274,15 @@ export function apply(intent: Intent, now: number, edit: Edit, defaultTransition
   if (edit.type === "scene" || edit.type === "cues") {
     if (edit.type === "scene") {
       const keep =
-        edit.resume || edit.keepManual || (edit.key !== undefined && manualTarget(intent) === 0)
+        edit.keepManual || (!edit.resume && edit.key !== undefined && manualTarget(intent) === 0)
       const duration = edit.resume ? 0 : (edit.transition ?? defaultTransition)
       if (!Number.isFinite(duration) || duration < 0) throw new RangeError("Invalid transition")
-      const scene: Scene = { key, effect: edit.effect, mapping: edit.mapping }
+      const scene: Scene = {
+        key,
+        effect: edit.effect,
+        mapping: edit.mapping,
+        overrides: keep ? ["level", "color"] : (edit.overrides ?? []),
+      }
       if (duration) {
         const from = currentColor(underlying(active(intent, now), now), edit.mapping)
         scene.entry = { start: now, end: now + duration, from }
@@ -320,12 +315,19 @@ export function apply(intent: Intent, now: number, edit: Edit, defaultTransition
     } else {
       intent.requests[existing] = demand
     }
+    if (key === "manual" && intent.scene)
+      intent.scene = { ...intent.scene, overrides: ["level", "color"] }
   } else if (edit.type === "inhibit") {
     release(intent, key)
-    intent.inhibitors.push({ key, sources: edit.sources.filter((s: Source) => s !== "blackout") })
+    intent.inhibitors.push({
+      key,
+      sources: edit.sources.filter((s: Source) => s !== "blackout"),
+    })
   } else if (edit.type === "pulse") {
     const current = estimate(intent, now).level
-    if (edit.wake || (current && manualTarget(intent) !== 0)) {
+    const manualOff =
+      manualTarget(intent) === 0 && (!intent.scene || intent.scene.overrides.includes("level"))
+    if (edit.wake || (current && !manualOff)) {
       release(intent, key)
       const points = [
         [0, current],
@@ -348,52 +350,4 @@ export function apply(intent: Intent, now: number, edit: Edit, defaultTransition
     throw new RangeError("Unknown lamp edit")
   }
   return { type: "edit" }
-}
-
-type SavedTarget = { level?: number | null; color?: Color | null }
-export interface Preferences {
-  last_level?: number
-  base?: SavedTarget
-  manual?: SavedTarget
-  steady?: SavedTarget
-  blackouts?: string[]
-}
-
-/** The host owns playback and decides which scenes can resume after a restart. */
-export function preferences(intent: Intent): Preferences {
-  function durable(d?: Demand): SavedTarget | undefined {
-    if (!d || d.until !== undefined) return
-    return {
-      level: d.level === undefined ? null : destination(d.level),
-      color: d.color ?? null,
-    }
-  }
-  return {
-    last_level: intent.lastLevel,
-    base: durable(find(intent, "base")),
-    manual: durable(find(intent, "manual")),
-    steady: durable(intent.held),
-    blackouts: intent.requests
-      .filter((d) => d.source === "blackout" && d.until === undefined)
-      .map((d) => d.key),
-  }
-}
-
-export function restore(saved: Preferences, adaptive: boolean): Intent {
-  const intent = emptyIntent()
-  intent.lastLevel = saved.last_level ?? 1
-  function demand(key: string, value: SavedTarget): Demand {
-    return {
-      key,
-      source: key === "manual" ? "manual" : "base",
-      level: value.level ?? undefined,
-      color: key === "base" && adaptive ? undefined : (value.color ?? undefined),
-    }
-  }
-  if (saved.base) intent.requests.push(demand("base", saved.base))
-  if (saved.manual) intent.requests.push(demand("manual", saved.manual))
-  if (saved.steady) intent.held = demand("scene", saved.steady)
-  for (const key of saved.blackouts ?? [])
-    intent.requests.push({ key, source: "blackout", level: 0 })
-  return intent
 }

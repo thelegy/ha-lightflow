@@ -24,6 +24,7 @@ from .const import (
     DEFAULT_TRANSITION,
     SCENES,
 )
+from .controls import Controls
 from .curves import CURVES, FIELDS
 from .output import async_send, available, observe
 from .runtime import ENGINE, Engine
@@ -70,6 +71,9 @@ class Controller:
         }
         self.publish = publish
         self.state = self.stored = None
+        self.controls = Controls()
+        self._is_on = False
+        self._resume_overrides = []
         self.faults: set[str] = set()
         self.pending_animation = self.playback = None
         self.manual_version = 0
@@ -80,7 +84,12 @@ class Controller:
     def observations(self):
         return observe(self.hass, self.members, self.mappings)
 
-    def _snapshot(self, event, now):
+    def restore(self, saved):
+        self.controls, self._resume_overrides = Controls.restore(
+            saved, self.circadian or self.settings["dimToWarm"]
+        )
+
+    def _snapshot(self, event, now, controls):
         library = self.hass.data.get(CURVES, {})
         daylight, dimming = (
             library.get(k, {}).get("segments", []) for k in self.curve_ids
@@ -110,6 +119,7 @@ class Controller:
             "now": now,
             "event": event,
             "state": self.state,
+            "input": controls.snapshot(),
             "lamp": lamp,
             "failed": list(self.faults),
             "chromatic": ColorMode.HS in modes,
@@ -165,12 +175,15 @@ class Controller:
                 self.pending_animation if starting else self.playback
             ):
                 return
+            controls, event = self.controls.edit(event, self._is_on)
+            if starting and event.get("resume"):
+                event = {**event, "overrides": self._resume_overrides}
             planned = self.hass.loop.time() if delayed else at
             try:
                 # If evaluation crossed a deadline, replay from the uncommitted
                 # snapshot once. The normal alarm handles further late ticks.
                 for attempt in range(2):
-                    job, forecast = self._snapshot(event, planned)
+                    job, forecast = self._snapshot(event, planned, controls)
                     if planned != at:
                         job["at"] = at
                     result = await self.engine.request(job, forecast)
@@ -190,7 +203,18 @@ class Controller:
                     self._schedule(self.hass.loop.time() + 1)
                 raise
             self.state = state = result["state"]
-            self.stored = result.get("stored")
+            if base := result.get("adoption"):
+                controls = controls.adopt(base)
+            self.controls = controls
+            if state["managed"]:
+                self.stored = {
+                    **controls.snapshot(),
+                    "blackouts": [
+                        d["key"]
+                        for d in state["intent"]["requests"]
+                        if d["source"] == "blackout" and "until" not in d
+                    ],
+                }
             scene = state["intent"]["scene"]
             if self.playback and (starting or not scene):
                 self.playback.detach(self)
@@ -202,8 +226,10 @@ class Controller:
                     "key": scene["key"],
                     "preset": scene["effect"],
                     "start": self.playback.epoch,
+                    "overrides": scene["overrides"],
                 }
             if display := result.get("display"):
+                self._is_on = bool(display["level"])
                 self._schedule(state["wake"])
                 self.publish(display, context)
             if commands := result["commands"]:

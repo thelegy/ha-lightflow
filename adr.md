@@ -26,7 +26,7 @@ Sending frames from Home Assistant makes smoothness depend on the network and ev
 
 After an override, a short join aims at the future scene value when the bulb will arrive. This keeps the original tempo. An immediate join is also available. A late callback skips elapsed cues so delayed commands cannot accumulate.
 
-The dashboard reports the target of an explicit manual fade. Home Assistant computes brightness steps from the published value, so reporting the starting value on a slow fade from off can cause a small dimming request to switch the lamp off. Automated scenes report their clock-based level at decision points.
+The dashboard reports the target of an explicit manual fade. Home Assistant computes brightness steps from the published value, so reporting the starting value on a slow fade from off can cause a small dimming request to switch the lamp off. Scene frames drive only the physical outputs. Keeping the input independent lets a release reveal the selection even after scene replacement or reload.
 
 ## Forecast daylight at each fade endpoint
 
@@ -42,13 +42,13 @@ The virtual lamp offers the union of supported color modes. A fixed-white member
 
 ## Animate only lights with native transitions
 
-Stepping through scenes or pulses on a relay could cause repeated switching. A dimmer without fades would visibly jump between keyframes. Both ignore scenes and notifications, even when a pulse can wake the lamp. They still respond to steady requests, including motion and blackout. A scene holds the previous dashboard setting at base priority for these members so motion can take over and expire normally.
+Stepping through scenes or pulses on a relay could cause repeated switching. A dimmer without fades would visibly jump between keyframes. Both ignore scenes and notifications, even when a pulse can wake the lamp. They still respond to steady requests, including motion and blackout. While a scene plays, the engine ranks the prior dashboard setting at base priority so motion can take over and expire normally.
 
 A manual fade expresses a single destination. A dimmer without transitions jumps there immediately. A switch changes once when the fade crosses its threshold, so it joins at the chosen brightness. Adaptive color on a non-fading dimmer updates with steady target changes to avoid visible jumps on solar updates.
 
 ## Keep the selected color as the lamp's base
 
-A manual color, scene or notification sets a base color. The dashboard and restart data retain it so that moving the sun or reloading a lamp cannot apply the same shift twice. We adjust the planned composite target once before splitting brightness across bulbs. A partially lit bulb then has the same intended tint as its fully lit neighbor.
+Home Assistant owns the selected color and saves it before adaptive adjustments. Scenes and notifications supply their own colors to the renderer. Moving the sun or reloading a lamp cannot apply the same shift twice. We adjust the planned composite target once before splitting brightness across bulbs. A partially lit bulb then has the same intended tint as its fully lit neighbor.
 
 Daylight shifts white temperatures by a common offset in reciprocal kelvin. This keeps different white choices distinct as daylight fades. For colored light, relative RGB channel gains let us change the balance without adding an orange layer to saturated colors or changing the brightness plan.
 

@@ -51,7 +51,7 @@ async def test_motion_and_doorbell_rejoin_uninterrupted_lamp(
 
     await advance_to(25)  # Motion expires underneath the pulse.
     await advance_to(26)
-    assert hass.states.get("light.study").attributes["brightness"] == 175
+    assert hass.states.get("light.study").attributes["brightness"] == 255
     assert study.brightness == 179  # Join 70% at t=26.5.
     await advance_to(26.5)
     assert study.brightness == hall.brightness == 204
