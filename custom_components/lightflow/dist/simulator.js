@@ -382,7 +382,8 @@ animation({
             </svg>
           </button>
         </footer>
-        ${this.error||this.libraryError?k`<p role="alert">${this.error||this.libraryError}</p>`:``}
+        ${this.error?k`<p role="alert">${this.error}</p>`:``}
+        ${this.libraryError?k`<p role="alert">${this.libraryError}</p>`:``}
       </section>
     `}static{this.styles=[ri,o`
       :host {

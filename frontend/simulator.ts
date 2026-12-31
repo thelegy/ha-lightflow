@@ -325,7 +325,8 @@ class LightflowSimulator extends LitElement {
             </svg>
           </button>
         </footer>
-        ${this.error || this.libraryError ? html`<p role="alert">${this.error || this.libraryError}</p>` : ""}
+        ${this.error ? html`<p role="alert">${this.error}</p>` : ""}
+        ${this.libraryError ? html`<p role="alert">${this.libraryError}</p>` : ""}
       </section>
     `;
   }
