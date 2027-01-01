@@ -170,6 +170,14 @@ function plan(job: StepJob) {
 
 const { parse, stringify } = JSON
 
+function errorMessage(error: unknown): string {
+  try {
+    return String(error instanceof Error ? error.message : error).slice(0, 512)
+  } catch {
+    return "Unknown engine error"
+  }
+}
+
 export function processBatch(input: string): string {
   const jobs: Job[] = parse(input)
   return stringify(
@@ -178,8 +186,7 @@ export function processBatch(input: string): string {
       try {
         result = run(job)
       } catch (error) {
-        const message = String(error instanceof Error ? error.message : error)
-        result = { error: message.slice(0, 512) }
+        result = { error: errorMessage(error) }
       }
       return logs.length ? { ...result, logs: logs.splice(0) } : result
     }),

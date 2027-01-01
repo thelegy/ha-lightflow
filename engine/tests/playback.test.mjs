@@ -9,6 +9,15 @@ const example = (name) =>
 const request = (job) => JSON.parse(processBatch(JSON.stringify([job])))[0]
 const start = { type: "start", run: "r", label: "demo", elapsed: 0, speed: 1, seed: 42 }
 
+test("an unprintable exception does not abort sibling jobs", () => {
+  const discover = (source) => ({ type: "discover", label: "demo.ts", source })
+  const batch = [discover("throw Object.create(null)"), discover("")]
+  assert.deepEqual(JSON.parse(processBatch(JSON.stringify(batch))), [
+    { error: "Unknown engine error" },
+    { ids: [] },
+  ])
+})
+
 test("staggered lamps retain full fades at double speed after a partial release", () => {
   const wave = new Playback({
     ...start,
