@@ -15,7 +15,8 @@ if [[ $RESULT == lookup ]]; then
 elif [[ $RESULT == failure && -z $issue ]]; then
   labels=()
   if [[ $TARGET == preview ]]; then
-    if ! gh label list --json name --jq '.[].name' --limit 1000 | grep -Fxq early-warning; then
+    existing_labels=$(gh label list --json name --jq '.[].name' --limit 1000)
+    if ! grep -Fxq early-warning <<< "$existing_labels"; then
       gh label create early-warning --color FFB900 >&2
     fi
     labels+=(--label early-warning)
