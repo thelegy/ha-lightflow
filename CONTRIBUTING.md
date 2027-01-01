@@ -1,12 +1,12 @@
 # Contributing to Lightflow
 
-See the [runtime architecture](ARCHITECTURE.md) for how Lightflow controls a lamp and the [decision records](adr.md) for why it works that way.
+See the [runtime architecture](ARCHITECTURE.md) for how Lightflow controls a lamp. Changes must follow the [architectural decisions](adr.md).
 
 ## Pull requests
 
 When opening a pull request, target `main` and give it a semantic title such as `fix: preserve brightness during a color change`. GitHub uses the title as the commit subject when you **Squash and merge**, the only merge method enabled for this repository.
 
-Wait for **Lightflow checks** to pass on the latest revision. Reviewdog annotates Ruff findings, Oxlint findings for handwritten JavaScript and TypeScript (including build scripts), and TypeScript diagnostics for the engine, panel and animation examples. Address review feedback before merging and explain any findings you decline. Passing checks alone do not authorize a merge.
+Wait for **Lightflow checks** to pass on the latest revision. Reviewdog annotates Ruff, ShellCheck and Oxlint findings, plus TypeScript diagnostics for the engine, panel and animation examples. CodeRabbit reviews behavior and can use failed CI logs to diagnose problems. Address review feedback before merging and explain any findings you decline. Passing checks alone do not authorize a merge.
 
 ## Versioning
 
@@ -26,8 +26,9 @@ Install [uv](https://docs.astral.sh/uv/) and run the same checks as [GitHub Acti
 
 ```sh
 ./test
-uv run ruff check custom_components tests
-uv run ruff format --check custom_components tests
+uv run ruff check custom_components tests .github/scripts
+uv run ruff format --check custom_components tests .github/scripts
+uvx --from shellcheck-py==0.12.0.1 shellcheck test .github/scripts/compatibility-issue .github/scripts/smoke-test-issue
 ```
 
 The tests run Home Assistant with simulated lights and switches. To run only the automation action tests, use `./test tests/test_actions.py`.

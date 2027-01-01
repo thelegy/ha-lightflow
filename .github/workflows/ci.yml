@@ -30,10 +30,8 @@ jobs:
         with:
           target: ${{ matrix.target }}
 
-  checks:
-    needs: compatibility
-    if: ${{ !cancelled() }}
-    name: Lightflow checks
+  validation:
+    name: Lint, tests and build
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -43,9 +41,6 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.13"
-      - name: Require minimum and stable compatibility
-        if: needs.compatibility.result != 'success'
-        run: exit 1
       - uses: reviewdog/action-setup@d8a7baabd7f3e8544ee4dbde3ee41d0011c3a93f # v1.5.0
         with:
           reviewdog_version: v0.21.3
@@ -53,23 +48,26 @@ jobs:
         with:
           node-version: "24"
       - run: npm ci && npm ci --prefix animations
-      - name: Annotate Python, JavaScript and TypeScript findings with reviewdog
+      - name: Annotate lint and type errors with reviewdog
         shell: bash
         env:
           RUFF_OUTPUT_FORMAT: concise
         run: |
           report() {
-            reviewdog -name="$1" -efm="${2:-%f:%l:%c: %m}" -reporter=github-annotations -filter-mode=nofilter
+            reviewdog -name="$1" -efm="${2:-%f:%l:%c: %m}" -reporter=github-annotations -filter-mode=nofilter -tee
           }
           status=0
-          uv run ruff check custom_components tests | report Ruff || status=$?
-          uv run ruff format --check custom_components tests | report Ruff || status=$?
+          uv run --only-group lint ruff check custom_components tests .github/scripts | report "Ruff lint" || status=$?
+          uv run --only-group lint ruff format --check custom_components tests .github/scripts | report "Ruff format" || status=$?
+          uvx --from shellcheck-py==0.12.0.1 shellcheck -f gcc \
+            test .github/scripts/compatibility-issue .github/scripts/smoke-test-issue \
+            | report ShellCheck || status=$?
           npm run --silent lint -- -f unix | report Oxlint || status=$?
           for project in engine frontend animations; do
             compiler=node_modules/.bin/tsc
             if [[ "$project" == animations ]]; then compiler=animations/$compiler; fi
             "$compiler" --noEmit --pretty false -p "$project" \
-              | report TypeScript '%f(%l,%c): error %m' || status=$?
+              | report "TypeScript ($project)" '%f(%l,%c): error %m' || status=$?
           done
           exit "$status"
       - name: Test the TypeScript engine
@@ -83,3 +81,18 @@ jobs:
             echo "$changes"
             exit 1
           fi
+
+  checks:
+    name: Lightflow checks
+    needs: [compatibility, validation]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require minimum and stable compatibility, lint, tests and build
+        env:
+          COMPATIBILITY: ${{ needs.compatibility.result }}
+          VALIDATION: ${{ needs.validation.result }}
+        run: |
+          echo "Home Assistant compatibility = $COMPATIBILITY"
+          echo "Lint, tests and build = $VALIDATION"
+          [[ "$COMPATIBILITY" == success && "$VALIDATION" == success ]]

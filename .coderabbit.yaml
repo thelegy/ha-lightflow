@@ -1,0 +1,34 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+reviews:
+  profile: chill
+  high_level_summary_in_walkthrough: true
+  related_prs: false
+  suggested_reviewers: false
+  tools:
+    # CI runs the pinned versions and reviewdog annotates their findings.
+    ruff:
+      enabled: false
+    oxc:
+      enabled: false
+    shellcheck:
+      enabled: false
+    github-checks:
+      enabled: true
+  pre_merge_checks:
+    title:
+      mode: "off"
+  path_instructions:
+    - path: "**/*"
+      instructions: >-
+        Skip repeats of reviewdog diagnostics. For CI failures, comment when
+        you can explain a non-obvious cause or a fix. For behavior changes,
+        give a concrete sequence that shows the unexpected result.
+        Treat the decisions in adr.md as requirements. For each violation,
+        cite the relevant decision and request a code fix that follows it.
+        An explanation of the deviation does not resolve it.
+
+knowledge_base:
+  code_guidelines:
+    filePatterns:
+      - CONTRIBUTING.md
+      - adr.md
