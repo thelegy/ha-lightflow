@@ -53,12 +53,14 @@ jobs:
         env:
           RUFF_OUTPUT_FORMAT: concise
         run: |
+          uv venv
+          uv pip install --group lint
           report() {
             reviewdog -name="$1" -efm="${2:-%f:%l:%c: %m}" -reporter=github-annotations -filter-mode=nofilter -tee
           }
           status=0
-          uv run --only-group lint ruff check custom_components tests .github/scripts | report "Ruff lint" || status=$?
-          uv run --only-group lint ruff format --check custom_components tests .github/scripts | report "Ruff format" || status=$?
+          .venv/bin/ruff check custom_components tests .github/scripts | report "Ruff lint" || status=$?
+          .venv/bin/ruff format --check custom_components tests .github/scripts | report "Ruff format" || status=$?
           uvx --from shellcheck-py==0.12.0.1 shellcheck -f gcc \
             test .github/scripts/compatibility-issue .github/scripts/smoke-test-issue \
             | report ShellCheck || status=$?
