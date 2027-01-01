@@ -433,7 +433,7 @@ function startValues<A extends Value>(start: Start<A>, lamps: Context["lamps"], 
   })
 }
 
-export function sameCurve<A extends Value>(x: TimedCurve<A>, y: TimedCurve<A>) {
+function sameCurve<A extends Value>(x: TimedCurve<A>, y: TimedCurve<A>) {
   return (
     x === y ||
     (x.start === y.start &&

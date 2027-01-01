@@ -87,6 +87,32 @@ async def test_cancelled_plan_and_vm_loss_preserve_last_commit(
     assert lamp.engine._vm is None
 
 
+@pytest.mark.parametrize("runaway", ["while (true) {}", "new ArrayBuffer(100000000)"])
+async def test_engine_bounds_collection_code_and_recovers(hass, study, runaway):
+    bulb, entry = study
+    engine = hass.data[ENGINE]
+    await call(hass, brightness=120, transition=0)
+    await call(hass, effect="breathe")
+    vm = engine._vm
+
+    async def discover(source):
+        await engine.request({"type": "discover", "source": source, "label": "test.ts"})
+
+    with pytest.raises(HomeAssistantError, match="broken"):
+        await discover("throw Error('broken')")
+    assert engine._vm is vm and entry.runtime_data.playback
+
+    with pytest.raises(HomeAssistantError, match="engine failed"):
+        await discover(runaway)
+    await hass.async_block_till_done()
+    assert hass.states.get("light.study").attributes["effect"] == "off"
+    assert bulb.brightness == 120 and engine._vm is not vm
+    await call(hass, brightness=180, transition=0)
+    assert bulb.brightness == 180
+    await hass.async_stop()
+    assert engine._vm is None
+
+
 async def test_cancelled_write_is_retried(hass, study, monkeypatch):
     bulb, entry = study
     lamp = entry.runtime_data
@@ -143,9 +169,9 @@ async def test_manual_edit_cancels_pending_effect(hass, study, monkeypatch):
     engine = hass.data[ENGINE]
     request = engine.request
 
-    async def interrupt(job, forecast):
+    async def interrupt(job, forecast=None):
         result = await request(job, forecast)
-        if job["event"]["type"] == "scene":
+        if job.get("event", {}).get("type") == "scene":
             hass.async_create_task(call(hass, brightness=120, transition=0))
             await asyncio.sleep(0)
         return result
@@ -233,6 +259,9 @@ async def test_same_key_replacement_and_lookahead_failure(
     animation({id:"run", name:"Run", run:from(xy(0.3, 0.4, 0.2), function* () {
         yield hold(8)
         yield fade(xy(0.3, 0.4, 0.7), 3)
+        const cycle = {}; cycle.self = cycle
+        console.warn(cycle)
+        for (let i = 0; i < 100; i++) console.warn("x".repeat(900))
         throw Error("failed in lookahead")
     })})
     """)
@@ -241,10 +270,10 @@ async def test_same_key_replacement_and_lookahead_failure(
     lamp = entry.runtime_data
     run = {"key": "shared", "collection": "test", "animation": "run", "transition": 0}
     await call(hass, "lightflow.animate", **run)
-    old = lamp.playback
+    old, alarm = lamp.playback, lamp._timer
     await call(hass, "lightflow.animate", **run)
     await hass.async_block_till_done()
-    assert old.timer.cancelled() and old.refill.cancelled()
+    assert alarm.cancelled()
     await lamp.async_update({"type": "release", "key": "shared"}, run=old)
     assert lamp.playback and lamp.playback is not old and bulb.brightness == 20
     assert (
@@ -254,6 +283,12 @@ async def test_same_key_replacement_and_lookahead_failure(
     now += 5
     await asyncio.sleep(0)
     await hass.async_block_till_done()
+    messages = [
+        m for name, _, m in caplog.record_tuples if name.endswith("animations.console")
+    ]
+    assert len(messages) == 17 and "suppressed" in messages[-1]
+    assert messages[0] == "[test/run @ 11.000000s] [unserializable]"
+    assert messages[1] == "[test/run @ 11.000000s] " + "x" * 512
     assert "failed in lookahead" in caplog.text
     assert lamp.playback is None and bulb.brightness == 100
     assert hass.states.get("light.study").attributes["effect"] == "off"
@@ -387,7 +422,7 @@ async def test_color_turn_on_over_an_off_selection(
         assert hass.states.get("light.study").attributes["effect"] == "off"
 
 
-@pytest.mark.parametrize("stage", ["async_restore", "_fill"])
+@pytest.mark.parametrize("stage", ["async_restore", "start"])
 async def test_manual_edit_while_resuming_scene(
     hass, add_bulb, add_lamp, monkeypatch, stage
 ):
@@ -429,13 +464,15 @@ async def test_power_off_during_automation_startup(hass, study, monkeypatch):
     bulb, entry = study
     lamp = entry.runtime_data
     await call(hass, brightness=120, transition=0)
-    fill = playback.Playback._fill
+    engine = hass.data[ENGINE]
+    request = engine.request
 
-    async def turn_off_during_load(run, *args, **kwargs):
-        await call(hass, "light.turn_off", transition=0)
-        await fill(run, *args, **kwargs)
+    async def turn_off_during_load(job, forecast=None):
+        if job["type"] == "start":
+            await call(hass, "light.turn_off", transition=0)
+        return await request(job, forecast)
 
-    monkeypatch.setattr(playback.Playback, "_fill", turn_off_during_load)
+    monkeypatch.setattr(engine, "request", turn_off_during_load)
     await call(hass, "lightflow.play", key="evening", preset="breathe")
     assert lamp.pending_animation is None and lamp.playback is None
     assert "scene" not in lamp.stored

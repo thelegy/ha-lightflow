@@ -5,7 +5,7 @@ import type { Frame } from "../timing.ts"
 import { at, blend, interpolate, split, type Points } from "./bernstein.ts"
 import { black, forLamp, hsb, intensity, kelvin, peak, xy, type Color } from "./color.ts"
 
-/** One aligned, absolute-time interval in the trusted engine. */
+/** One aligned, absolute-time interval in the engine. */
 export interface SceneCurve {
   readonly start: number
   readonly duration: number

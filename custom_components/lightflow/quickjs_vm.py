@@ -1,4 +1,4 @@
-"""Bounded QuickJS bindings shared by the host and isolated animation process."""
+"""One bounded QuickJS heap for the lighting engine and its collections."""
 
 from functools import cache
 from pathlib import Path
@@ -6,7 +6,6 @@ from pathlib import Path
 import wasmtime as wasm
 
 DIST = Path(__file__).parent / "dist"
-NAME = b"lightflow/v1\0"
 
 
 @cache
@@ -20,12 +19,9 @@ def compiled():
     return wasm.Module.from_file(engine, str(path)), engine
 
 
-class VM:
-    """One bounded QuickJS heap per run, sharing the compiled Wasm module."""
-
-    def __init__(self, sdk: bytes | None = None):
+class Bundle:
+    def __init__(self):
         module, engine = compiled()
-        self.sdk = sdk
         self.store = wasm.Store(engine)
         self.store.set_limits(memory_size=32 << 20)
         self.store.set_fuel(500_000_000)
@@ -36,8 +32,13 @@ class VM:
             self.call("_initialize")
             if self.call("qjs_init") != 0:
                 raise RuntimeError("Cannot initialize QuickJS")
-            if sdk:
-                self.call("qjs_set_module_loader", 1)
+            code = (DIST / "engine.js").read_bytes()
+            ptr = self.alloc(code)
+            self.function = self.call("qjs_eval", ptr, len(code), ptr + len(code), 0)
+            self.call("free", ptr)
+            if self.call("qjs_is_exception", self.function):
+                raise ValueError(self.text(self.call("qjs_get_exception")))
+            self.undefined = self.call("qjs_get_undefined")
         except Exception:
             self.store.close()
             raise
@@ -54,23 +55,6 @@ class VM:
 
     def _import(self, item):
         # No WASI linker, file handles, clocks, environment or network.
-        def load(name, length):
-            if (
-                not self.sdk
-                or self.memory.read(self.store, name, name + len(NAME)) != NAME
-            ):
-                return 0
-            self.memory.write(self.store, len(self.sdk).to_bytes(4, "little"), length)
-            return self.alloc(self.sdk)
-
-        def normalize(base, name):
-            if (
-                not self.sdk
-                or self.memory.read(self.store, name, name + len(NAME)) != NAME
-            ):
-                return 0
-            return self.alloc(NAME[:-1])
-
         def zeros(*args):
             ptr, size = (args[2], 8) if len(args) == 3 else args
             if size > 4096:
@@ -79,8 +63,6 @@ class VM:
             return 0
 
         functions = {
-            "host_module_load": load,
-            "host_module_normalize": normalize,
             "clock_time_get": zeros,
             "random_get": zeros,
         }
@@ -103,29 +85,6 @@ class VM:
         self.call("qjs_free_cstring", ptr)
         self.call("free", length)
         return data.decode()
-
-    def evaluate_value(self, code, module=False):
-        data = code.encode()
-        ptr = self.alloc(data)
-        value = self.call("qjs_eval", ptr, len(data), ptr + len(data), int(module))
-        self.call("free", ptr)
-        if self.call("qjs_is_exception", value):
-            raise ValueError(self.text(self.call("qjs_get_exception")))
-        return value
-
-
-class Bundle(VM):
-    """Call the installed engine repeatedly with data, never generated source."""
-
-    def __init__(self):
-        super().__init__()
-        try:
-            code = (DIST / "engine.js").read_text()
-            self.function = self.evaluate_value(code + "\nlightflow.processBatch")
-            self.undefined = self.call("qjs_get_undefined")
-        except Exception:
-            self.store.close()
-            raise
 
     def invoke(self, data: bytes) -> str:
         # A trap or memory error discards the entire store in the caller.

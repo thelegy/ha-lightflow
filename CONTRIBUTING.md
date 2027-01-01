@@ -67,7 +67,7 @@ git status --short --untracked-files=all -- custom_components/lightflow/dist
 ```
 
 `npm test` runs the [engine tests](engine/tests) and [simulator tests](frontend/tests). Run `./test` after rebuilding
-to exercise the packaged engine and animation worker in Home Assistant.
+to exercise the packaged engine and collections in Home Assistant.
 
 A full build deletes and recreates `custom_components/lightflow/dist/`. Keep
 handwritten files outside that directory. The two narrower builds preserve

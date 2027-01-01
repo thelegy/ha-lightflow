@@ -9,7 +9,7 @@ from math import isfinite
 from astral.sun import elevation  # type: ignore[import-untyped]
 from homeassistant.components.light import ColorMode
 from homeassistant.core import Context, HomeAssistant, callback
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.sun import get_astral_observer
 from homeassistant.util import dt as dt_util
 
@@ -140,11 +140,13 @@ class Controller:
 
     @callback
     def _wake(self):
-        # A simultaneous playback cue claims the lock before a fade timer.
+        run = self.playback
+        context, now = run.alarm() if run else (None, None)
         self.hass.async_create_task(
-            self.async_update({"type": "tick"}, alarm=self._timer),
+            self.async_update(
+                {"type": "tick"}, context, now=now, run=run, alarm=self._timer
+            ),
             "Lightflow fade",
-            eager_start=self.playback is None,
         )
 
     def _schedule(self, wake):
@@ -202,7 +204,15 @@ class Controller:
                     if attempt or "display" not in result or wake is None or wake > now:
                         break
                     planned = now
-            except (asyncio.CancelledError, HomeAssistantError):
+            except (asyncio.CancelledError, HomeAssistantError) as err:
+                if (
+                    alarm is not None
+                    and run
+                    and isinstance(err, ServiceValidationError)
+                ):
+                    _LOGGER.error("Stopping Lightflow animation: %s", err)
+                    self.hass.async_create_task(run.stop(), "Stop Lightflow animation")
+                    return
                 if alarm is not None:
                     self._schedule(self.hass.loop.time() + 1)
                 raise

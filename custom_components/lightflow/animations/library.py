@@ -1,17 +1,16 @@
-"""Discover SDK registrations in disposable guests."""
+"""Discover SDK registrations in the lighting engine."""
 
 import logging
 import re
 from datetime import timedelta
 from pathlib import Path
-from uuid import uuid4
 
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_time_interval
 
-from .runtime import CollectionError, Runtime
+from ..runtime import ENGINE
 
 LIBRARY = "lightflow_animations"
 PRESETS = Path(__file__).with_name("presets.ts")
@@ -45,7 +44,6 @@ def _inventory(directory: Path):
 class Library:
     def __init__(self, hass: HomeAssistant):
         self.hass = hass
-        self.runtime = Runtime(hass)
         self.directory = Path(hass.config.path("lightflow"))
         self.effects: dict[str, tuple[str, str]] = {}
         self.restoring = {}
@@ -53,7 +51,7 @@ class Library:
         self._scanning = False
 
     def setup(self):
-        # A cold worker or a large library must not hold up the light platform.
+        # A cold engine or a large library must not hold up the light platform.
         self.hass.async_create_task(self.scan(), "Discover Lightflow effects")
         async_track_time_interval(
             self.hass, self.scan, timedelta(seconds=5), cancel_on_shutdown=True
@@ -74,23 +72,14 @@ class Library:
                     source = await self.hass.async_add_executor_job(
                         read_collection, path
                     )
-                    ids = await self.runtime.request(
-                        uuid4().hex, source=source, label=path.name, discover=True
+                    reply = await self.hass.data[ENGINE].request(
+                        {"type": "discover", "source": source, "label": path.name}
                     )
-                    if not isinstance(ids, list):
-                        raise TypeError("Invalid animation IDs")
-                    ids = [
-                        i
-                        for i in ids
-                        if isinstance(i, str)
-                        and 0 < len(i) <= 128
-                        and i.isprintable()
-                        and i.strip() == i
-                    ]
-                except (ValueError, TypeError, CollectionError) as err:
+                    ids = reply["ids"]
+                except (ValueError, HomeAssistantError) as err:
                     _LOGGER.warning("Cannot discover %s: %s", path.name, err)
                     ids = []
-                except (OSError, HomeAssistantError) as err:
+                except OSError as err:
                     _LOGGER.warning("Will retry discovery of %s: %s", path.name, err)
                     continue
                 discovered[path] = (stamp, ids)

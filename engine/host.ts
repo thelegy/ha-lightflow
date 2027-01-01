@@ -1,23 +1,31 @@
 /** JSON boundary of the packaged engine. Only the host sees HA IDs and wall time. */
+import { Playback, type Position, type Start } from "./animation/playback.ts"
+import { collection, logs } from "./animation/sdk.ts"
 import { asHS, DEFAULT_WHITE, type Color } from "./color.ts"
 import { step, type Event, type State } from "./controller.ts"
 import { mapComposite, type GroupEdit } from "./layout.ts"
-import { clamp } from "./math.ts"
+import { clamp, deadline } from "./math.ts"
 import type { Lamp } from "./output.ts"
 import { active, steady, type Target } from "./requests.ts"
 import { destination, winners, type Demand } from "./timing.ts"
 
 type Input = { base: Target; manual?: Target; last_level: number }
 
-type Job =
+const runs = new Map<string, Playback>()
+type Snapshot = State & { playback?: Position }
+export type Job =
+  | Start
+  | { type: "detach"; run: string; index: number }
+  | { type: "discover"; source: string; label: string }
   | {
       type: "step"
-      state: State | null
+      state: Snapshot | null
       lamp: Lamp
       input: Input
       now: number
       event:
-        | Exclude<Event, { type: "restore" }>
+        | Exclude<Event, { type: "restore" | "scene" | "cues" }>
+        | (Omit<Extract<Event, { type: "scene" }>, "cues"> & { playback: Position })
         | Omit<Extract<Event, { type: "restore" }>, "base" | "manual">
       at?: number
       failed?: string[]
@@ -26,7 +34,7 @@ type Job =
     }
   | ({ type: "map" } & GroupEdit)
 
-export type StepJob = Extract<Job, { type: "step" }>
+type StepJob = Extract<Job, { type: "step" }>
 
 function swatch(selected: Color | undefined, { lamp, kelvin, chromatic }: StepJob) {
   const color = selected ?? DEFAULT_WHITE
@@ -76,13 +84,58 @@ function needsLevel(state: State | null, at: number, stopScene?: boolean) {
 
 function run(job: Job) {
   if (job.type === "map") return mapComposite(job)
+  if (job.type === "discover") {
+    const { definitions } = collection(job.source, job.label)
+    const ids = [...definitions.keys()].filter(
+      (id) => id.trim() === id && /^(?:[^\p{C}\p{Z}]| ){1,128}$/u.test(id),
+    )
+    return { ids }
+  }
+  if (job.type === "start") {
+    if ([...runs.values()].filter((run) => run.running).length >= 32)
+      throw new RangeError("Too many simultaneous animations")
+    runs.set(job.run, new Playback(job))
+    return {}
+  }
+  if (job.type === "detach") {
+    if (runs.get(job.run)?.detach(job.index)) runs.delete(job.run)
+    return {}
+  }
+  return plan(job)
+}
+
+function plan(job: StepJob) {
   const { lamp, now, event, state: before, at, failed, input } = job
+  if (before?.playback) {
+    const { requests } = before.intent
+    const current = runs.get(before.playback.run)?.current(before.playback)
+    if (current) requests[requests.findIndex((d) => d.source === "scene")] = current
+  }
+  const position = event.type === "scene" ? event.playback : before?.playback
+  const playback = position && runs.get(position.run)
+  const due =
+    position &&
+    playback?.read(
+      position,
+      event.type === "scene" || event.type === "tick" ? (at ?? now) : -Infinity,
+    )
+
   let edit: Event
   let recallLevel = false
-  if (event.type === "manual" && event.changed) {
-    recallLevel = !event.changed.includes("level") && needsLevel(before, at ?? now, event.stopScene)
+  if (event.type === "scene") {
+    if (!due) throw new RangeError("Animation stopped")
+    edit = { ...event, cues: due.cues }
+  } else if (event.type === "tick" && due?.cues.length) {
+    edit = { type: "cues", key: before!.intent.scene!.key, cues: due.cues }
+  } else if (event.type === "manual" && event.changed) {
+    recallLevel =
+      !event.changed.includes("level") && needsLevel(before, at ?? now, event.stopScene)
     if (recallLevel) input.manual = { ...input.manual, level: input.last_level }
-    edit = { ...event, ...input.manual, changed: recallLevel ? ["color", "level"] : event.changed }
+    edit = {
+      ...event,
+      ...input.manual,
+      changed: recallLevel ? ["color", "level"] : event.changed,
+    }
   } else if (event.type === "restore") {
     edit = { ...event, base: input.base, manual: input.manual }
   } else edit = event
@@ -97,26 +150,45 @@ function run(job: Job) {
     !state.managed || (input.base.color === undefined && base.color !== undefined)
       ? base
       : undefined
-  return {
-    state,
-    commands,
-    recallLevel,
-    display:
-      state.frame === before?.frame ? undefined : dashboard(state, job, adoption ?? input.base),
-    adoption,
+  const display =
+    state.frame === before?.frame ? undefined : dashboard(state, job, adoption ?? input.base)
+  // Keep the active curve with its generator, including across ordinary edits.
+  // The host commits only its position and a single combined lamp deadline.
+  const snapshot: Snapshot = state
+  delete snapshot.playback
+  if (state.intent.scene && due && position) {
+    const { requests } = state.intent
+    const index = requests.findIndex((d) => d.source === "scene")
+    const demand = requests[index]!
+    due.last.applied = demand
+    requests[index] = { key: demand.key, source: "scene" }
+    snapshot.playback = { ...position, through: due.last.at }
+    snapshot.wake = deadline(Math.min(state.wake ?? Infinity, due.wake))
+  }
+  return { state: snapshot, commands, recallLevel, display, adoption }
+}
+
+const { parse, stringify } = JSON
+
+function errorMessage(error: unknown): string {
+  try {
+    return String(error instanceof Error ? error.message : error).slice(0, 512)
+  } catch {
+    return "Unknown engine error"
   }
 }
 
 export function processBatch(input: string): string {
-  const jobs: Job[] = JSON.parse(input)
-  return JSON.stringify(
+  const jobs: Job[] = parse(input)
+  return stringify(
     jobs.map((job) => {
+      let result
       try {
-        return run(job)
+        result = run(job)
       } catch (error) {
-        // Only our range checks have messages intended for the caller.
-        return { error: error instanceof RangeError ? error.message : "Invalid engine input" }
+        result = { error: errorMessage(error) }
       }
+      return logs.length ? { ...result, logs: logs.splice(0) } : result
     }),
   )
 }
