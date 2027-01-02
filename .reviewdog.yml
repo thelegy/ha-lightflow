@@ -15,3 +15,6 @@ runner:
   Prettier:
     cmd: node_modules/.bin/oxlint --config oxlint.prettier.json --format sarif
     format: sarif
+  ast-grep:
+    cmd: node_modules/.bin/ast-grep scan --format sarif --globs "!custom_components/lightflow/dist" . .github/scripts
+    format: sarif
