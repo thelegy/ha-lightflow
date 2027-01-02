@@ -8,6 +8,8 @@ When opening a pull request, target `main` and give it a semantic title such as 
 
 Wait for **Lightflow checks** to pass on the latest revision. CodeRabbit reviews behavior and can use failed CI logs to diagnose problems. Address review feedback before merging and explain any findings you decline. Passing checks alone do not authorize a merge.
 
+Do not add code comments or docstrings. Keep existing comments until you address the design they explain.
+
 ## Versioning
 
 Keep the version in `custom_components/lightflow/manifest.json` at

@@ -1,0 +1,66 @@
+id: python-comments
+language: Python
+message: Avoid comments and docstrings.
+severity: warning
+rule:
+  any:
+    - kind: comment
+      not:
+        any:
+          - regex: '^#\s*noqa:\s*[A-Z]+[0-9]+(,\s*[A-Z]+[0-9]+)*$'
+          - regex: '^#\s*type:\s*ignore\[[a-z][a-z0-9-]*(,\s*[a-z][a-z0-9-]*)*\]$'
+    - kind: expression_statement
+      has:
+        kind: string
+        stopBy:
+          not:
+            any:
+              - kind: parenthesized_expression
+              - kind: concatenated_string
+---
+id: js-comments
+language: JavaScript
+message: Avoid comments.
+severity: warning
+rule:
+  kind: comment
+  not:
+    regex: '^//\s*oxlint-disable-next-line\s+(@?[\w-]+/)*[a-z][a-z0-9-]*$'
+---
+id: tsx-comments
+language: Tsx
+message: Avoid comments.
+severity: warning
+rule:
+  kind: comment
+  not:
+    regex: '^//\s*(@ts-expect-error|oxlint-disable-next-line\s+(@?[\w-]+/)*[a-z][a-z0-9-]*)$'
+---
+id: ts-comments
+language: TypeScript
+message: Avoid comments.
+severity: warning
+ignores: [animations/lightflow.d.ts]
+rule:
+  kind: comment
+  not:
+    regex: '^//\s*(@ts-expect-error|oxlint-disable-next-line\s+(@?[\w-]+/)*[a-z][a-z0-9-]*)$'
+---
+id: animation-docs
+language: TypeScript
+message: Use JSDoc for the public animation API.
+severity: warning
+files: [animations/lightflow.d.ts]
+rule:
+  kind: comment
+  not:
+    any:
+      - regex: '^//\s*(@ts-expect-error|oxlint-disable-next-line\s+(@?[\w-]+/)*[a-z][a-z0-9-]*)$'
+      - regex: '^/\*\*(\s[\s*]*)?[^*/\s]'
+        precedes:
+          any:
+            - kind: export_statement
+            - kind: ambient_declaration
+            - kind: interface_declaration
+            - kind: method_signature
+            - kind: property_signature
