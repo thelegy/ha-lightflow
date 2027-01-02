@@ -1,0 +1,6 @@
+{
+  "ignorePatterns": ["custom_components/lightflow/dist/**"],
+  "categories": { "correctness": "off" },
+  "jsPlugins": ["eslint-plugin-prettier"],
+  "rules": { "prettier/prettier": "warn" }
+}

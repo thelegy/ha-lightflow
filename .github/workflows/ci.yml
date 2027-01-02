@@ -30,13 +30,17 @@ jobs:
         with:
           target: ${{ matrix.target }}
 
-  validation:
-    name: Lint, tests and build
+  lint:
+    name: Lint and formatting
+    permissions:
+      contents: read
+      pull-requests: read
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
@@ -47,31 +51,26 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: "24"
-      - run: npm ci && npm ci --prefix animations
-      - name: Annotate lint and type errors with reviewdog
-        shell: bash
+      - run: npm ci
+      - name: Lint and check formatting on changed lines
         env:
-          RUFF_OUTPUT_FORMAT: concise
-        run: |
-          uv venv
-          uv pip install --group lint
-          report() {
-            reviewdog -name="$1" -efm="${2:-%f:%l:%c: %m}" -reporter=github-annotations -filter-mode=nofilter -tee
-          }
-          status=0
-          .venv/bin/ruff check custom_components tests .github/scripts | report "Ruff lint" || status=$?
-          .venv/bin/ruff format --check custom_components tests .github/scripts | report "Ruff format" || status=$?
-          uvx --from shellcheck-py==0.12.0.1 shellcheck -f gcc \
-            test .github/scripts/compatibility-issue .github/scripts/smoke-test-issue \
-            | report ShellCheck || status=$?
-          npm run --silent lint -- -f unix | report Oxlint || status=$?
-          for project in engine frontend animations; do
-            compiler=node_modules/.bin/tsc
-            if [[ "$project" == animations ]]; then compiler=animations/$compiler; fi
-            "$compiler" --noEmit --pretty false -p "$project" \
-              | report "TypeScript ($project)" '%f(%l,%c): error %m' || status=$?
-          done
-          exit "$status"
+          REVIEWDOG_GITHUB_API_TOKEN: ${{ github.token }}
+        run: npm run --silent reviewdog -- -reporter=github-pr-annotations
+
+  validation:
+    name: Type checks, tests and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "24"
+      - run: npm ci && npm ci --prefix animations
+      - name: Type-check the engine, panel and animations
+        run: npm run typecheck
       - name: Test the TypeScript engine
         run: npm test
       - name: Check packaged panel, engine and animation runtime
@@ -86,15 +85,17 @@ jobs:
 
   checks:
     name: Lightflow checks
-    needs: [compatibility, validation]
+    needs: [compatibility, lint, validation]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - name: Require minimum and stable compatibility, lint, tests and build
         env:
           COMPATIBILITY: ${{ needs.compatibility.result }}
+          LINT: ${{ needs.lint.result }}
           VALIDATION: ${{ needs.validation.result }}
         run: |
           echo "Home Assistant compatibility = $COMPATIBILITY"
-          echo "Lint, tests and build = $VALIDATION"
-          [[ "$COMPATIBILITY" == success && "$VALIDATION" == success ]]
+          echo "Lint and formatting = $LINT"
+          echo "Type checks, tests and build = $VALIDATION"
+          [[ "$COMPATIBILITY" == success && "$LINT" == success && "$VALIDATION" == success ]]
