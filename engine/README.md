@@ -49,11 +49,11 @@ For collections the host sends `start` with the source and ordered member counts
 
 ## Checks
 
-From the repository root with Node 24 and uv, run `npm ci` once, then
+From the repository root with Node 24, uv and [reviewdog](https://github.com/reviewdog/reviewdog#installation), run `npm ci` once, then
 
 ```sh
 npm run typecheck
-npm run lint
+npm run lint:pr
 npm run build:runtime
 npm test
 ./test

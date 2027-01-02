@@ -6,7 +6,7 @@ See the [runtime architecture](ARCHITECTURE.md) for how Lightflow controls a lam
 
 When opening a pull request, target `main` and give it a semantic title such as `fix: preserve brightness during a color change`. GitHub uses the title as the commit subject when you **Squash and merge**, the only merge method enabled for this repository.
 
-Wait for **Lightflow checks** to pass on the latest revision. Reviewdog annotates Ruff, ShellCheck and Oxlint findings, plus TypeScript diagnostics for the engine, panel and animation examples. CodeRabbit reviews behavior and can use failed CI logs to diagnose problems. Address review feedback before merging and explain any findings you decline. Passing checks alone do not authorize a merge.
+Wait for **Lightflow checks** to pass on the latest revision. CodeRabbit reviews behavior and can use failed CI logs to diagnose problems. Address review feedback before merging and explain any findings you decline. Passing checks alone do not authorize a merge.
 
 ## Versioning
 
@@ -22,16 +22,22 @@ next development version, for example `0.7.0-dev` after `0.6.0`.
 
 ## Run the checks
 
-Install [uv](https://docs.astral.sh/uv/) and run the same checks as [GitHub Actions](.github/workflows/ci.yml) from the repository root.
+Install [uv](https://docs.astral.sh/uv/), Node.js 24 and
+[reviewdog](https://github.com/reviewdog/reviewdog#installation). Run `npm ci`
+from the repository root.
+
+To check lint and formatting on added or edited lines, stage new files or use
+`git add -N <path>` to include them, then run
 
 ```sh
-./test
-uv run ruff check custom_components tests .github/scripts
-uv run ruff format --check custom_components tests .github/scripts
-uvx --from shellcheck-py==0.12.0.1 shellcheck test .github/scripts/compatibility-issue .github/scripts/smoke-test-issue
+git fetch origin main
+npm run lint:pr
 ```
 
-The tests run Home Assistant with simulated lights and switches. To run only the automation action tests, use `./test tests/test_actions.py`.
+Run `npm run lint` to check the entire repository. Both commands fail on
+any finding in scope, including warnings.
+
+Run `./test` to test Home Assistant with simulated lights and switches. To run only the automation action tests, use `./test tests/test_actions.py`.
 
 Each `./test` run asks uv for the latest compatible stable Home Assistant release, even if your local `uv.lock` lists an older version. To see which version ran, use `uv pip show homeassistant`.
 
@@ -60,7 +66,6 @@ Use Node.js 24 and run these commands from the repository root. The private
 
 ```sh
 npm ci
-npm run lint
 npm run typecheck
 npm test
 npm run build

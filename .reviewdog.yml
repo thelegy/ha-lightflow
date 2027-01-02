@@ -1,0 +1,17 @@
+runner:
+  Ruff:
+    cmd: uvx --quiet --from ruff==0.17.8 ruff check --output-format sarif custom_components tests .github/scripts
+    format: sarif
+  Ruff format:
+    cmd: uvx --quiet --from ruff==0.17.8 ruff format --quiet --diff custom_components tests .github/scripts
+    format: diff
+  ShellCheck:
+    cmd: uvx --quiet --from shellcheck-py==0.12.0.1 shellcheck -f gcc test .github/scripts/compatibility-issue .github/scripts/smoke-test-issue
+    errorformat:
+      - "%f:%l:%c: %m"
+  Oxlint:
+    cmd: node_modules/.bin/oxlint --format sarif
+    format: sarif
+  Prettier:
+    cmd: node_modules/.bin/oxlint --config oxlint.prettier.json --format sarif
+    format: sarif
